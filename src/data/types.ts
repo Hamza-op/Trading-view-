@@ -126,8 +126,9 @@ export interface MarketTick {
   timestamp: number;
   candle?: Candle;
   recentBars?: Candle[];
+  tfCandles?: Partial<Record<Timeframe, Candle>>;
   isFinal?: boolean;
-  source?: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo';
+  source?: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo' | 'tradingview';
 }
 
 export type IndicatorType =

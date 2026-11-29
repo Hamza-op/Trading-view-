@@ -162,7 +162,8 @@ export function applyLiveCandleTick(
   liveBar: Candle,
   tf: Timeframe,
   prevLive1m?: { time: number; volume: number } | null,
-  recentBars?: Candle[]
+  recentBars?: Candle[],
+  tfCandles?: Partial<Record<Timeframe, Candle>>
 ): {
   candles: Candle[];
   changed: boolean;
@@ -172,6 +173,99 @@ export function applyLiveCandleTick(
   const nextLive1m = { time: liveBar.time, volume: liveBar.volume };
   if (existing.length === 0) {
     return { candles: existing, changed: false, reconciledPastBar: false, nextLive1m };
+  }
+
+  // If an authoritative native timeframe bar is supplied (e.g. TradingView OANDA 5m/15m/30m/1H/4H),
+  // reconcile the matching/latest bucket directly so mid-candle opens match TradingView 1:1.
+  const directTfBar = tf !== '1m' ? tfCandles?.[tf] : undefined;
+  if (directTfBar) {
+    const work = existing.slice();
+    const prevLastIdx = work.length - 1;
+    const last = work[prevLastIdx];
+    let changed = false;
+    let reconciledPastBar = false;
+
+    if (directTfBar.time > last.time) {
+      work.push({ ...directTfBar });
+      changed = true;
+    } else if (directTfBar.time === last.time) {
+      const nextVol = directTfBar.volume > 0 ? directTfBar.volume : last.volume;
+      if (
+        last.open !== directTfBar.open ||
+        last.high !== directTfBar.high ||
+        last.low !== directTfBar.low ||
+        last.close !== directTfBar.close ||
+        last.volume !== nextVol
+      ) {
+        work[prevLastIdx] = {
+          time: directTfBar.time,
+          open: directTfBar.open,
+          high: directTfBar.high,
+          low: directTfBar.low,
+          close: directTfBar.close,
+          volume: nextVol,
+        };
+        changed = true;
+      }
+    } else if (prevLastIdx - 1 >= 0 && work[prevLastIdx - 1].time === directTfBar.time) {
+      const prevBar = work[prevLastIdx - 1];
+      const nextVol = directTfBar.volume > 0 ? directTfBar.volume : prevBar.volume;
+      if (
+        prevBar.open !== directTfBar.open ||
+        prevBar.high !== directTfBar.high ||
+        prevBar.low !== directTfBar.low ||
+        prevBar.close !== directTfBar.close
+      ) {
+        work[prevLastIdx - 1] = {
+          time: directTfBar.time,
+          open: directTfBar.open,
+          high: directTfBar.high,
+          low: directTfBar.low,
+          close: directTfBar.close,
+          volume: nextVol,
+        };
+        changed = true;
+        reconciledPastBar = true;
+      }
+    }
+
+    // Also update current bucket from liveBar if liveBar belongs to a newer bucket than directTfBar
+    const liveBucket = getUtcBucketStart(liveBar.time, tf);
+    const curLastIdx = work.length - 1;
+    const curLast = work[curLastIdx];
+    if (liveBucket > curLast.time) {
+      work.push({
+        time: liveBucket,
+        open: liveBar.open,
+        high: liveBar.high,
+        low: liveBar.low,
+        close: liveBar.close,
+        volume: liveBar.volume,
+      });
+      changed = true;
+    } else if (liveBucket === curLast.time && liveBucket > directTfBar.time) {
+      const nextHigh = Math.max(curLast.high, liveBar.high);
+      const nextLow = Math.min(curLast.low, liveBar.low);
+      if (
+        nextHigh !== curLast.high ||
+        nextLow !== curLast.low ||
+        liveBar.close !== curLast.close
+      ) {
+        work[curLastIdx] = {
+          ...curLast,
+          high: nextHigh,
+          low: nextLow,
+          close: liveBar.close,
+        };
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      return { candles: existing, changed: false, reconciledPastBar: false, nextLive1m };
+    }
+    const bounded = work.length >= 5500 ? work.slice(work.length - 5000) : work;
+    return { candles: bounded, changed: true, reconciledPastBar, nextLive1m };
   }
 
   // Reconcile recent authoritative 1m bars (e.g. last 2-3 completed + forming minutes)

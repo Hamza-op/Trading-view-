@@ -17,6 +17,7 @@ import {
   parseDukascopyJsonpBars,
   stitchHistoricalPartialCandle,
 } from './feedPricing.ts';
+import { fetchTvScannerQuotes, TV_SCANNER_TICKERS } from '../src/data/tvScanner.ts';
 
 export interface LiveCandleBar {
   time: number; // UTC seconds
@@ -36,8 +37,10 @@ export interface LiveTickPayload {
   candle: LiveCandleBar;
   /** Last 2-3 authoritative 1m bars so clients finalize closed minutes with zero drift */
   recentBars?: LiveCandleBar[];
+  /** Authoritative timeframe bars from TradingView OANDA scanner (1m/5m/15m/30m/1H/4H/1D) */
+  tfCandles?: Partial<Record<Timeframe, LiveCandleBar>>;
   isFinal: boolean;
-  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo';
+  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo' | 'tradingview';
   updatedAt: number;
 }
 
@@ -818,6 +821,74 @@ export async function fetchLiveCandlesForSymbol(
         }
       } else {
         bars = await fetchRawSpotCandles(symbol, tf, limit, options);
+
+        // Live Dukascopy HTF feeds (5m..1D) omit the currently forming candle; stitch it from 1m sub-bars
+        if (!isHistorical && symbol !== 'BTCUSD' && !getOandaConfig()) {
+          if (tf !== '1m' && tf !== '3m') {
+            const latest1m = await fetchRawSpotCandles(symbol, '1m', 4);
+            if (latest1m.length > 0) {
+              const latest1mTs = latest1m[latest1m.length - 1].time;
+              const bucketStart = getUtcBucket(latest1mTs, tf);
+              const lastHtfTs = bars.length > 0 ? bars[bars.length - 1].time : -1;
+              if (lastHtfTs < bucketStart) {
+                const subBars = await fetchHistoricalBucketSubBars(symbol, tf, bucketStart, latest1mTs);
+                bars = stitchHistoricalPartialCandle(bars, subBars, bucketStart, latest1mTs, limit);
+                if (options?.afterTs != null) {
+                  bars = bars.filter((b) => b.time >= options.afterTs!);
+                }
+              }
+            }
+          }
+
+          // Reconcile the live/latest candle with TradingView OANDA:* scanner OHLC when supported
+          if (TV_SCANNER_TICKERS[symbol] && bars.length > 0) {
+            const tvMap = await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 2500);
+            const tvQ = tvMap.get(symbol);
+            if (tvQ) {
+              if (tf === '3m') {
+                const tv1m = tvQ.candle1m;
+                const bucket3m = getUtcBucket(tv1m.time, '3m');
+                const last = bars[bars.length - 1];
+                if (last.time === bucket3m) {
+                  bars = [
+                    ...bars.slice(0, -1),
+                    {
+                      ...last,
+                      high: Math.max(last.high, tv1m.high),
+                      low: Math.min(last.low, tv1m.low),
+                      close: tv1m.close,
+                    },
+                  ];
+                } else if (bucket3m > last.time) {
+                  bars = [...bars, { ...tv1m, time: bucket3m }];
+                }
+              } else {
+                const tvBar = tf === '1m' ? tvQ.candle1m : tvQ.tfCandles[tf];
+                if (tvBar) {
+                  const last = bars[bars.length - 1];
+                  if (last.time === tvBar.time) {
+                    bars = [
+                      ...bars.slice(0, -1),
+                      { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : last.volume },
+                    ];
+                  } else if (tvBar.time > last.time) {
+                    bars = [...bars, tvBar];
+                  } else if (bars.length >= 2 && bars[bars.length - 2].time === tvBar.time) {
+                    const prev = bars[bars.length - 2];
+                    bars = [
+                      ...bars.slice(0, -2),
+                      { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : prev.volume },
+                      last,
+                    ];
+                  }
+                }
+              }
+              if (bars.length > limit) {
+                bars = bars.slice(bars.length - limit);
+              }
+            }
+          }
+        }
       }
 
       if (bars.length > 0) {
@@ -1300,31 +1371,57 @@ export class LiveMarketFeedManager {
       }
 
       // Poll TradingView-aligned Spot/CFD MID quotes for Gold, FX, and Indices
-      // Prefers native OANDA v20 when OANDA_API_KEY is set; otherwise uses rate-limited Dukascopy MID queue.
+      // Prefers native OANDA v20 when OANDA_API_KEY is set; otherwise reconciles Dukascopy history with live TradingView OANDA scanner.
       const nonCrypto: SymbolId[] = ALL_SYMBOLS.filter((s) => s !== 'BTCUSD');
+      const useOandaV20 = Boolean(getOandaConfig());
+      const tvQuotes = !useOandaV20
+        ? await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 2500)
+        : new Map();
+
       for (const sym of nonCrypto) {
         if (this.closed) break;
 
-        const oanda = await fetchOandaMidCandles(sym, '1m', 3);
-        if (oanda && oanda.bars.length > 0) {
-          const last = oanda.bars[oanda.bars.length - 1];
-          const prevClose = (await this.getDailyPrevClose(sym, last.time)) ?? last.open;
+        if (useOandaV20) {
+          const oanda = await fetchOandaMidCandles(sym, '1m', 3);
+          if (oanda && oanda.bars.length > 0) {
+            const last = oanda.bars[oanda.bars.length - 1];
+            const prevClose = (await this.getDailyPrevClose(sym, last.time)) ?? last.open;
+            this.broadcastTick({
+              symbol: sym,
+              price: last.close,
+              bid: oanda.latestBid ?? undefined,
+              ask: oanda.latestAsk ?? undefined,
+              prevClose,
+              candle: last,
+              recentBars: oanda.bars.slice(-3),
+              isFinal: false,
+              source: 'oanda',
+              updatedAt: Date.now(),
+            });
+            continue;
+          }
+        }
+
+        const duka = await fetchDukascopyMidCandles(sym, '1m', 3);
+        const tvQ = tvQuotes.get(sym);
+        if (tvQ) {
+          const mergedRecent = mergeCandlesByTime(duka.bars, [tvQ.candle1m]);
           this.broadcastTick({
             symbol: sym,
-            price: last.close,
-            bid: oanda.latestBid ?? undefined,
-            ask: oanda.latestAsk ?? undefined,
-            prevClose,
-            candle: last,
-            recentBars: oanda.bars.slice(-3),
+            price: tvQ.price,
+            bid: tvQ.bid ?? duka.latestBid ?? undefined,
+            ask: tvQ.ask ?? duka.latestAsk ?? undefined,
+            prevClose: tvQ.prevClose,
+            candle: tvQ.candle1m,
+            recentBars: mergedRecent.slice(-3),
+            tfCandles: tvQ.tfCandles,
             isFinal: false,
-            source: 'oanda',
-            updatedAt: Date.now(),
+            source: 'tradingview',
+            updatedAt: tvQ.updatedAt,
           });
           continue;
         }
 
-        const duka = await fetchDukascopyMidCandles(sym, '1m', 3);
         if (duka.bars.length > 0) {
           const last = duka.bars[duka.bars.length - 1];
           const prevClose = (await this.getDailyPrevClose(sym, last.time)) ?? last.open;

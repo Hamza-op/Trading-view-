@@ -387,7 +387,68 @@ test('applyLiveCandleTick reconciles finalized previous 1m and 5m bars from rece
   assert.equal(res5m.candles[0].close, 3652.1);
   assert.equal(res5m.candles[1].high, 3653.0);
   assert.equal(res5m.candles[1].close, 3652.9);
+
+  // Authoritative tfCandles (5m / 15m) reconciles mid-bucket forming candle open/high/low/close
+  const direct5m = applyLiveCandleTick(
+    initial5m,
+    { time: t1200 + 360, open: 3652.9, high: 3653.2, low: 3652.4, close: 3652.6, volume: 2 },
+    '5m',
+    null,
+    undefined,
+    {
+      '5m': { time: t1200 + 300, open: 3651.8, high: 3653.5, low: 3651.5, close: 3652.6, volume: 0 },
+    }
+  );
+  assert.equal(direct5m.changed, true);
+  assert.equal(direct5m.candles[1].open, 3651.8);
+  assert.equal(direct5m.candles[1].high, 3653.5);
+  assert.equal(direct5m.candles[1].low, 3651.5);
+  assert.equal(direct5m.candles[1].close, 3652.6);
+  assert.equal(direct5m.candles[1].volume, 5); // Preserves existing volume when scanner sends 0
 });
+
+test('parseTvScannerResponse parses TradingView OANDA 1m..1H candles and skips 4H/1D NY-offset bars', async () => {
+  const { parseTvScannerResponse } = await import('./tvScanner');
+  const t1m = 1795991100; // 22:25:00 UTC
+  const t5m = 1795991100;
+  const t15m = 1795990500;
+  const t30m = 1795989600;
+  const t60m = 1795989600;
+  const t240m = 1795802400; // NY-aligned 18:00
+  const t1d = 1795989600;
+
+  const map = parseTvScannerResponse({
+    data: [
+      {
+        s: 'OANDA:EURUSD',
+        d: [
+          1.0938, 1.09385, 1.09375, 1.09382, 12, t1m,
+          1.09378, 1.09388, 1.09374, 1.09382, t5m,
+          1.09384, 1.09390, 1.09374, 1.09382, t15m,
+          1.09418, 1.09425, 1.09374, 1.09382, t30m,
+          1.09418, 1.09425, 1.09374, 1.09382, t60m,
+          1.09350, 1.09425, 1.09340, 1.09382, t240m,
+          1.09324, 1.09425, 1.09310, 1.09382, 0.00058, t1d, 1.09370, 1.09394,
+        ],
+      },
+    ],
+  });
+
+  const q = map.get('EURUSD');
+  assert.ok(q);
+  assert.equal(q.price, 1.09382);
+  assert.equal(q.bid, 1.09370);
+  assert.equal(q.ask, 1.09394);
+  assert.equal(q.prevClose, 1.09324);
+  assert.equal(q.tfCandles['1m']?.time, t1m);
+  assert.equal(q.tfCandles['5m']?.open, 1.09378);
+  assert.equal(q.tfCandles['15m']?.time, t15m);
+  assert.equal(q.tfCandles['30m']?.time, t30m);
+  assert.equal(q.tfCandles['1H']?.time, t60m);
+  assert.equal(q.tfCandles['4H'], undefined);
+  assert.equal(q.tfCandles['1D'], undefined);
+});
+
 
 
 

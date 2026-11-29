@@ -1,5 +1,6 @@
-import type { Candle, SymbolId } from './types';
+import type { Candle, SymbolId, Timeframe } from './types';
 import { getLatestRealQuote, isStaticHostingMode } from './marketClient';
+import { fetchTvScannerQuotes } from './tvScanner';
 
 export interface LiveTickMessage {
   symbol: SymbolId;
@@ -9,8 +10,9 @@ export interface LiveTickMessage {
   prevClose: number;
   candle: Candle;
   recentBars?: Candle[];
+  tfCandles?: Partial<Record<Timeframe, Candle>>;
   isFinal: boolean;
-  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo';
+  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo' | 'tradingview';
   updatedAt: number;
 }
 
@@ -19,10 +21,31 @@ const BINANCE_BROWSER_WS_URLS = [
   'wss://stream.binance.com:9443/stream?streams=btcusdt@kline_1m/btcusdt@bookTicker',
 ];
 
+const STATIC_TV_SYMBOLS: SymbolId[] = ['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'];
+const staticRecent1mBuffers = new Map<SymbolId, Candle[]>();
+
+export function recordStaticLive1mBar(symbol: SymbolId, bar: Candle): Candle[] {
+  const existing = staticRecent1mBuffers.get(symbol) ?? [];
+  const next = existing.slice();
+  const last = next[next.length - 1];
+  if (!last || bar.time > last.time) {
+    next.push({ ...bar });
+  } else if (bar.time === last.time) {
+    next[next.length - 1] = { ...bar };
+  }
+  const bounded = next.length > 180 ? next.slice(next.length - 180) : next;
+  staticRecent1mBuffers.set(symbol, bounded);
+  return bounded;
+}
+
+export function getStaticLive1mBars(symbol: SymbolId): Candle[] {
+  return staticRecent1mBuffers.get(symbol) ?? [];
+}
+
 /**
  * Connects to the backend Server-Sent Events live market stream (`/api/live/stream`)
  * when running with the local Express server, and automatically falls back to direct
- * browser Binance Spot WebSocket streaming on static hosts (e.g. GitHub Pages).
+ * browser Binance Spot WebSocket + TradingView OANDA scanner polling on static hosts.
  */
 export function startLiveFeedClient(
   onTicks: (ticks: LiveTickMessage[]) => void,
@@ -36,10 +59,11 @@ export function startLiveFeedClient(
   let es: EventSource | null = null;
   let ws: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let tvPollTimer: ReturnType<typeof setInterval> | null = null;
   let retryAttempt = 0;
   let wsIdx = 0;
   let sseFailures = 0;
-  let useDirectBinanceWs = isStaticHostingMode();
+  let useDirectMode = isStaticHostingMode();
 
   let latestBtcBar: Candle | null = null;
   let latestBtcBid: number | undefined;
@@ -53,9 +77,54 @@ export function startLiveFeedClient(
     }
   };
 
+  const pollTvScannerOnce = async () => {
+    if (closed) return;
+    const quotes = await fetchTvScannerQuotes(STATIC_TV_SYMBOLS, 2500);
+    if (closed || quotes.size === 0) return;
+
+    const batch: LiveTickMessage[] = [];
+    for (const sym of STATIC_TV_SYMBOLS) {
+      const q = quotes.get(sym);
+      if (!q) continue;
+      const buf = recordStaticLive1mBar(sym, q.candle1m);
+      batch.push({
+        symbol: sym,
+        price: q.price,
+        bid: q.bid,
+        ask: q.ask,
+        prevClose: q.prevClose,
+        candle: q.candle1m,
+        recentBars: buf.slice(-4),
+        tfCandles: q.tfCandles,
+        isFinal: false,
+        source: 'tradingview',
+        updatedAt: q.updatedAt,
+      });
+    }
+    if (batch.length > 0) {
+      onTicks(batch);
+    }
+  };
+
+  const startDirectTvScannerPoll = () => {
+    if (tvPollTimer != null || closed) return;
+    void pollTvScannerOnce();
+    tvPollTimer = setInterval(() => {
+      void pollTvScannerOnce();
+    }, 4_000);
+  };
+
+  const stopDirectTvScannerPoll = () => {
+    if (tvPollTimer != null) {
+      clearInterval(tvPollTimer);
+      tvPollTimer = null;
+    }
+  };
+
   const connectDirectBinanceWs = () => {
     if (closed || typeof WebSocket === 'undefined') return;
     clearReconnect();
+    startDirectTvScannerPoll();
     const url = BINANCE_BROWSER_WS_URLS[wsIdx % BINANCE_BROWSER_WS_URLS.length];
     try {
       ws = new WebSocket(url);
@@ -166,8 +235,8 @@ export function startLiveFeedClient(
     if (closed) return;
     clearReconnect();
 
-    if (useDirectBinanceWs || isStaticHostingMode() || typeof EventSource === 'undefined') {
-      useDirectBinanceWs = true;
+    if (useDirectMode || isStaticHostingMode() || typeof EventSource === 'undefined') {
+      useDirectMode = true;
       connectDirectBinanceWs();
       return;
     }
@@ -177,7 +246,7 @@ export function startLiveFeedClient(
     } catch {
       sseFailures++;
       if (sseFailures >= 2 || isStaticHostingMode()) {
-        useDirectBinanceWs = true;
+        useDirectMode = true;
         connectDirectBinanceWs();
         return;
       }
@@ -222,7 +291,7 @@ export function startLiveFeedClient(
       }
       sseFailures++;
       if (isStaticHostingMode() || sseFailures >= 2) {
-        useDirectBinanceWs = true;
+        useDirectMode = true;
         connectDirectBinanceWs();
         return;
       }
@@ -236,7 +305,7 @@ export function startLiveFeedClient(
     const delayMs = Math.min(15000, 1200 * Math.pow(1.6, retryAttempt));
     retryAttempt = Math.min(retryAttempt + 1, 8);
     reconnectTimer = setTimeout(() => {
-      if (useDirectBinanceWs) connectDirectBinanceWs();
+      if (useDirectMode) connectDirectBinanceWs();
       else connectSse();
     }, delayMs);
   };
@@ -246,6 +315,7 @@ export function startLiveFeedClient(
   return () => {
     closed = true;
     clearReconnect();
+    stopDirectTvScannerPoll();
     if (es) {
       es.close();
       es = null;

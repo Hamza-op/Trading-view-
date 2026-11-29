@@ -5,8 +5,8 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    # Refresh all 6 instruments' static market snapshots every 4 hours
-    - cron: '0 */4 * * *'
+    # Refresh all 6 instruments' static market snapshots every 30 minutes
+    - cron: '*/30 * * * *'
 
 permissions:
   contents: read

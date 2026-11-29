@@ -9,8 +9,10 @@ import {
 } from './types';
 import { loadHistoryChunk, saveHistoryChunk } from './db';
 import { registerRealDatasetBounds } from './historicalGenerator';
-import { getUtcBucketStart } from './replayHelpers';
+import { getUtcBucketStart, mergeExecBarsIntoChartCandles } from './replayHelpers';
 import { TIMEFRAME_SECONDS } from './instruments';
+import { fetchTvScannerQuotes, TV_SCANNER_TICKERS } from './tvScanner';
+import { getStaticLive1mBars, recordStaticLive1mBar } from './liveFeedClient';
 
 export interface ServerDatasetsResponse {
   dbExists: boolean;
@@ -409,6 +411,14 @@ export async function fetchLatestQuoteForSymbol(symbol: SymbolId): Promise<{
       } catch {
         // Fallback to cached snapshot quote
       }
+    } else if (TV_SCANNER_TICKERS[symbol]) {
+      const quotes = await fetchTvScannerQuotes([symbol], 2500);
+      const tvQ = quotes.get(symbol);
+      if (tvQ) {
+        const quote = { price: tvQ.price, prevClose: tvQ.prevClose, time: tvQ.candle1m.time };
+        latestCloseCache.set(symbol, quote);
+        return quote;
+      }
     }
     const preloaded = latestCloseCache.get(symbol);
     if (preloaded) return preloaded;
@@ -523,6 +533,40 @@ export async function fetchChartCandlesWindow(params: {
         candles = await stitchStaticAsOf(symbol, tf, allStatic, effectiveAsOf, limit, signal);
       } else {
         candles = allStatic.length > limit ? allStatic.slice(allStatic.length - limit) : allStatic;
+        // Overlay live TradingView OANDA candles & accumulated 1m bars in static hosting mode
+        if (symbol !== 'BTCUSD' && TV_SCANNER_TICKERS[symbol]) {
+          const quotes = await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 2500);
+          const tvQ = quotes.get(symbol);
+          if (tvQ) {
+            const recent1m = recordStaticLive1mBar(symbol, tvQ.candle1m);
+            const buf = recent1m.length > 0 ? recent1m : getStaticLive1mBars(symbol);
+            if (buf.length > 0) {
+              candles = mergeExecBarsIntoChartCandles(candles, buf, tf);
+            }
+            const tvBar = tf === '1m' ? tvQ.candle1m : tvQ.tfCandles[tf];
+            if (tvBar) {
+              const last = candles[candles.length - 1];
+              if (last && last.time === tvBar.time) {
+                candles = [
+                  ...candles.slice(0, -1),
+                  { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : last.volume },
+                ];
+              } else if (!last || tvBar.time > last.time) {
+                candles = [...candles, tvBar];
+              } else if (candles.length >= 2 && candles[candles.length - 2].time === tvBar.time) {
+                const prev = candles[candles.length - 2];
+                candles = [
+                  ...candles.slice(0, -2),
+                  { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : prev.volume },
+                  candles[candles.length - 1],
+                ];
+              }
+            }
+            if (candles.length > limit) {
+              candles = candles.slice(candles.length - limit);
+            }
+          }
+        }
       }
     }
 

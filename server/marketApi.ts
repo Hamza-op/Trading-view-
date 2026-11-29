@@ -584,21 +584,24 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
           if (!isHistoricalReplay) {
             const latestTick = liveFeed.getLatestTick(symbol);
             if (latestTick && latestTick.source !== 'swissquote') {
-              const liveAgg = aggregateLiveBars([latestTick.candle], tf);
-              if (liveAgg.length > 0) {
+              const directTf = latestTick.tfCandles?.[tf];
+              const incomingList = directTf ? [directTf] : aggregateLiveBars([latestTick.candle], tf);
+              if (incomingList.length > 0) {
                 const last = merged[merged.length - 1];
-                const incoming = liveAgg[0];
+                const incoming = incomingList[0];
                 if (last && last.time === incoming.time && latestTick.updatedAt >= fetchStartedAt) {
                   merged = [
                     ...merged.slice(0, -1),
-                    {
-                      time: last.time,
-                      open: last.open,
-                      high: Math.max(last.high, incoming.high),
-                      low: Math.min(last.low, incoming.low),
-                      close: incoming.close,
-                      volume: Math.max(last.volume, incoming.volume),
-                    },
+                    directTf
+                      ? { ...incoming, volume: incoming.volume > 0 ? incoming.volume : last.volume }
+                      : {
+                          time: last.time,
+                          open: last.open,
+                          high: Math.max(last.high, incoming.high),
+                          low: Math.min(last.low, incoming.low),
+                          close: incoming.close,
+                          volume: Math.max(last.volume, incoming.volume),
+                        },
                   ];
                 } else if (!last || incoming.time > last.time) {
                   merged = [...merged, incoming];
@@ -622,21 +625,24 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         if (!isHistoricalReplay) {
           const latestTick = liveFeed.getLatestTick(symbol);
           if (latestTick && latestTick.source !== 'swissquote') {
-            const liveAgg = aggregateLiveBars([latestTick.candle], tf);
-            if (liveAgg.length > 0) {
+            const directTf = latestTick.tfCandles?.[tf];
+            const incomingList = directTf ? [directTf] : aggregateLiveBars([latestTick.candle], tf);
+            if (incomingList.length > 0) {
               const last = candles[candles.length - 1];
-              const incoming = liveAgg[0];
+              const incoming = incomingList[0];
               if (last && last.time === incoming.time && latestTick.updatedAt >= fetchStartedAt) {
                 candles = [
                   ...candles.slice(0, -1),
-                  {
-                    time: last.time,
-                    open: last.open,
-                    high: Math.max(last.high, incoming.high),
-                    low: Math.min(last.low, incoming.low),
-                    close: incoming.close,
-                    volume: Math.max(last.volume, incoming.volume),
-                  },
+                  directTf
+                    ? { ...incoming, volume: incoming.volume > 0 ? incoming.volume : last.volume }
+                    : {
+                        time: last.time,
+                        open: last.open,
+                        high: Math.max(last.high, incoming.high),
+                        low: Math.min(last.low, incoming.low),
+                        close: incoming.close,
+                        volume: Math.max(last.volume, incoming.volume),
+                      },
                 ];
               } else if (!last || incoming.time > last.time) {
                 candles = [...candles, incoming];

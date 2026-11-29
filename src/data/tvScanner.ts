@@ -1,0 +1,193 @@
+import type { Candle, SymbolId, Timeframe } from './types';
+
+/**
+ * TradingView public scanner ticker mapping for live OANDA / BINANCE quote & OHLC alignment.
+ */
+export const TV_SCANNER_TICKERS: Partial<Record<SymbolId, string>> = {
+  'OANDA:XAUUSD': 'OANDA:XAUUSD',
+  EURUSD: 'OANDA:EURUSD',
+  USDJPY: 'OANDA:USDJPY',
+  DE30: 'OANDA:DE30EUR',
+  BTCUSD: 'BINANCE:BTCUSDT',
+};
+
+const TICKER_TO_SYMBOL = new Map<string, SymbolId>();
+for (const [sym, tvTicker] of Object.entries(TV_SCANNER_TICKERS)) {
+  if (tvTicker) TICKER_TO_SYMBOL.set(tvTicker, sym as SymbolId);
+}
+
+const SCANNER_COLUMNS = [
+  'open|1', 'high|1', 'low|1', 'close|1', 'volume|1', 'time|1',
+  'open|5', 'high|5', 'low|5', 'close|5', 'time|5',
+  'open|15', 'high|15', 'low|15', 'close|15', 'time|15',
+  'open|30', 'high|30', 'low|30', 'close|30', 'time|30',
+  'open|60', 'high|60', 'low|60', 'close|60', 'time|60',
+  'open|240', 'high|240', 'low|240', 'close|240', 'time|240',
+  'open', 'high', 'low', 'close', 'change_abs', 'time', 'bid', 'ask',
+] as const;
+
+export interface TvScannerSymbolQuote {
+  symbol: SymbolId;
+  tvTicker: string;
+  price: number;
+  bid?: number;
+  ask?: number;
+  prevClose: number;
+  candle1m: Candle;
+  tfCandles: Partial<Record<Timeframe, Candle>>;
+  updatedAt: number;
+}
+
+function readBar(
+  d: Array<number | null>,
+  offset: number,
+  vol = 0
+): Candle | null {
+  const o = d[offset];
+  const h = d[offset + 1];
+  const l = d[offset + 2];
+  const c = d[offset + 3];
+  const t = d[offset + 4];
+  if (
+    typeof o !== 'number' ||
+    typeof h !== 'number' ||
+    typeof l !== 'number' ||
+    typeof c !== 'number' ||
+    typeof t !== 'number' ||
+    !Number.isFinite(o) ||
+    !Number.isFinite(h) ||
+    !Number.isFinite(l) ||
+    !Number.isFinite(c) ||
+    !Number.isFinite(t) ||
+    o <= 0 ||
+    t <= 0
+  ) {
+    return null;
+  }
+  return {
+    time: Math.floor(t),
+    open: o,
+    high: Math.max(o, h, l, c),
+    low: Math.min(o, h, l, c),
+    close: c,
+    volume: Number.isFinite(vol) && vol >= 0 ? vol : 0,
+  };
+}
+
+export function parseTvScannerResponse(
+  json: { data?: Array<{ s?: string; d?: Array<number | null> }> },
+  nowMs = Date.now()
+): Map<SymbolId, TvScannerSymbolQuote> {
+  const out = new Map<SymbolId, TvScannerSymbolQuote>();
+  const rows = json?.data;
+  if (!Array.isArray(rows)) return out;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const tvTicker = row?.s;
+    const d = row?.d;
+    if (!tvTicker || !Array.isArray(d)) continue;
+    const symbol = TICKER_TO_SYMBOL.get(tvTicker);
+    if (!symbol) continue;
+
+    // 1m has an extra volume|1 column at index 4, time|1 at index 5
+    const vol1 = typeof d[4] === 'number' && Number.isFinite(d[4]) && d[4] >= 0 ? d[4] : 0;
+    const candle1m = readBar([d[0], d[1], d[2], d[3], d[5]], 0, vol1);
+    const bar5m = readBar(d, 6);
+    const bar15m = readBar(d, 11);
+    const bar30m = readBar(d, 16);
+    const bar1h = readBar(d, 21);
+    const bar4h = readBar(d, 26);
+
+    // Daily bar: open=31, high=32, low=33, close=34, change_abs=35, time=36, bid=37, ask=38
+    const dailyBar = readBar([d[31], d[32], d[33], d[34], d[36]], 0);
+    const dailyClose = typeof d[34] === 'number' && Number.isFinite(d[34]) ? d[34] : null;
+    const changeAbs = typeof d[35] === 'number' && Number.isFinite(d[35]) ? d[35] : null;
+    const bid = typeof d[37] === 'number' && Number.isFinite(d[37]) && d[37] > 0 ? d[37] : undefined;
+    const ask = typeof d[38] === 'number' && Number.isFinite(d[38]) && d[38] > 0 ? d[38] : undefined;
+
+    const primary1m = candle1m ?? dailyBar;
+    if (!primary1m) continue;
+
+    const price = primary1m.close;
+    const computedPrev =
+      dailyClose != null && changeAbs != null && dailyClose - changeAbs > 0
+        ? Number((dailyClose - changeAbs).toFixed(6))
+        : (dailyBar?.open ?? primary1m.open);
+
+    const tfCandles: Partial<Record<Timeframe, Candle>> = {
+      '1m': primary1m,
+    };
+    // Only attach UTC-aligned intraday frames (5m..1H) directly; 4H/1D on OANDA use NY 17:00 rollover
+    // and are folded cleanly via 1m UTC buckets to prevent duplicate/misaligned bars.
+    if (bar5m && bar5m.time % 300 === 0) tfCandles['5m'] = bar5m;
+    if (bar15m && bar15m.time % 900 === 0) tfCandles['15m'] = bar15m;
+    if (bar30m && bar30m.time % 1800 === 0) tfCandles['30m'] = bar30m;
+    if (bar1h && bar1h.time % 3600 === 0) tfCandles['1H'] = bar1h;
+
+    out.set(symbol, {
+      symbol,
+      tvTicker,
+      price,
+      bid,
+      ask,
+      prevClose: computedPrev,
+      candle1m: primary1m,
+      tfCandles,
+      updatedAt: nowMs,
+    });
+  }
+
+  return out;
+}
+
+let cachedMap: Map<SymbolId, TvScannerSymbolQuote> | null = null;
+let cachedAt = 0;
+let inFlightScan: Promise<Map<SymbolId, TvScannerSymbolQuote>> | null = null;
+
+/**
+ * Fetches live TradingView `OANDA:*` candle & BBO quote snapshots from the public CORS-enabled
+ * `scanner.tradingview.com/global/scan` endpoint (2.5s coalesced cache).
+ */
+export async function fetchTvScannerQuotes(
+  symbols: SymbolId[] = ['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'],
+  maxAgeMs = 2500
+): Promise<Map<SymbolId, TvScannerSymbolQuote>> {
+  if (cachedMap && Date.now() - cachedAt < maxAgeMs) {
+    return cachedMap;
+  }
+  if (inFlightScan) return inFlightScan;
+
+  const tickers = symbols
+    .map((s) => TV_SCANNER_TICKERS[s])
+    .filter((t): t is string => Boolean(t));
+  if (tickers.length === 0) return new Map();
+
+  inFlightScan = (async () => {
+    try {
+      const res = await fetch('https://scanner.tradingview.com/global/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbols: { tickers },
+          columns: SCANNER_COLUMNS,
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) return cachedMap ?? new Map();
+      const json = (await res.json()) as { data?: Array<{ s?: string; d?: Array<number | null> }> };
+      const parsed = parseTvScannerResponse(json, Date.now());
+      if (parsed.size > 0) {
+        cachedMap = parsed;
+        cachedAt = Date.now();
+      }
+      return parsed.size > 0 ? parsed : (cachedMap ?? new Map());
+    } catch {
+      return cachedMap ?? new Map();
+    } finally {
+      inFlightScan = null;
+    }
+  })();
+
+  return inFlightScan;
+}

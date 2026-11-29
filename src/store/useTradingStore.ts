@@ -1011,6 +1011,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             timestamp: tick.updatedAt,
             candle: tick.candle,
             recentBars: tick.recentBars,
+            tfCandles: tick.tfCandles,
             isFinal: tick.isFinal,
             source: tick.source,
           };

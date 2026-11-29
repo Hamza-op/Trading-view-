@@ -259,11 +259,21 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const forceFullSeriesSyncRef = useRef(false);
   const lastRenderedSeriesMetaRef = useRef<{
     series: ISeriesApi<SeriesType, Time> | null;
+    symbol: ChartPaneState['symbol'];
+    timeframe: ChartPaneState['timeframe'];
     chartType: ChartPaneState['chartType'];
     len: number;
     firstTime: number;
     lastTime: number;
-  }>({ series: null, chartType: pane.chartType, len: 0, firstTime: 0, lastTime: 0 });
+  }>({
+    series: null,
+    symbol: pane.symbol,
+    timeframe: pane.timeframe,
+    chartType: pane.chartType,
+    len: 0,
+    firstTime: 0,
+    lastTime: 0,
+  });
   const positions = useTradingStore((s) => s.positions);
   const pendingOrders = useTradingStore((s) => s.pendingOrders);
   const closedTrades = useTradingStore((s) => s.closedTrades);
@@ -447,6 +457,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     if (replayActive || provenance !== 'real' || !liveTick?.candle) return;
     const liveBar = liveTick.candle;
     const recentBars = liveTick.recentBars;
+    const tfCandles = liveTick.tfCandles;
     setRealCandlesState((prev) => {
       if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || prev.candles.length === 0) {
         return prev;
@@ -456,7 +467,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         liveBar,
         pane.timeframe,
         lastLive1mRef.current,
-        recentBars
+        recentBars,
+        tfCandles
       );
       lastLive1mRef.current = nextLive1m;
       if (!changed) return prev;
@@ -1338,6 +1350,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       !anchor &&
       !forceFullSync &&
       meta.series === series &&
+      meta.symbol === pane.symbol &&
+      meta.timeframe === pane.timeframe &&
       meta.chartType === pane.chartType &&
       pane.chartType !== 'heikin_ashi' &&
       pane.chartType !== 'renko' &&
@@ -1379,6 +1393,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
     lastRenderedSeriesMetaRef.current = {
       series,
+      symbol: pane.symbol,
+      timeframe: pane.timeframe,
       chartType: pane.chartType,
       len: displayCandles.length,
       firstTime: displayCandles[0]?.time ?? 0,

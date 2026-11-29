@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { ALL_SYMBOLS, SYMBOL_SOURCES } from './db.ts';
 import { fetchLiveCandlesForSymbol, type LiveCandleBar } from '../../server/liveMarketFeed.ts';
+import { fetchTvScannerQuotes } from '../../src/data/tvScanner.ts';
 import type { SymbolId, Timeframe } from '../../src/data/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -65,6 +66,9 @@ async function exportAll(): Promise<void> {
   }> = [];
 
   const latestQuotes: Partial<Record<SymbolId, { price: number; prevClose: number; time: number }>> = {};
+  const tvQuotes = !process.env.OANDA_API_KEY
+    ? await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 0)
+    : new Map();
   let totalBars = 0;
   let totalBytes = 0;
 
@@ -105,7 +109,14 @@ async function exportAll(): Promise<void> {
     }
 
     // Compute accurate Watchlist latest quote + previous completed UTC day close
-    if (dailyBars.length > 0) {
+    const tvQ = tvQuotes.get(symbol);
+    if (tvQ) {
+      latestQuotes[symbol] = {
+        price: tvQ.price,
+        prevClose: tvQ.prevClose,
+        time: tvQ.candle1m.time,
+      };
+    } else if (dailyBars.length > 0) {
       const lastDay = dailyBars[dailyBars.length - 1];
       const prevDay = dailyBars.length > 1 ? dailyBars[dailyBars.length - 2] : lastDay;
       const latestBar = last1mBar ?? lastDay;
