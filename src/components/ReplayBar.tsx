@@ -1,21 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import {
   Calendar,
+  Eye,
+  EyeOff,
   FastForward,
+  MoreHorizontal,
   Pause,
   Play,
   RotateCcw,
   Scissors,
   Shuffle,
-  SkipBack,
   SkipForward,
   X,
 } from 'lucide-react';
+import { ReplayStepSize } from '../data/types';
 import { formatTimestampInTz } from '../chart/transforms';
 import { getDatasetTimeBounds } from '../data/historicalGenerator';
 import { useTradingStore } from '../store/useTradingStore';
+import { ProvenanceBadge } from './ProvenanceBadge';
 
 const SPEEDS = [0.5, 1, 2, 5, 10, 25];
+
+const STEP_OPTIONS: Array<{ value: ReplayStepSize; label: string }> = [
+  { value: 'chart', label: 'Chart TF' },
+  { value: '1m', label: '1m' },
+  { value: '5m', label: '5m' },
+  { value: '15m', label: '15m' },
+  { value: '1H', label: '1H' },
+];
 
 const LOOKBACK_PRESETS: { label: string; daysBack: number }[] = [
   { label: '-1W', daysBack: 7 },
@@ -31,12 +43,22 @@ function toUtcDatetimeLocal(sec: number): string {
   return new Date(sec * 1000).toISOString().slice(0, 16);
 }
 
+function formatTimeOnlyUtc(sec: number): string {
+  return new Date(sec * 1000).toISOString().slice(11, 16);
+}
+
 export const ReplayBar: React.FC = () => {
   const replayActive = useTradingStore((s) => s.replayActive);
   const replayPickingBar = useTradingStore((s) => s.replayPickingBar);
   const replayPlaying = useTradingStore((s) => s.replayPlaying);
   const replaySpeed = useTradingStore((s) => s.replaySpeed);
+  const replayStepSize = useTradingStore((s) => s.replayStepSize);
   const replayTimestamp = useTradingStore((s) => s.replayTimestamp);
+  const replayBarCount = useTradingStore((s) => s.replayBarCount);
+  const blindMode = useTradingStore((s) => s.blindMode);
+  const blindRevealed = useTradingStore((s) => s.blindRevealed);
+  const closedTradesCount = useTradingStore((s) => s.closedTrades.length);
+  const openPositionsCount = useTradingStore((s) => s.positions.length);
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
   const bottomDrawerOpen = useTradingStore((s) => s.bottomDrawerOpen);
   const bottomDrawerHeight = useTradingStore((s) => s.bottomDrawerHeight);
@@ -50,19 +72,24 @@ export const ReplayBar: React.FC = () => {
   const setReplayPickingBar = useTradingStore((s) => s.setReplayPickingBar);
   const setReplayPlaying = useTradingStore((s) => s.setReplayPlaying);
   const setReplaySpeed = useTradingStore((s) => s.setReplaySpeed);
+  const setReplayStepSize = useTradingStore((s) => s.setReplayStepSize);
+  const toggleBlindMode = useTradingStore((s) => s.toggleBlindMode);
+  const revealBlindSession = useTradingStore((s) => s.revealBlindSession);
   const stepReplayForward = useTradingStore((s) => s.stepReplayForward);
-  const stepReplayBackward = useTradingStore((s) => s.stepReplayBackward);
   const jumpReplayToNextSession = useTradingStore((s) => s.jumpReplayToNextSession);
   const jumpReplayToRandomDate = useTradingStore((s) => s.jumpReplayToRandomDate);
   const startReplayAtTimestamp = useTradingStore((s) => s.startReplayAtTimestamp);
-  const resetReplaySession = useTradingStore((s) => s.resetReplaySession);
+  const saveRunAndReset = useTradingStore((s) => s.saveRunAndReset);
+  const requestConfirm = useTradingStore((s) => s.requestConfirm);
   const toggleReplayMode = useTradingStore((s) => s.toggleReplayMode);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   void marketDataRevision;
   const bounds = getDatasetTimeBounds(activePane.symbol, customDatasets[activePane.symbol]);
+  const isBlindHidden = blindMode && !blindRevealed;
 
   const [dateInput, setDateInput] = useState(() => toUtcDatetimeLocal(bounds.maxTime - 86400));
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Keep date input synced when opening picker
   useEffect(() => {
@@ -71,14 +98,30 @@ export const ReplayBar: React.FC = () => {
     }
   }, [showDatePicker, replayTimestamp]);
 
-  // Playback interval engine
+  // Close date picker automatically if blind mode hides timestamps
+  useEffect(() => {
+    if (isBlindHidden && showDatePicker) {
+      setShowDatePicker(false);
+    }
+  }, [isBlindHidden, showDatePicker, setShowDatePicker]);
+
+  // Playback interval engine (forward-only, guarded against overlapping async steps)
   useEffect(() => {
     if (!replayActive || !replayPlaying) return;
-    const ms = Math.max(40, Math.round(1000 / replaySpeed));
+    let cancelled = false;
+    let inFlight = false;
+    const ms = Math.max(50, Math.round(1000 / replaySpeed));
     const timer = setInterval(() => {
-      stepReplayForward();
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      void stepReplayForward().finally(() => {
+        inFlight = false;
+      });
     }, ms);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [replayActive, replayPlaying, replaySpeed, stepReplayForward]);
 
   if (!replayActive) return null;
@@ -87,19 +130,33 @@ export const ReplayBar: React.FC = () => {
     e.preventDefault();
     const ms = Date.parse(dateInput + 'Z');
     if (!Number.isNaN(ms)) {
-      startReplayAtTimestamp(Math.floor(ms / 1000));
+      void startReplayAtTimestamp(Math.floor(ms / 1000));
       setShowDatePicker(false);
     }
   };
 
   const handleQuickJump = (daysBack: number) => {
     const target = Math.max(bounds.minTime, bounds.maxTime - daysBack * 86400);
-    startReplayAtTimestamp(target);
+    void startReplayAtTimestamp(target);
     setDateInput(toUtcDatetimeLocal(target));
     setShowDatePicker(false);
   };
 
-  const bottomOffset = bottomDrawerOpen ? bottomDrawerHeight + 104 : 104;
+  const handleConfirmReset = () => {
+    setMobileMenuOpen(false);
+    requestConfirm({
+      title: 'Save Run & Reset Replay?',
+      message:
+        closedTradesCount > 0 || openPositionsCount > 0
+          ? `This will archive your current session (${closedTradesCount} closed trade${closedTradesCount === 1 ? '' : 's'}) to the Runs tab, close any open positions, reset balance, and start a clean replay session.`
+          : 'This will reset the current replay session, balance, and session drawings.',
+      confirmLabel: closedTradesCount > 0 ? 'Save Run & Reset' : 'Reset Session',
+      danger: true,
+      onConfirm: () => saveRunAndReset(),
+    });
+  };
+
+  const bottomOffset = bottomDrawerOpen ? bottomDrawerHeight + 68 : 64;
 
   return (
     <div
@@ -107,14 +164,15 @@ export const ReplayBar: React.FC = () => {
       style={{ bottom: bottomOffset }}
       className="fixed left-1/2 -translate-x-1/2 z-30 select-none max-w-[96vw]"
     >
-      {showDatePicker && (
+      {/* Jump-to-Date Popover (disabled while Blind Mode is hidden) */}
+      {showDatePicker && !isBlindHidden && (
         <form
           data-testid="replay-date-picker"
           onSubmit={handleJumpDate}
-          className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 w-[290px] max-w-[92vw] bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl p-2.5 flex flex-col gap-2 z-50 text-xs"
+          className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 w-[296px] max-w-[92vw] bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl p-2.5 flex flex-col gap-2 z-50 text-xs"
         >
-          <div className="flex items-center justify-between text-[10px] text-[#787B86] font-medium">
-            <span>Jump to UTC Date (3Y History)</span>
+          <div className="flex items-center justify-between text-[11px] text-[#A1A7B5] font-medium">
+            <span>Jump to UTC Date</span>
             <span className="font-mono text-[#D1D4DC]">
               {toUtcDatetimeLocal(bounds.minTime).slice(0, 10)} → {toUtcDatetimeLocal(bounds.maxTime).slice(0, 10)}
             </span>
@@ -150,138 +208,289 @@ export const ReplayBar: React.FC = () => {
         </form>
       )}
 
-      <div className="flex flex-nowrap items-center gap-1 bg-[#1E222D] border border-[#2962FF]/60 rounded-md shadow-2xl px-2 py-1.5 text-xs overflow-x-auto no-scrollbar whitespace-nowrap">
-        {/* Pick Bar Scissor */}
+      {/* Mobile Overflow Secondary Controls Popover */}
+      {mobileMenuOpen && (
+        <div
+          data-testid="replay-mobile-menu"
+          className="sm:hidden absolute bottom-full mb-2 right-0 w-56 bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl p-1.5 flex flex-col gap-1 z-50 text-xs"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setReplayPickingBar(!replayPickingBar);
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+          >
+            <Scissors className="w-4 h-4 text-[#2962FF]" />
+            <span>{replayPickingBar ? 'Cancel Select Bar' : 'Select Start Bar'}</span>
+          </button>
+          {!isBlindHidden && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowDatePicker(!showDatePicker);
+                setMobileMenuOpen(false);
+              }}
+              className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+            >
+              <Calendar className="w-4 h-4 text-[#2962FF]" />
+              <span>Jump to Date</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              void jumpReplayToRandomDate(true);
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+          >
+            <Shuffle className="w-4 h-4 text-[#F59E0B]" />
+            <span>Random Blind Start</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              toggleBlindMode();
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+          >
+            {blindMode ? <EyeOff className="w-4 h-4 text-[#F59E0B]" /> : <Eye className="w-4 h-4" />}
+            <span>{blindMode ? 'Disable Blind Mode' : 'Enable Blind Mode'}</span>
+          </button>
+          {isBlindHidden && (
+            <button
+              type="button"
+              onClick={() => {
+                revealBlindSession();
+                setMobileMenuOpen(false);
+              }}
+              className="flex items-center gap-2 px-2.5 min-h-[40px] rounded bg-[#F59E0B]/15 text-[#F59E0B] font-semibold text-left"
+            >
+              <Eye className="w-4 h-4" />
+              <span>Reveal Symbol &amp; Dates</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              void jumpReplayToNextSession();
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+          >
+            <FastForward className="w-4 h-4" />
+            <span>Next Session</span>
+          </button>
+          <div className="border-t border-[#2A2E39] my-0.5" />
+          <button
+            type="button"
+            onClick={handleConfirmReset}
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#EF5350]/15 text-[#EF5350] text-left"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>Save Run &amp; Reset</span>
+          </button>
+        </div>
+      )}
+
+      {/* Main Floating Bar */}
+      <div className="flex flex-nowrap items-center gap-1 bg-[#1E222D] border border-[#2962FF]/60 rounded-md shadow-2xl px-1.5 sm:px-2 py-1 sm:py-1.5 text-xs overflow-x-auto no-scrollbar whitespace-nowrap">
+        {/* Compact Provenance Pill (hidden on xs) */}
+        <div className="hidden lg:flex items-center mr-0.5 shrink-0">
+          <ProvenanceBadge symbol={activePane.symbol} compact />
+        </div>
+
+        {/* Desktop Secondary Left Controls */}
         <button
           type="button"
           onClick={() => setReplayPickingBar(!replayPickingBar)}
           title="Click any candle on chart to start replay"
-          className={`flex items-center gap-1 px-2 py-1 rounded font-medium transition-colors shrink-0 ${
+          className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded font-medium transition-colors shrink-0 ${
             replayPickingBar ? 'bg-[#2962FF] text-white' : 'hover:bg-[#2A2E39] text-[#D1D4DC]'
           }`}
         >
           <Scissors className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Select Bar</span>
+          <span className="hidden md:inline">Select Bar</span>
         </button>
 
-        {/* Jump to Date Picker (Up to 3 Years History) */}
+        {!isBlindHidden && (
+          <button
+            type="button"
+            onClick={() => setShowDatePicker(!showDatePicker)}
+            title="Jump to UTC Date"
+            className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded transition-colors shrink-0 ${
+              showDatePicker ? 'bg-[#2962FF] text-white' : 'hover:bg-[#2A2E39] text-[#D1D4DC]'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Date</span>
+          </button>
+        )}
+
+        {/* Blind Mode Toggle */}
         <button
           type="button"
-          onClick={() => setShowDatePicker(!showDatePicker)}
-          title="Jump to Date (Up to 3 Years Back)"
-          className={`flex items-center gap-1 px-2 py-1 rounded transition-colors shrink-0 ${
-            showDatePicker ? 'bg-[#2962FF] text-white' : 'hover:bg-[#2A2E39] text-[#D1D4DC]'
+          data-testid="replay-blind-toggle"
+          onClick={toggleBlindMode}
+          title="Blind Mode: hides symbol, dates, and year until revealed"
+          className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded font-medium transition-colors shrink-0 ${
+            blindMode
+              ? 'bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/40'
+              : 'hover:bg-[#2A2E39] text-[#D1D4DC]'
           }`}
         >
-          <Calendar className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Date</span>
+          {blindMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          <span className="hidden md:inline">Blind</span>
         </button>
 
-      {/* Random Blind Backtest Date */}
-      <button
-        type="button"
-        onClick={jumpReplayToRandomDate}
-        title="Jump to Random Date (Blind Backtest)"
-        aria-label="Random Date"
-        className="p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC]"
-      >
-        <Shuffle className="w-3.5 h-3.5" />
-      </button>
-
-      <div className="w-px h-5 bg-[#2A2E39] mx-0.5" />
-
-      {/* Step Backward */}
-      <button
-        type="button"
-        onClick={stepReplayBackward}
-        title="Step Backward 1 Bar (Left Arrow)"
-        aria-label="Step Backward"
-        className="p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC]"
-      >
-        <SkipBack className="w-4 h-4" />
-      </button>
-
-      {/* Play / Pause */}
-      <button
-        type="button"
-        onClick={() => setReplayPlaying(!replayPlaying)}
-        title="Play / Pause (Space)"
-        aria-label={replayPlaying ? 'Pause Replay' : 'Play Replay'}
-        className="p-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white"
-      >
-        {replayPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-      </button>
-
-      {/* Step Forward */}
-      <button
-        type="button"
-        onClick={stepReplayForward}
-        title="Step Forward 1 Bar (Right Arrow)"
-        aria-label="Step Forward"
-        className="p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC]"
-      >
-        <SkipForward className="w-4 h-4" />
-      </button>
-
-      {/* Next Session */}
-      <button
-        type="button"
-        onClick={jumpReplayToNextSession}
-        title="Jump to Next Trading Session"
-        aria-label="Next Session"
-        className="flex items-center gap-1 px-2 py-1 rounded hover:bg-[#2A2E39] text-[#D1D4DC]"
-      >
-        <FastForward className="w-3.5 h-3.5" />
-        <span className="hidden lg:inline">Next Session</span>
-      </button>
-
-      <div className="w-px h-5 bg-[#2A2E39] mx-0.5" />
-
-      {/* Speed Selector */}
-      <select
-        aria-label="Replay Speed"
-        value={replaySpeed}
-        onChange={(e) => setReplaySpeed(Number(e.target.value))}
-        className="bg-[#131722] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] font-mono text-[#D1D4DC]"
-      >
-        {SPEEDS.map((sp) => (
-          <option key={sp} value={sp}>
-            {sp}x
-          </option>
-        ))}
-      </select>
-
-      {/* Current Replay Timestamp */}
-      {replayTimestamp != null && (
-        <span
-          data-testid="replay-timestamp"
-          className="hidden sm:inline px-2 text-[11px] font-mono text-[#FBC02D] tabular-nums"
+        {/* Random Blind Start */}
+        <button
+          type="button"
+          data-testid="replay-random-blind-btn"
+          onClick={() => void jumpReplayToRandomDate(true)}
+          title="Start Random Blind Session (avoids previously replayed windows)"
+          aria-label="Random Blind Date"
+          className="hidden sm:inline-flex p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC] shrink-0"
         >
-          {formatTimestampInTz(replayTimestamp, timezone)}
-        </span>
-      )}
+          <Shuffle className="w-3.5 h-3.5" />
+        </button>
 
-      {/* Reset Session */}
-      <button
-        type="button"
-        onClick={resetReplaySession}
-        title="Reset Replay Session & Account"
-        aria-label="Reset Replay Session"
-        className="p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC]"
-      >
-        <RotateCcw className="w-3.5 h-3.5" />
-      </button>
+        <div className="hidden sm:block w-px h-5 bg-[#2A2E39] mx-0.5 shrink-0" />
 
-      {/* Exit Replay */}
-      <button
-        type="button"
-        onClick={toggleReplayMode}
-        title="Exit Bar Replay"
-        aria-label="Exit Bar Replay"
-        className="p-1.5 rounded hover:bg-[#2A2E39] text-[#EF5350]"
-      >
-        <X className="w-4 h-4" />
-      </button>
+        {/* Play / Pause (Forward-only: NO Step Backward!) */}
+        <button
+          type="button"
+          data-testid="replay-play-btn"
+          onClick={() => setReplayPlaying(!replayPlaying)}
+          title="Play / Pause (Space)"
+          aria-label={replayPlaying ? 'Pause Replay' : 'Play Replay'}
+          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white flex items-center justify-center shrink-0"
+        >
+          {replayPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+        </button>
+
+        {/* Step Forward */}
+        <button
+          type="button"
+          data-testid="replay-step-forward-btn"
+          onClick={() => void stepReplayForward()}
+          title="Step Forward (Right Arrow)"
+          aria-label="Step Forward"
+          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC] flex items-center justify-center shrink-0"
+        >
+          <SkipForward className="w-4 h-4" />
+        </button>
+
+        {/* Step Size Selector */}
+        <select
+          aria-label="Replay Step Size"
+          data-testid="replay-step-size"
+          value={replayStepSize}
+          onChange={(e) => setReplayStepSize(e.target.value as ReplayStepSize)}
+          title="Step granularity per tick"
+          className="min-h-[36px] sm:min-h-0 bg-[#131722] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] font-mono text-[#D1D4DC] shrink-0"
+        >
+          {STEP_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+
+        {/* Speed Selector */}
+        <select
+          aria-label="Replay Speed"
+          value={replaySpeed}
+          onChange={(e) => setReplaySpeed(Number(e.target.value))}
+          className="min-h-[36px] sm:min-h-0 bg-[#131722] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] font-mono text-[#D1D4DC] shrink-0"
+        >
+          {SPEEDS.map((sp) => (
+            <option key={sp} value={sp}>
+              {sp}x
+            </option>
+          ))}
+        </select>
+
+        {/* Next Session (desktop) */}
+        <button
+          type="button"
+          onClick={() => void jumpReplayToNextSession()}
+          title="Jump to Next Trading Session (DST-aware)"
+          aria-label="Next Session"
+          className="hidden sm:flex items-center gap-1 px-2 py-1 rounded hover:bg-[#2A2E39] text-[#D1D4DC] shrink-0"
+        >
+          <FastForward className="w-3.5 h-3.5" />
+          <span className="hidden xl:inline">Next Session</span>
+        </button>
+
+        <div className="hidden sm:block w-px h-5 bg-[#2A2E39] mx-0.5 shrink-0" />
+
+        {/* Current Replay Timestamp OR Blind Bar Counter + Reveal */}
+        {isBlindHidden ? (
+          <div className="flex items-center gap-1.5 px-1.5 shrink-0">
+            <span
+              data-testid="replay-blind-counter"
+              className="text-[11px] font-mono text-[#F59E0B] tabular-nums"
+            >
+              bar {replayBarCount}
+              {replayTimestamp != null ? ` · ${formatTimeOnlyUtc(replayTimestamp)} UTC` : ''}
+            </span>
+            <button
+              type="button"
+              data-testid="replay-reveal-btn"
+              onClick={revealBlindSession}
+              className="px-2 py-0.5 rounded bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 border border-[#F59E0B]/50 text-[#F59E0B] text-[11px] font-semibold"
+            >
+              Reveal
+            </button>
+          </div>
+        ) : (
+          replayTimestamp != null && (
+            <span
+              data-testid="replay-timestamp"
+              className="hidden sm:inline px-2 text-[11px] font-mono text-[#FBC02D] tabular-nums shrink-0"
+            >
+              {formatTimestampInTz(replayTimestamp, timezone)}
+            </span>
+          )
+        )}
+
+        {/* Save Run & Reset (desktop) */}
+        <button
+          type="button"
+          data-testid="replay-reset-btn"
+          onClick={handleConfirmReset}
+          title="Save Run & Reset Replay Session"
+          aria-label="Save Run and Reset Replay Session"
+          className="hidden sm:inline-flex p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC] shrink-0"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Mobile Secondary Overflow Menu Trigger */}
+        <button
+          type="button"
+          data-testid="replay-mobile-more-btn"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          aria-label="More Replay Options"
+          className="sm:hidden min-w-[40px] min-h-[40px] p-2 rounded hover:bg-[#2A2E39] text-[#D1D4DC] flex items-center justify-center shrink-0"
+        >
+          <MoreHorizontal className="w-4 h-4" />
+        </button>
+
+        {/* Exit Replay */}
+        <button
+          type="button"
+          onClick={toggleReplayMode}
+          title="Exit Bar Replay"
+          aria-label="Exit Bar Replay"
+          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded hover:bg-[#2A2E39] text-[#EF5350] flex items-center justify-center shrink-0"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
     </div>
   );

@@ -1,65 +1,98 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Archive,
   BarChart3,
   BookOpen,
   ChevronDown,
   ChevronUp,
   Code2,
+  Crosshair,
+  Database,
   Download,
+  Loader2,
   Play,
   Sliders,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
+import { ClosedTrade, DataProvenance, SavedRun } from '../data/types';
 import { INSTRUMENTS, formatPrice } from '../data/instruments';
 import { getChartCandles } from '../data/historicalGenerator';
+import { fetchChartCandlesWindow, getSymbolProvenance } from '../data/marketClient';
+import { persistence } from '../data/db';
 import { formatTimestampInTz } from '../chart/transforms';
 import { getPositionUnrealized } from '../backtest/broker';
-import { computePerformanceAnalytics, EquityPoint } from '../backtest/analytics';
 import {
-  OptimizationRow,
-  optimizeStrategyParams,
-  runAutomatedStrategy,
-} from '../backtest/strategyRunner';
+  computePerformanceAnalytics,
+  EquityPoint,
+  RDistributionBucket,
+} from '../backtest/analytics';
+import { OptimizationRow } from '../backtest/strategyRunner';
+import { optimizeStrategyInWorker, runStrategyInWorker } from '../backtest/strategyWorkerClient';
 import { useTradingStore } from '../store/useTradingStore';
+import { ProvenanceBadge } from './ProvenanceBadge';
 
-const JOURNAL_PRESET_TAGS = ['A+ Setup', 'HTF Aligned', 'Liquidity Sweep', 'OB Retest', 'FOMO', 'Early Exit'];
+const JOURNAL_PRESET_TAGS = [
+  'A+ Setup',
+  'HTF Aligned',
+  'Liquidity Sweep',
+  'OB Retest',
+  'MSNR Level',
+  'CRT Sweep',
+  'Killzone',
+];
 
-const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number }> = ({
+const MISTAKE_TAGS = [
+  'Early Exit',
+  'FOMO',
+  'Moved SL',
+  'Over-sized',
+  'Ignored HTF',
+  'Chased Entry',
+];
+
+function formatDuration(sec?: number): string {
+  if (sec == null || sec < 0) return '—';
+  if (sec < 60) return `${Math.round(sec)}s`;
+  const mins = Math.floor(sec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (hrs < 24) return `${hrs}h ${remM}m`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ${hrs % 24}h`;
+}
+
+const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number; title?: string }> = ({
   curve,
   startingBalance,
+  title = 'Equity Curve',
 }) => {
   if (curve.length < 2) {
     return (
-      <div className="h-36 flex items-center justify-center text-xs text-[#787B86] border border-[#2A2E39] rounded bg-[#131722]">
-        Execute trades or run a strategy to plot your equity curve and drawdown.
+      <div className="h-32 flex items-center justify-center text-xs text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]">
+        Execute trades or run a strategy to plot your equity curve.
       </div>
     );
   }
 
-  const W = 640;
-  const H = 148;
+  const W = 520;
+  const H = 128;
   const pad = 12;
   const equities = curve.map((p) => p.equity);
   const minEq = Math.min(startingBalance, ...equities);
   const maxEq = Math.max(startingBalance, ...equities);
   const span = Math.max(1, maxEq - minEq);
-  const maxDd = Math.max(1, ...curve.map((p) => p.drawdownPct));
 
   const xAt = (i: number) => pad + (i / (curve.length - 1)) * (W - pad * 2);
   const yAt = (eq: number) => H - pad - ((eq - minEq) / span) * (H - pad * 2);
   const baseY = yAt(startingBalance);
 
-  const eqLine = curve.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.equity).toFixed(1)}`).join(' ');
-  const eqArea = `${eqLine} L ${xAt(curve.length - 1).toFixed(1)} ${H - pad} L ${xAt(0).toFixed(1)} ${H - pad} Z`;
-
-  const ddLine = curve
-    .map((p, i) => {
-      const y = pad + (p.drawdownPct / maxDd) * 28;
-      return `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${y.toFixed(1)}`;
-    })
+  const eqLine = curve
+    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.equity).toFixed(1)}`)
     .join(' ');
-  const ddArea = `M ${xAt(0).toFixed(1)} ${pad} ${ddLine.slice(1)} L ${xAt(curve.length - 1).toFixed(1)} ${pad} Z`;
+  const eqArea = `${eqLine} L ${xAt(curve.length - 1).toFixed(1)} ${H - pad} L ${xAt(0).toFixed(1)} ${H - pad} Z`;
 
   const finalEq = curve[curve.length - 1].equity;
   const isProfit = finalEq >= startingBalance;
@@ -67,12 +100,12 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number }
   return (
     <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
       <div className="flex items-center justify-between text-[11px] mb-1">
-        <span className="text-[#787B86] font-medium">Equity Curve & Drawdown Overlay</span>
+        <span className="text-[#A1A7B5] font-medium">{title}</span>
         <span className={`font-mono font-semibold tabular-nums ${isProfit ? 'text-[#26A69A]' : 'text-[#EF5350]'}`}>
           ${finalEq.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-32 block">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-28 block">
         <line
           x1={pad}
           y1={baseY}
@@ -82,7 +115,6 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number }
           strokeDasharray="4 4"
           strokeWidth="1"
         />
-        <path d={ddArea} fill="rgba(239, 83, 80, 0.18)" />
         <path d={eqArea} fill={isProfit ? 'rgba(38, 166, 154, 0.16)' : 'rgba(239, 83, 80, 0.14)'} />
         <path
           d={eqLine}
@@ -90,6 +122,157 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number }
           stroke={isProfit ? '#26A69A' : '#EF5350'}
           strokeWidth="2"
         />
+      </svg>
+    </div>
+  );
+};
+
+const DrawdownChartSvg: React.FC<{ curve: EquityPoint[] }> = ({ curve }) => {
+  if (curve.length < 2) {
+    return (
+      <div className="h-32 flex items-center justify-center text-xs text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]">
+        Drawdown curve appears after closed trades.
+      </div>
+    );
+  }
+
+  const W = 520;
+  const H = 128;
+  const pad = 12;
+  const maxDd = Math.max(1, ...curve.map((p) => p.drawdownPct));
+  const xAt = (i: number) => pad + (i / (curve.length - 1)) * (W - pad * 2);
+  const yAt = (dd: number) => pad + (dd / maxDd) * (H - pad * 2);
+
+  const ddLine = curve
+    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.drawdownPct).toFixed(1)}`)
+    .join(' ');
+  const ddArea = `M ${xAt(0).toFixed(1)} ${pad} ${ddLine.slice(1)} L ${xAt(curve.length - 1).toFixed(1)} ${pad} Z`;
+
+  return (
+    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
+      <div className="flex items-center justify-between text-[11px] mb-1">
+        <span className="text-[#A1A7B5] font-medium">Drawdown Curve (%)</span>
+        <span className="font-mono font-semibold tabular-nums text-[#EF5350]">
+          Max -{maxDd.toFixed(2)}%
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-28 block">
+        <line x1={pad} y1={pad} x2={W - pad} y2={pad} stroke="#2A2E39" strokeWidth="1" />
+        <path d={ddArea} fill="rgba(239, 83, 80, 0.22)" />
+        <path d={ddLine} fill="none" stroke="#EF5350" strokeWidth="1.8" />
+      </svg>
+    </div>
+  );
+};
+
+const RHistogramSvg: React.FC<{ buckets: RDistributionBucket[] }> = ({ buckets }) => {
+  const maxCount = Math.max(1, ...buckets.map((b) => b.count));
+  const total = buckets.reduce((a, b) => a + b.count, 0);
+
+  if (total === 0) {
+    return (
+      <div className="h-32 flex items-center justify-center text-xs text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]">
+        R-multiple histogram appears after closed trades.
+      </div>
+    );
+  }
+
+  return (
+    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
+      <div className="flex items-center justify-between text-[11px] mb-1.5">
+        <span className="text-[#A1A7B5] font-medium">R-Multiple Distribution</span>
+        <span className="font-mono text-[10px] text-[#A1A7B5]">{total} trades</span>
+      </div>
+      <div className="grid grid-cols-7 gap-1.5 items-end h-24 pt-2">
+        {buckets.map((b) => {
+          const pct = Math.round((b.count / maxCount) * 100);
+          return (
+            <div key={b.label} className="flex flex-col items-center h-full justify-end gap-1">
+              <span className="text-[9px] font-mono text-[#D1D4DC] tabular-nums">
+                {b.count > 0 ? b.count : ''}
+              </span>
+              <div className="w-full flex-1 flex items-end">
+                <div
+                  style={{ height: `${Math.max(b.count > 0 ? 8 : 2, pct)}%` }}
+                  className={`w-full rounded-t ${
+                    b.count === 0
+                      ? 'bg-[#2A2E39]/50'
+                      : b.isPositive
+                      ? 'bg-[#26A69A]/85'
+                      : 'bg-[#EF5350]/85'
+                  }`}
+                />
+              </div>
+              <span className="text-[9px] font-mono text-[#A1A7B5] whitespace-nowrap">{b.label}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const RunCompareSvg: React.FC<{ runA: SavedRun; runB: SavedRun }> = ({ runA, runB }) => {
+  const curveA = useMemo(
+    () => computePerformanceAnalytics(runA.trades, runA.startingBalance).equityCurve,
+    [runA]
+  );
+  const curveB = useMemo(
+    () => computePerformanceAnalytics(runB.trades, runB.startingBalance).equityCurve,
+    [runB]
+  );
+
+  // Normalize to % return from starting balance so runs with different balances compare cleanly
+  const pctA = curveA.map((p) => ((p.equity - runA.startingBalance) / Math.max(1, runA.startingBalance)) * 100);
+  const pctB = curveB.map((p) => ((p.equity - runB.startingBalance) / Math.max(1, runB.startingBalance)) * 100);
+
+  const all = [0, ...pctA, ...pctB];
+  const minV = Math.min(...all);
+  const maxV = Math.max(...all);
+  const span = Math.max(0.5, maxV - minV);
+  const maxLen = Math.max(2, pctA.length, pctB.length);
+  const W = 600;
+  const H = 140;
+  const pad = 12;
+
+  const xAt = (i: number, len: number) =>
+    pad + (len <= 1 ? 0 : (i / (len - 1)) * (W - pad * 2));
+  const yAt = (v: number) => H - pad - ((v - minV) / span) * (H - pad * 2);
+
+  const pathA = pctA
+    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i, Math.max(2, maxLen)).toFixed(1)} ${yAt(v).toFixed(1)}`)
+    .join(' ');
+  const pathB = pctB
+    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i, Math.max(2, maxLen)).toFixed(1)} ${yAt(v).toFixed(1)}`)
+    .join(' ');
+
+  return (
+    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2.5 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span className="font-semibold text-[#D1D4DC]">Overlaid Equity Comparison (% Return)</span>
+        <div className="flex items-center gap-3 font-mono text-[10px]">
+          <span className="flex items-center gap-1 text-[#2962FF]">
+            <span className="w-2.5 h-0.5 bg-[#2962FF] inline-block" />
+            {runA.name}
+          </span>
+          <span className="flex items-center gap-1 text-[#26A69A]">
+            <span className="w-2.5 h-0.5 bg-[#26A69A] inline-block" />
+            {runB.name}
+          </span>
+        </div>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-32 block">
+        <line
+          x1={pad}
+          y1={yAt(0)}
+          x2={W - pad}
+          y2={yAt(0)}
+          stroke="#2A2E39"
+          strokeDasharray="4 4"
+          strokeWidth="1"
+        />
+        {pctA.length >= 2 && <path d={pathA} fill="none" stroke="#2962FF" strokeWidth="2" />}
+        {pctB.length >= 2 && <path d={pathB} fill="none" stroke="#26A69A" strokeWidth="2" />}
       </svg>
     </div>
   );
@@ -104,15 +287,19 @@ export const BottomDrawer: React.FC = () => {
   const positions = useTradingStore((s) => s.positions);
   const pendingOrders = useTradingStore((s) => s.pendingOrders);
   const closedTrades = useTradingStore((s) => s.closedTrades);
+  const savedRuns = useTradingStore((s) => s.savedRuns);
+  const viewingRunId = useTradingStore((s) => s.viewingRunId);
   const strategies = useTradingStore((s) => s.strategies);
   const activeStrategyResult = useTradingStore((s) => s.activeStrategyResult);
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const replayActive = useTradingStore((s) => s.replayActive);
   const replayTimestamp = useTradingStore((s) => s.replayTimestamp);
+  const blindMode = useTradingStore((s) => s.blindMode);
+  const blindRevealed = useTradingStore((s) => s.blindRevealed);
   const customDatasets = useTradingStore((s) => s.customDatasets);
-  const liveTicks = useTradingStore((s) => s.liveTicks);
-  const liveStreamEnabled = useTradingStore((s) => s.liveStreamEnabled);
+  const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
+  const activePrices = useTradingStore((s) => s.activePrices);
   const frictions = useTradingStore((s) => s.frictions);
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
 
@@ -125,12 +312,60 @@ export const BottomDrawer: React.FC = () => {
   const flattenAllPositions = useTradingStore((s) => s.flattenAllPositions);
   const cancelPendingOrder = useTradingStore((s) => s.cancelPendingOrder);
   const updateTradeJournal = useTradingStore((s) => s.updateTradeJournal);
+  const saveRunAndReset = useTradingStore((s) => s.saveRunAndReset);
+  const deleteSavedRun = useTradingStore((s) => s.deleteSavedRun);
+  const setViewingRun = useTradingStore((s) => s.setViewingRun);
+  const jumpToTrade = useTradingStore((s) => s.jumpToTrade);
   const saveStrategy = useTradingStore((s) => s.saveStrategy);
   const setActiveStrategyResult = useTradingStore((s) => s.setActiveStrategyResult);
-  const resetAccount = useTradingStore((s) => s.resetAccount);
+  const setActiveModal = useTradingStore((s) => s.setActiveModal);
+  const requestConfirm = useTradingStore((s) => s.requestConfirm);
   const showToast = useTradingStore((s) => s.showToast);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
+  const isBlindHidden = replayActive && blindMode && !blindRevealed;
+  const activeProvenance = getSymbolProvenance(activePane.symbol, customDatasets, demoModeEnabled);
+
+  // Journal filter state
+  const [filterSession, setFilterSession] = useState<string>('ALL');
+  const [filterDirection, setFilterDirection] = useState<'ALL' | 'buy' | 'sell'>('ALL');
+  const [filterTag, setFilterTag] = useState<string>('ALL');
+  const [filterHour, setFilterHour] = useState<string>('ALL');
+
+  // Runs comparison selection (max 2)
+  const [compareRunIds, setCompareRunIds] = useState<string[]>([]);
+
+  // Lazy screenshot preview (Object URL revoked on close)
+  const [previewImg, setPreviewImg] = useState<{ url: string; revoke: boolean } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewImg?.revoke) {
+        URL.revokeObjectURL(previewImg.url);
+      }
+    };
+  }, [previewImg]);
+
+  const closePreview = () => {
+    if (previewImg?.revoke) {
+      URL.revokeObjectURL(previewImg.url);
+    }
+    setPreviewImg(null);
+  };
+
+  const openTradeScreenshot = async (trade: ClosedTrade) => {
+    if (trade.entryScreenshot) {
+      setPreviewImg({ url: trade.entryScreenshot, revoke: false });
+      return;
+    }
+    const blob = await persistence.loadScreenshotBlob(trade.id, 'entry');
+    if (blob) {
+      const url = URL.createObjectURL(blob);
+      setPreviewImg({ url, revoke: true });
+    } else {
+      showToast('Screenshot not found in local IndexedDB');
+    }
+  };
 
   // Strategy Tester Local Editor State
   const [selectedStratId, setSelectedStratId] = useState(strategies[0]?.id || 'ema_atr_trailing');
@@ -141,9 +376,9 @@ export const BottomDrawer: React.FC = () => {
     for (const p of activeStrategy?.params || []) map[p.key] = p.value;
     return map;
   });
+  const [strategyRunning, setStrategyRunning] = useState(false);
   const [strategyError, setStrategyError] = useState<string | null>(null);
   const [optRows, setOptRows] = useState<OptimizationRow[]>([]);
-  const [previewImg, setPreviewImg] = useState<string | null>(null);
 
   const handleSelectStrategy = (id: string) => {
     setSelectedStratId(id);
@@ -159,36 +394,48 @@ export const BottomDrawer: React.FC = () => {
   };
 
   // Current prices for unrealized P&L
-  const currentPriceMap = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const pos of positions) {
-      if (out[pos.symbol] != null) continue;
-      if (!replayActive && liveStreamEnabled && liveTicks[pos.symbol]) {
-        out[pos.symbol] = liveTicks[pos.symbol]!.price;
-      } else {
-        const c = getChartCandles(
-          pos.symbol,
-          '15m',
-          replayActive ? replayTimestamp : null,
-          customDatasets[pos.symbol]
-        );
-        out[pos.symbol] = c[c.length - 1]?.close ?? INSTRUMENTS[pos.symbol].basePrice;
-      }
-    }
-    return out;
-  }, [positions, replayActive, replayTimestamp, customDatasets, liveTicks, liveStreamEnabled]);
-
   const totalUnrealized = useMemo(() => {
     return positions.reduce((acc, p) => {
-      const px = currentPriceMap[p.symbol] ?? p.entryPrice;
+      const px = activePrices[p.symbol]?.price ?? p.entryPrice;
       return acc + getPositionUnrealized(p, px).pnlUsd;
     }, 0);
-  }, [positions, currentPriceMap]);
+  }, [positions, activePrices]);
 
   const equity = balance + totalUnrealized;
+
+  // Viewing either live session trades or a selected archived run
+  const inspectedRun = useMemo(
+    () => (viewingRunId ? savedRuns.find((r) => r.id === viewingRunId) ?? null : null),
+    [viewingRunId, savedRuns]
+  );
+
+  const journalSourceTrades = inspectedRun ? inspectedRun.trades : closedTrades;
+  const journalStartingBalance = inspectedRun ? inspectedRun.startingBalance : startingBalance;
+
+  const allAvailableTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of journalSourceTrades) {
+      for (const tg of t.tags) set.add(tg);
+    }
+    return Array.from(set).sort();
+  }, [journalSourceTrades]);
+
+  const filteredJournalTrades = useMemo(() => {
+    return journalSourceTrades.filter((t) => {
+      if (filterSession !== 'ALL' && t.session !== filterSession) return false;
+      if (filterDirection !== 'ALL' && t.side !== filterDirection) return false;
+      if (filterTag !== 'ALL' && !t.tags.includes(filterTag)) return false;
+      if (filterHour !== 'ALL') {
+        const hr = new Date(t.entryTime * 1000).getUTCHours();
+        if (String(hr) !== filterHour) return false;
+      }
+      return true;
+    });
+  }, [journalSourceTrades, filterSession, filterDirection, filterTag, filterHour]);
+
   const analytics = useMemo(
-    () => computePerformanceAnalytics(closedTrades, startingBalance),
-    [closedTrades, startingBalance]
+    () => computePerformanceAnalytics(journalSourceTrades, journalStartingBalance),
+    [journalSourceTrades, journalStartingBalance]
   );
 
   const strategyAnalytics = useMemo(
@@ -199,75 +446,121 @@ export const BottomDrawer: React.FC = () => {
     [activeStrategyResult, startingBalance]
   );
 
-  const handleRunStrategy = (overrideParams?: Record<string, number>) => {
-    if (!activeStrategy) return;
-    const mergedParams = { ...paramValues, ...overrideParams };
-    const updatedStrat = {
-      ...activeStrategy,
-      code: codeDraft,
-      params: activeStrategy.params.map((p) => ({
-        ...p,
-        value: mergedParams[p.key] ?? p.value,
-      })),
-    };
-    saveStrategy(updatedStrat);
-
+  const loadCandlesForStrategy = async (): Promise<{
+    candles: ReturnType<typeof getChartCandles>;
+    provenance: DataProvenance;
+  } | null> => {
+    const prov = getSymbolProvenance(activePane.symbol, customDatasets, demoModeEnabled);
+    if (prov === 'none') {
+      setStrategyError(
+        `No data loaded for ${INSTRUMENTS[activePane.symbol].ticker}. Sync real data in Data Manager or enable Demo Mode.`
+      );
+      return null;
+    }
+    if (prov === 'real') {
+      const res = await fetchChartCandlesWindow({
+        symbol: activePane.symbol,
+        tf: activePane.timeframe,
+        asOf: replayActive ? replayTimestamp : null,
+        limit: 2000,
+      });
+      return { candles: res.candles, provenance: 'real' };
+    }
     const candles = getChartCandles(
       activePane.symbol,
       activePane.timeframe,
       replayActive ? replayTimestamp : null,
       customDatasets[activePane.symbol]
     );
-    const { result, error } = runAutomatedStrategy({
-      strategy: updatedStrat,
-      symbol: activePane.symbol,
-      timeframe: activePane.timeframe,
-      candles,
-      startingBalance,
-      friction: frictions[activePane.symbol],
-    });
-    if (error) {
-      setStrategyError(error);
-    } else {
-      setStrategyError(null);
-      setActiveStrategyResult(result);
-      showToast(
-        `Strategy complete: ${result.trades.length} trades on ${INSTRUMENTS[activePane.symbol].ticker} (${activePane.timeframe})`
-      );
+    return { candles, provenance: prov };
+  };
+
+  const handleRunStrategy = async (overrideParams?: Record<string, number>) => {
+    if (!activeStrategy || strategyRunning) return;
+    setStrategyRunning(true);
+    setStrategyError(null);
+    try {
+      const loaded = await loadCandlesForStrategy();
+      if (!loaded) return;
+
+      const mergedParams = { ...paramValues, ...overrideParams };
+      const updatedStrat = {
+        ...activeStrategy,
+        code: codeDraft,
+        params: activeStrategy.params.map((p) => ({
+          ...p,
+          value: mergedParams[p.key] ?? p.value,
+        })),
+      };
+      saveStrategy(updatedStrat);
+
+      const { result, error } = await runStrategyInWorker({
+        strategy: updatedStrat,
+        symbol: activePane.symbol,
+        timeframe: activePane.timeframe,
+        candles: loaded.candles,
+        startingBalance,
+        friction: frictions[activePane.symbol],
+      });
+
+      if (error) {
+        setStrategyError(error);
+      } else {
+        setStrategyError(null);
+        setActiveStrategyResult({ ...result, provenance: loaded.provenance });
+        showToast(
+          `Strategy complete (${loaded.provenance}): ${result.trades.length} trades on ${INSTRUMENTS[activePane.symbol].ticker} (${activePane.timeframe})`
+        );
+      }
+    } catch (err) {
+      setStrategyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStrategyRunning(false);
     }
   };
 
-  const handleOptimize = () => {
-    if (!activeStrategy) return;
-    const updatedStrat = {
-      ...activeStrategy,
-      code: codeDraft,
-      params: activeStrategy.params.map((p) => ({
-        ...p,
-        value: paramValues[p.key] ?? p.value,
-      })),
-    };
-    const candles = getChartCandles(
-      activePane.symbol,
-      activePane.timeframe,
-      replayActive ? replayTimestamp : null,
-      customDatasets[activePane.symbol]
-    );
-    const rows = optimizeStrategyParams({
-      strategy: updatedStrat,
-      symbol: activePane.symbol,
-      timeframe: activePane.timeframe,
-      candles,
-      startingBalance,
-      friction: frictions[activePane.symbol],
-    });
-    setOptRows(rows);
-    showToast(`Evaluated ${rows.length} parameter combinations`);
+  const handleOptimize = async () => {
+    if (!activeStrategy || strategyRunning) return;
+    setStrategyRunning(true);
+    setStrategyError(null);
+    try {
+      const loaded = await loadCandlesForStrategy();
+      if (!loaded) return;
+
+      const updatedStrat = {
+        ...activeStrategy,
+        code: codeDraft,
+        params: activeStrategy.params.map((p) => ({
+          ...p,
+          value: paramValues[p.key] ?? p.value,
+        })),
+      };
+
+      const { rows, error } = await optimizeStrategyInWorker({
+        strategy: updatedStrat,
+        symbol: activePane.symbol,
+        timeframe: activePane.timeframe,
+        candles: loaded.candles,
+        startingBalance,
+        friction: frictions[activePane.symbol],
+      });
+      if (error) {
+        setStrategyError(error);
+      } else {
+        setOptRows(rows);
+        showToast(`Evaluated ${rows.length} parameter combinations (${loaded.provenance})`);
+      }
+    } catch (err) {
+      setStrategyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStrategyRunning(false);
+    }
   };
 
   const handleExportJournalCsv = () => {
-    const header = 'id,symbol,side,timeframe,entryTime,exitTime,entryPrice,exitPrice,lots,pnlUsd,rMultiple,session,tags,notes';
-    const rows = closedTrades.map((t) =>
+    const header =
+      'id,symbol,side,timeframe,entryTime,exitTime,durationSec,entryPrice,exitPrice,lots,pnlUsd,rMultiple,plannedR,maeR,mfeR,session,followedPlan,tags,mistakes,checklist,notes';
+    const rows = filteredJournalTrades.map((t) =>
       [
         t.id,
         t.symbol,
@@ -275,13 +568,20 @@ export const BottomDrawer: React.FC = () => {
         t.timeframe,
         new Date(t.entryTime * 1000).toISOString(),
         new Date(t.exitTime * 1000).toISOString(),
+        t.durationSec ?? '',
         t.entryPrice,
         t.exitPrice,
         t.lots,
         t.pnlUsd,
         t.rMultiple,
+        t.plannedR ?? '',
+        t.maeR ?? '',
+        t.mfeR ?? '',
         t.session,
+        t.followedPlan === false ? 'false' : 'true',
         `"${t.tags.join('|')}"`,
+        `"${(t.mistakes || []).join('|')}"`,
+        `"${(t.checklist || []).join('|')}"`,
         `"${t.notes.replace(/"/g, '""')}"`,
       ].join(',')
     );
@@ -293,6 +593,18 @@ export const BottomDrawer: React.FC = () => {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const toggleCompareRun = (runId: string) => {
+    setCompareRunIds((prev) => {
+      if (prev.includes(runId)) return prev.filter((id) => id !== runId);
+      if (prev.length >= 2) return [prev[1], runId];
+      return [...prev, runId];
+    });
+  };
+
+  const comparedRuns = compareRunIds
+    .map((id) => savedRuns.find((r) => r.id === id))
+    .filter((r): r is SavedRun => r != null);
 
   // Drag handle to resize drawer height
   const startResize = (e: React.PointerEvent) => {
@@ -329,20 +641,32 @@ export const BottomDrawer: React.FC = () => {
         <div className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar">
           {(
             [
-              ['positions', `Trading Panel (${positions.length + pendingOrders.length})`, `Trade (${positions.length + pendingOrders.length})`, TrendingUp],
-              ['journal', `Trade Journal (${closedTrades.length})`, `Journal (${closedTrades.length})`, BookOpen],
+              [
+                'positions',
+                `Trading Panel (${positions.length + pendingOrders.length})`,
+                `Trade (${positions.length + pendingOrders.length})`,
+                TrendingUp,
+              ],
+              [
+                'journal',
+                `Trade Journal (${closedTrades.length})`,
+                `Journal (${closedTrades.length})`,
+                BookOpen,
+              ],
               ['analytics', 'Performance', 'Stats', BarChart3],
+              ['runs', `Runs (${savedRuns.length})`, `Runs (${savedRuns.length})`, Archive],
               ['strategy', 'Strategy Tester', 'Strategy', Code2],
             ] as const
           ).map(([id, fullLabel, shortLabel, Icon]) => (
             <button
               key={id}
               type="button"
+              data-testid={`drawer-tab-${id}`}
               onClick={() => setBottomDrawerTab(id)}
               className={`flex items-center gap-1.5 px-2.5 h-[36px] text-[12px] font-medium border-b-2 whitespace-nowrap transition-colors ${
                 open && tab === id
                   ? 'border-[#2962FF] text-[#F0F3FA]'
-                  : 'border-transparent text-[#787B86] hover:text-[#D1D4DC]'
+                  : 'border-transparent text-[#A1A7B5] hover:text-[#D1D4DC]'
               }`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -355,16 +679,16 @@ export const BottomDrawer: React.FC = () => {
         {/* Account Summary Strip + Collapse Toggle */}
         <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums shrink-0">
           <div className="hidden md:flex items-center gap-3">
-            <span className="text-[#787B86]">
+            <span className="text-[#A1A7B5]">
               Bal <strong className="text-[#D1D4DC]">${balance.toFixed(2)}</strong>
             </span>
-            <span className="text-[#787B86]">
+            <span className="text-[#A1A7B5]">
               Eq{' '}
               <strong className={equity >= startingBalance ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
                 ${equity.toFixed(2)}
               </strong>
             </span>
-            <span className="text-[#787B86]">
+            <span className="text-[#A1A7B5]">
               Open P&amp;L{' '}
               <strong className={totalUnrealized >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
                 {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
@@ -375,7 +699,7 @@ export const BottomDrawer: React.FC = () => {
             type="button"
             onClick={() => setBottomDrawerOpen(!open)}
             aria-label={open ? 'Collapse Bottom Drawer' : 'Expand Bottom Drawer'}
-            className="p-1 rounded hover:bg-[#2A2E39] text-[#787B86] hover:text-[#D1D4DC]"
+            className="p-1 rounded hover:bg-[#2A2E39] text-[#A1A7B5] hover:text-[#D1D4DC]"
           >
             {open ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
           </button>
@@ -385,6 +709,22 @@ export const BottomDrawer: React.FC = () => {
       {/* Drawer Content */}
       {open && (
         <div className="flex-1 min-h-0 overflow-y-auto p-3 text-xs">
+          {/* Inspected Run Banner (applies to Journal & Performance tabs) */}
+          {inspectedRun && (tab === 'journal' || tab === 'analytics') && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded bg-[#2962FF]/15 border border-[#2962FF]/40 text-[11px]">
+              <span className="text-[#D1D4DC]">
+                Inspecting archived run: <strong>{inspectedRun.name}</strong> ({inspectedRun.tradeCount} trades)
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewingRun(null)}
+                className="text-[#60A5FA] hover:underline font-medium"
+              >
+                Return to Live Session
+              </button>
+            </div>
+          )}
+
           {/* TAB 1: OPEN POSITIONS & PENDING ORDERS */}
           {tab === 'positions' && (
             <div className="space-y-3">
@@ -396,7 +736,15 @@ export const BottomDrawer: React.FC = () => {
                   {positions.length > 0 && (
                     <button
                       type="button"
-                      onClick={flattenAllPositions}
+                      onClick={() =>
+                        requestConfirm({
+                          title: 'Flatten All Positions?',
+                          message: `Close all ${positions.length} open position(s) and cancel pending orders?`,
+                          confirmLabel: 'Flatten All',
+                          danger: true,
+                          onConfirm: () => flattenAllPositions(),
+                        })
+                      }
                       className="px-2 py-1 rounded bg-[#EF5350]/15 text-[#EF5350] hover:bg-[#EF5350] hover:text-white text-[11px] font-medium"
                     >
                       Flatten All
@@ -404,23 +752,36 @@ export const BottomDrawer: React.FC = () => {
                   )}
                   <button
                     type="button"
-                    onClick={resetAccount}
+                    onClick={() =>
+                      requestConfirm({
+                        title: 'Save Run & Reset Account?',
+                        message:
+                          closedTrades.length > 0
+                            ? `This archives your ${closedTrades.length} closed trade(s) to the Runs tab and resets balance to $${startingBalance.toLocaleString()}.`
+                            : `Reset account balance to $${startingBalance.toLocaleString()} and start a clean session?`,
+                        confirmLabel: closedTrades.length > 0 ? 'Save Run & Reset' : 'Reset Account',
+                        danger: true,
+                        onConfirm: () => saveRunAndReset(),
+                      })
+                    }
                     className="px-2 py-1 rounded bg-[#2A2E39] text-[#D1D4DC] hover:bg-[#363A45] text-[11px]"
                   >
-                    Reset Account
+                    Save Run &amp; Reset
                   </button>
                 </div>
               </div>
 
               {positions.length === 0 ? (
-                <div className="py-5 text-center text-[#787B86] border border-[#2A2E39] rounded bg-[#131722]/50">
-                  No open positions. Click <strong className="text-[#D1D4DC]">Trade</strong> in the top bar or press <kbd className="font-mono px-1 bg-[#2A2E39] rounded">B</kbd> / <kbd className="font-mono px-1 bg-[#2A2E39] rounded">S</kbd> to execute an order.
+                <div className="py-5 text-center text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]/50">
+                  No open positions. Click <strong className="text-[#D1D4DC]">Trade</strong> in the top bar or press{' '}
+                  <kbd className="font-mono px-1 bg-[#2A2E39] rounded">B</kbd> /{' '}
+                  <kbd className="font-mono px-1 bg-[#2A2E39] rounded">S</kbd> to execute an order.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
                     <thead>
-                      <tr className="text-[#787B86] border-b border-[#2A2E39]">
+                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
                         <th className="py-1.5 pr-3">Symbol</th>
                         <th className="py-1.5 pr-3">Side</th>
                         <th className="py-1.5 pr-3 text-right">Lots</th>
@@ -434,12 +795,12 @@ export const BottomDrawer: React.FC = () => {
                     </thead>
                     <tbody className="divide-y divide-[#2A2E39]/60">
                       {positions.map((pos) => {
-                        const px = currentPriceMap[pos.symbol] ?? pos.entryPrice;
+                        const px = activePrices[pos.symbol]?.price ?? pos.entryPrice;
                         const { pnlUsd, rMultiple } = getPositionUnrealized(pos, px);
                         return (
                           <tr key={pos.id} className="hover:bg-[#2A2E39]/30">
                             <td className="py-1.5 pr-3 font-sans font-semibold text-[#D1D4DC]">
-                              {INSTRUMENTS[pos.symbol].ticker}
+                              {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[pos.symbol].ticker}
                             </td>
                             <td
                               className={`py-1.5 pr-3 font-semibold uppercase ${
@@ -452,9 +813,7 @@ export const BottomDrawer: React.FC = () => {
                             <td className="py-1.5 pr-3 text-right">
                               {formatPrice(pos.entryPrice, pos.symbol)}
                             </td>
-                            <td className="py-1.5 pr-3 text-right">
-                              {formatPrice(px, pos.symbol)}
-                            </td>
+                            <td className="py-1.5 pr-3 text-right">{formatPrice(px, pos.symbol)}</td>
                             <td className="py-1.5 pr-3 text-right text-[#EF5350]">
                               {pos.stopLoss != null ? formatPrice(pos.stopLoss, pos.symbol) : '—'}
                             </td>
@@ -521,7 +880,7 @@ export const BottomDrawer: React.FC = () => {
                   </div>
                   <table className="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
                     <thead>
-                      <tr className="text-[#787B86] border-b border-[#2A2E39]">
+                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
                         <th className="py-1">Symbol</th>
                         <th className="py-1">Type</th>
                         <th className="py-1 text-right">Lots</th>
@@ -534,7 +893,9 @@ export const BottomDrawer: React.FC = () => {
                     <tbody className="divide-y divide-[#2A2E39]/60">
                       {pendingOrders.map((o) => (
                         <tr key={o.id}>
-                          <td className="py-1.5 font-sans text-[#D1D4DC]">{INSTRUMENTS[o.symbol].ticker}</td>
+                          <td className="py-1.5 font-sans text-[#D1D4DC]">
+                            {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[o.symbol].ticker}
+                          </td>
                           <td className="py-1.5 uppercase text-[#FBC02D]">
                             {o.side} {o.type}
                           </td>
@@ -567,51 +928,120 @@ export const BottomDrawer: React.FC = () => {
           {/* TAB 2: TRADE HISTORY & JOURNAL */}
           {tab === 'journal' && (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-[#D1D4DC]">
-                  Closed Trades & Execution Journal ({closedTrades.length})
+                  Closed Trades &amp; Execution Journal ({filteredJournalTrades.length}/{journalSourceTrades.length})
                 </span>
-                <button
-                  type="button"
-                  onClick={handleExportJournalCsv}
-                  disabled={closedTrades.length === 0}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-[11px] disabled:opacity-40"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export CSV</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    aria-label="Filter by session"
+                    value={filterSession}
+                    onChange={(e) => setFilterSession(e.target.value)}
+                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                  >
+                    <option value="ALL">All Sessions</option>
+                    <option value="Asian">Asian</option>
+                    <option value="London">London</option>
+                    <option value="New York">New York</option>
+                    <option value="Off-Session">Off-Session</option>
+                  </select>
+                  <select
+                    aria-label="Filter by direction"
+                    value={filterDirection}
+                    onChange={(e) => setFilterDirection(e.target.value as 'ALL' | 'buy' | 'sell')}
+                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                  >
+                    <option value="ALL">Both Sides</option>
+                    <option value="buy">Long Only</option>
+                    <option value="sell">Short Only</option>
+                  </select>
+                  <select
+                    aria-label="Filter by tag"
+                    value={filterTag}
+                    onChange={(e) => setFilterTag(e.target.value)}
+                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                  >
+                    <option value="ALL">All Tags</option>
+                    {allAvailableTags.map((tg) => (
+                      <option key={tg} value={tg}>
+                        {tg}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter by UTC hour"
+                    value={filterHour}
+                    onChange={(e) => setFilterHour(e.target.value)}
+                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                  >
+                    <option value="ALL">All Hours</option>
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={String(h)}>
+                        {String(h).padStart(2, '0')}:00 UTC
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleExportJournalCsv}
+                    disabled={filteredJournalTrades.length === 0}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-[11px] disabled:opacity-40"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                </div>
               </div>
 
-              {closedTrades.length === 0 ? (
-                <div className="py-6 text-center text-[#787B86] border border-[#2A2E39] rounded bg-[#131722]/50">
-                  No closed trades recorded yet. Closed manual & replay trades appear here with editable tags, notes, and screenshots.
+              {filteredJournalTrades.length === 0 ? (
+                <div className="py-6 text-center text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]/50">
+                  No closed trades match the current filters. Closed replay trades appear here with MAE/MFE, checklist compliance, mistake tags, and chart jump-to-trade replay.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead>
-                      <tr className="text-[#787B86] border-b border-[#2A2E39]">
-                        <th className="py-1.5 pr-2">Time</th>
+                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                        <th className="py-1.5 pr-2">Jump</th>
+                        <th className="py-1.5 pr-2">Time / Dur</th>
                         <th className="py-1.5 pr-2">Symbol / TF</th>
                         <th className="py-1.5 pr-2">Side</th>
                         <th className="py-1.5 pr-2 text-right">Entry → Exit</th>
-                        <th className="py-1.5 pr-2 text-right">R / P&amp;L</th>
-                        <th className="py-1.5 pr-2">Tags</th>
-                        <th className="py-1.5 pr-2">Journal Notes</th>
+                        <th className="py-1.5 pr-2 text-right">Actual / Plan</th>
+                        <th className="py-1.5 pr-2 text-right">MAE / MFE</th>
+                        <th className="py-1.5 pr-2">Plan</th>
+                        <th className="py-1.5 pr-2">Tags &amp; Mistakes</th>
+                        <th className="py-1.5 pr-2">Notes</th>
                         <th className="py-1.5">Snap</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#2A2E39]/60">
-                      {closedTrades.map((t) => (
+                      {filteredJournalTrades.map((t) => (
                         <tr key={t.id} className="hover:bg-[#2A2E39]/30 align-top">
-                          <td className="py-1.5 pr-2 font-mono text-[10px] text-[#787B86] whitespace-nowrap">
-                            {formatTimestampInTz(t.entryTime, timezone)}
+                          <td className="py-1.5 pr-2">
+                            <button
+                              type="button"
+                              onClick={() => void jumpToTrade(t, inspectedRun?.id ?? null)}
+                              title="Jump chart & replay to this trade"
+                              aria-label={`Jump to trade ${t.id}`}
+                              className="p-1 rounded bg-[#2A2E39] hover:bg-[#2962FF] text-[#D1D4DC] hover:text-white transition-colors"
+                            >
+                              <Crosshair className="w-3 h-3" />
+                            </button>
+                          </td>
+                          <td className="py-1.5 pr-2 font-mono text-[10px] text-[#A1A7B5] whitespace-nowrap">
+                            <div>
+                              {isBlindHidden ? 'Hidden (Blind)' : formatTimestampInTz(t.entryTime, timezone)}
+                            </div>
+                            <div className="text-[10px] text-[#D1D4DC]">
+                              {formatDuration(t.durationSec)} · {t.session}
+                            </div>
                           </td>
                           <td className="py-1.5 pr-2 whitespace-nowrap">
                             <span className="font-semibold text-[#D1D4DC]">
-                              {INSTRUMENTS[t.symbol].ticker}
+                              {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[t.symbol].ticker}
                             </span>{' '}
-                            <span className="text-[#787B86] font-mono">{t.timeframe}</span>
+                            <span className="text-[#A1A7B5] font-mono">{t.timeframe}</span>
                           </td>
                           <td
                             className={`py-1.5 pr-2 font-mono font-semibold uppercase ${
@@ -628,12 +1058,40 @@ export const BottomDrawer: React.FC = () => {
                               t.pnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
                             }`}
                           >
-                            {t.rMultiple >= 0 ? '+' : ''}
-                            {t.rMultiple}R · {t.pnlUsd >= 0 ? '+' : ''}${t.pnlUsd.toFixed(2)}
+                            <div>
+                              {t.rMultiple >= 0 ? '+' : ''}
+                              {t.rMultiple}R · {t.pnlUsd >= 0 ? '+' : ''}${t.pnlUsd.toFixed(2)}
+                            </div>
+                            {t.plannedR != null && (
+                              <div className="text-[10px] font-normal text-[#A1A7B5]">
+                                Plan {t.plannedR}R
+                              </div>
+                            )}
                           </td>
-                          <td className="py-1.5 pr-2">
+                          <td className="py-1.5 pr-2 font-mono text-right tabular-nums whitespace-nowrap text-[10px]">
+                            <div className="text-[#EF5350]">
+                              MAE {t.maeR != null ? `${t.maeR}R` : '—'}
+                            </div>
+                            <div className="text-[#26A69A]">
+                              MFE {t.mfeR != null ? `+${t.mfeR}R` : '—'}
+                            </div>
+                          </td>
+                          <td className="py-1.5 pr-2 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Followed plan for trade ${t.id}`}
+                              disabled={Boolean(inspectedRun)}
+                              checked={t.followedPlan !== false}
+                              onChange={(e) =>
+                                updateTradeJournal(t.id, { followedPlan: e.target.checked })
+                              }
+                              className="accent-[#26A69A] cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-1.5 pr-2 space-y-1">
                             <select
                               aria-label={`Add tag for trade ${t.id}`}
+                              disabled={Boolean(inspectedRun)}
                               value=""
                               onChange={(e) => {
                                 const val = e.target.value;
@@ -641,7 +1099,7 @@ export const BottomDrawer: React.FC = () => {
                                   updateTradeJournal(t.id, { tags: [...t.tags, val] });
                                 }
                               }}
-                              className="bg-[#131722] border border-[#2A2E39] rounded px-1 py-0.5 text-[10px] text-[#D1D4DC]"
+                              className="w-32 bg-[#131722] border border-[#2A2E39] rounded px-1 py-0.5 text-[10px] text-[#D1D4DC]"
                             >
                               <option value="">+ Tag ({t.tags.join(', ') || 'None'})</option>
                               {JOURNAL_PRESET_TAGS.map((tg) => (
@@ -650,27 +1108,50 @@ export const BottomDrawer: React.FC = () => {
                                 </option>
                               ))}
                             </select>
+                            <select
+                              aria-label={`Add mistake for trade ${t.id}`}
+                              disabled={Boolean(inspectedRun)}
+                              value=""
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const cur = t.mistakes ?? [];
+                                if (val && !cur.includes(val)) {
+                                  updateTradeJournal(t.id, { mistakes: [...cur, val] });
+                                }
+                              }}
+                              className="block w-32 bg-[#131722] border border-[#2A2E39] rounded px-1 py-0.5 text-[10px] text-[#F59E0B]"
+                            >
+                              <option value="">
+                                + Mistake ({(t.mistakes || []).join(', ') || 'None'})
+                              </option>
+                              {MISTAKE_TAGS.map((mk) => (
+                                <option key={mk} value={mk}>
+                                  {mk}
+                                </option>
+                              ))}
+                            </select>
                           </td>
-                          <td className="py-1.5 pr-2 min-w-[160px]">
+                          <td className="py-1.5 pr-2 min-w-[140px]">
                             <input
                               type="text"
+                              disabled={Boolean(inspectedRun)}
                               value={t.notes}
-                              placeholder="Add execution review note..."
+                              placeholder="Review note..."
                               onChange={(e) => updateTradeJournal(t.id, { notes: e.target.value })}
                               className="w-full bg-[#131722] border border-[#2A2E39] rounded px-1.5 py-0.5 text-[11px] text-[#D1D4DC]"
                             />
                           </td>
                           <td className="py-1.5">
-                            {t.entryScreenshot ? (
+                            {t.entryScreenshot || t.hasEntryScreenshot ? (
                               <button
                                 type="button"
-                                onClick={() => setPreviewImg(t.entryScreenshot!)}
-                                className="text-[#2962FF] hover:underline text-[10px]"
+                                onClick={() => void openTradeScreenshot(t)}
+                                className="text-[#60A5FA] hover:underline text-[10px]"
                               >
                                 View
                               </button>
                             ) : (
-                              <span className="text-[#787B86] text-[10px]">—</span>
+                              <span className="text-[#A1A7B5] text-[10px]">—</span>
                             )}
                           </td>
                         </tr>
@@ -685,12 +1166,25 @@ export const BottomDrawer: React.FC = () => {
           {/* TAB 3: PERFORMANCE SUMMARY */}
           {tab === 'analytics' && (
             <div className="space-y-3">
+              {/* Sample-Size Warning */}
+              {analytics.totalTrades > 0 && analytics.totalTrades < 30 && (
+                <div
+                  data-testid="sample-size-warning"
+                  className="flex items-center gap-2 px-3 py-1.5 rounded bg-[#F59E0B]/12 border border-[#F59E0B]/40 text-[#F59E0B] text-[11px]"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    <strong>&lt; 30 trades ({analytics.totalTrades})</strong> — too few trades to trust win rate, profit factor, or expectancy statistically.
+                  </span>
+                </div>
+              )}
+
               {/* Top KPI Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                 {[
                   {
-                    label: 'Net Profit',
-                    value: `${analytics.netProfitUsd >= 0 ? '+' : ''}$${analytics.netProfitUsd.toFixed(2)} (${analytics.netProfitPct >= 0 ? '+' : ''}${analytics.netProfitPct}%)`,
+                    label: 'Net Profit / Net R',
+                    value: `${analytics.netProfitUsd >= 0 ? '+' : ''}$${analytics.netProfitUsd.toFixed(2)} (${analytics.netR >= 0 ? '+' : ''}${analytics.netR}R)`,
                     color: analytics.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]',
                   },
                   {
@@ -723,7 +1217,7 @@ export const BottomDrawer: React.FC = () => {
                     key={kpi.label}
                     className="bg-[#131722] border border-[#2A2E39] rounded p-2"
                   >
-                    <div className="text-[10px] text-[#787B86]">{kpi.label}</div>
+                    <div className="text-[10px] text-[#A1A7B5]">{kpi.label}</div>
                     <div className={`font-mono text-xs font-semibold tabular-nums mt-0.5 ${kpi.color}`}>
                       {kpi.value}
                     </div>
@@ -731,47 +1225,45 @@ export const BottomDrawer: React.FC = () => {
                 ))}
               </div>
 
-              {/* Secondary KPIs */}
-              <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] font-mono text-[#787B86] tabular-nums px-1">
-                <span>
-                  Avg Win: <strong className="text-[#26A69A]">${analytics.avgWinUsd.toFixed(2)}</strong>
-                </span>
-                <span>
-                  Avg Loss: <strong className="text-[#EF5350]">-${analytics.avgLossUsd.toFixed(2)}</strong>
-                </span>
-                <span>
-                  Max Win Streak: <strong className="text-[#D1D4DC]">{analytics.longestWinStreak}</strong>
-                </span>
-                <span>
-                  Max Loss Streak: <strong className="text-[#D1D4DC]">{analytics.longestLossStreak}</strong>
-                </span>
+              {/* Equity, Drawdown & R-Histogram */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">
+                <EquityChartSvg
+                  curve={analytics.equityCurve}
+                  startingBalance={journalStartingBalance}
+                />
+                <DrawdownChartSvg curve={analytics.equityCurve} />
+                <RHistogramSvg buckets={analytics.rDistribution} />
               </div>
 
-              {/* Equity Curve + Drawdown */}
-              <EquityChartSvg curve={analytics.equityCurve} startingBalance={startingBalance} />
-
-              {/* Multi-Dimensional Breakdowns */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
+              {/* Multi-Dimensional Breakdowns (All 8 Dimensions) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                 {(
                   [
                     ['By Symbol', analytics.bySymbol],
                     ['By Timeframe', analytics.byTimeframe],
                     ['By Day of Week', analytics.byDayOfWeek],
                     ['By Trading Session', analytics.bySession],
+                    ['By Setup Tag', analytics.byTag],
+                    ['By Hour (UTC)', analytics.byHour],
+                    ['By Direction', analytics.byDirection],
+                    ['By Plan / Checklist', analytics.byChecklist],
                   ] as const
                 ).map(([title, rows]) => (
                   <div key={title} className="bg-[#131722] border border-[#2A2E39] rounded p-2">
                     <div className="text-[11px] font-semibold text-[#D1D4DC] mb-1.5">{title}</div>
                     {rows.length === 0 ? (
-                      <div className="text-[10px] text-[#787B86]">No data yet</div>
+                      <div className="text-[10px] text-[#A1A7B5]">No data yet</div>
                     ) : (
-                      <div className="space-y-1 font-mono text-[10px] tabular-nums">
+                      <div className="space-y-1 font-mono text-[10px] tabular-nums max-h-28 overflow-y-auto">
                         {rows.map((r) => (
-                          <div key={r.key} className="flex items-center justify-between">
-                            <span className="text-[#D1D4DC] truncate max-w-[90px]">{r.key}</span>
-                            <span className="text-[#787B86]">{r.trades}t · {r.winRate}%</span>
+                          <div key={r.key} className="flex items-center justify-between gap-1">
+                            <span className="text-[#D1D4DC] truncate max-w-[96px]">{r.key}</span>
+                            <span className="text-[#A1A7B5]">
+                              {r.trades}t · {r.winRate}%
+                            </span>
                             <span className={r.netPnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
-                              {r.netPnlUsd >= 0 ? '+' : ''}${r.netPnlUsd.toFixed(0)}
+                              {r.avgR >= 0 ? '+' : ''}
+                              {r.avgR}R
                             </span>
                           </div>
                         ))}
@@ -783,223 +1275,483 @@ export const BottomDrawer: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 4: AUTOMATED STRATEGY TESTER */}
-          {tab === 'strategy' && (
-            <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-3">
-              {/* Left: Template Selector, Params, Code Editor */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label="Strategy Template"
-                    value={selectedStratId}
-                    onChange={(e) => handleSelectStrategy(e.target.value)}
-                    className="flex-1 min-w-[200px] bg-[#131722] border border-[#2A2E39] rounded px-2 py-1.5 text-xs text-[#D1D4DC]"
-                  >
-                    {strategies.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => handleRunStrategy()}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white font-semibold text-xs whitespace-nowrap"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Run Backtest</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOptimize}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-xs whitespace-nowrap"
-                  >
-                    <Sliders className="w-3.5 h-3.5" />
-                    <span>Optimize</span>
-                  </button>
-                  {activeStrategyResult && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveStrategyResult(null)}
-                      title="Clear Strategy Markers from Chart"
-                      aria-label="Clear Strategy Markers"
-                      className="p-1.5 rounded bg-[#2A2E39] hover:text-[#EF5350] text-[#787B86]"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+          {/* TAB 4: SAVED RUNS & COMPARISON */}
+          {tab === 'runs' && (
+            <div data-testid="runs-tab" className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-[#D1D4DC]">
+                    Archived Replay Runs ({savedRuns.length})
+                  </span>
+                  <span className="ml-2 text-[11px] text-[#A1A7B5]">
+                    Select any 2 runs to overlay equity curves &amp; compare stats side-by-side.
+                  </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    requestConfirm({
+                      title: 'Archive Current Session as Run?',
+                      message: `Save the current session (${closedTrades.length} trade${closedTrades.length === 1 ? '' : 's'}) to Runs and reset account balance?`,
+                      confirmLabel: 'Save Run & Reset',
+                      danger: false,
+                      onConfirm: () => saveRunAndReset(),
+                    })
+                  }
+                  className="px-2.5 py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-semibold"
+                >
+                  Archive Current Session
+                </button>
+              </div>
 
-                {/* Configurable Strategy Parameters */}
-                {activeStrategy && (
-                  <div className="flex flex-wrap gap-2">
-                    {activeStrategy.params.map((p) => (
-                      <label
-                        key={p.key}
-                        className="flex items-center gap-1.5 bg-[#131722] border border-[#2A2E39] rounded px-2 py-1 text-[11px]"
-                      >
-                        <span className="text-[#787B86]">{p.label}</span>
-                        <input
-                          type="number"
-                          min={p.min}
-                          max={p.max}
-                          step={p.step}
-                          value={paramValues[p.key] ?? p.value}
-                          onChange={(e) =>
-                            setParamValues((prev) => ({ ...prev, [p.key]: Number(e.target.value) }))
-                          }
-                          className="w-14 bg-transparent text-right font-mono text-[#D1D4DC] focus:outline-none"
-                        />
-                      </label>
-                    ))}
+              {/* 2-Run Comparison Panel */}
+              {comparedRuns.length === 2 && (
+                <div className="space-y-2">
+                  <RunCompareSvg runA={comparedRuns[0]} runB={comparedRuns[1]} />
+                  <div className="overflow-x-auto border border-[#2A2E39] rounded bg-[#131722]">
+                    <table className="w-full text-left font-mono text-[11px] tabular-nums">
+                      <thead>
+                        <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                          <th className="px-2.5 py-1.5">Metric</th>
+                          <th className="px-2.5 py-1.5 text-right text-[#60A5FA]">{comparedRuns[0].name}</th>
+                          <th className="px-2.5 py-1.5 text-right text-[#26A69A]">{comparedRuns[1].name}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#2A2E39]/60">
+                        <tr>
+                          <td className="px-2.5 py-1 text-[#A1A7B5]">Trades</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[0].tradeCount}</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[1].tradeCount}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-2.5 py-1 text-[#A1A7B5]">Net P&amp;L</td>
+                          <td className="px-2.5 py-1 text-right">${comparedRuns[0].netPnlUsd.toFixed(2)}</td>
+                          <td className="px-2.5 py-1 text-right">${comparedRuns[1].netPnlUsd.toFixed(2)}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-2.5 py-1 text-[#A1A7B5]">Net R</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[0].netR}R</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[1].netR}R</td>
+                        </tr>
+                        <tr>
+                          <td className="px-2.5 py-1 text-[#A1A7B5]">Win Rate</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[0].winRatePct}%</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[1].winRatePct}%</td>
+                        </tr>
+                        <tr>
+                          <td className="px-2.5 py-1 text-[#A1A7B5]">Profit Factor</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[0].profitFactor.toFixed(2)}</td>
+                          <td className="px-2.5 py-1 text-right">{comparedRuns[1].profitFactor.toFixed(2)}</td>
+                        </tr>
+                        <tr>
+                          <td className="px-2.5 py-1 text-[#A1A7B5]">Max Drawdown</td>
+                          <td className="px-2.5 py-1 text-right text-[#EF5350]">-{comparedRuns[0].maxDrawdownPct}%</td>
+                          <td className="px-2.5 py-1 text-right text-[#EF5350]">-{comparedRuns[1].maxDrawdownPct}%</td>
+                        </tr>
+                      </tbody>
+                    </table>
                   </div>
-                )}
+                </div>
+              )}
 
-                {/* Code Editor */}
-                <textarea
-                  aria-label="Strategy Code Editor"
-                  value={codeDraft}
-                  onChange={(e) => setCodeDraft(e.target.value)}
-                  spellCheck={false}
-                  rows={8}
-                  className="w-full bg-[#131722] border border-[#2A2E39] rounded p-2.5 font-mono text-[11px] leading-relaxed text-[#D1D4DC] focus:outline-none focus:border-[#2962FF]"
-                />
-                {strategyError && (
-                  <div className="text-[11px] text-[#EF5350] bg-[#EF5350]/10 border border-[#EF5350]/30 rounded px-2 py-1 font-mono">
-                    {strategyError}
-                  </div>
+              {savedRuns.length === 0 ? (
+                <div className="py-6 text-center text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]/50">
+                  No archived runs yet. Resetting a replay session with trades automatically saves a permanent run snapshot here.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11px] font-mono tabular-nums">
+                    <thead>
+                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                        <th className="py-1.5 pr-2">Cmp</th>
+                        <th className="py-1.5 pr-2 font-sans">Run Name</th>
+                        <th className="py-1.5 pr-2">Symbol</th>
+                        <th className="py-1.5 pr-2">Data</th>
+                        <th className="py-1.5 pr-2 text-right">Trades</th>
+                        <th className="py-1.5 pr-2 text-right">Net R / P&amp;L</th>
+                        <th className="py-1.5 pr-2 text-right">WR / PF</th>
+                        <th className="py-1.5 pr-2 text-right">Max DD</th>
+                        <th className="py-1.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#2A2E39]/60">
+                      {savedRuns.map((run) => {
+                        const checked = compareRunIds.includes(run.id);
+                        const maskRun = run.blindMode && !run.revealed;
+                        return (
+                          <tr key={run.id} className="hover:bg-[#2A2E39]/30">
+                            <td className="py-1.5 pr-2">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                aria-label={`Compare ${run.name}`}
+                                onChange={() => toggleCompareRun(run.id)}
+                                className="accent-[#2962FF]"
+                              />
+                            </td>
+                            <td className="py-1.5 pr-2 font-sans font-semibold text-[#D1D4DC]">
+                              {run.name}
+                            </td>
+                            <td className="py-1.5 pr-2">
+                              {maskRun ? 'HIDDEN' : `${INSTRUMENTS[run.symbol].ticker} ${run.timeframe}`}
+                            </td>
+                            <td className="py-1.5 pr-2">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] uppercase ${
+                                  run.provenance === 'real'
+                                    ? 'bg-[#26A69A]/15 text-[#26A69A]'
+                                    : run.provenance === 'imported'
+                                    ? 'bg-[#2962FF]/15 text-[#60A5FA]'
+                                    : 'bg-[#F59E0B]/15 text-[#F59E0B]'
+                                }`}
+                              >
+                                {run.provenance}
+                              </span>
+                            </td>
+                            <td className="py-1.5 pr-2 text-right">
+                              <span>{run.tradeCount}</span>
+                              {run.tradeCount < 30 && (
+                                <span
+                                  title="Sample size < 30 trades"
+                                  className="ml-1 text-[9px] text-[#F59E0B]"
+                                >
+                                  (&lt;30)
+                                </span>
+                              )}
+                            </td>
+                            <td
+                              className={`py-1.5 pr-2 text-right font-semibold ${
+                                run.netPnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                              }`}
+                            >
+                              {run.netR >= 0 ? '+' : ''}
+                              {run.netR}R · {run.netPnlUsd >= 0 ? '+' : ''}${run.netPnlUsd.toFixed(0)}
+                            </td>
+                            <td className="py-1.5 pr-2 text-right">
+                              {run.winRatePct}% · {run.profitFactor.toFixed(2)}
+                            </td>
+                            <td className="py-1.5 pr-2 text-right text-[#EF5350]">
+                              -{run.maxDrawdownPct}%
+                            </td>
+                            <td className="py-1.5 text-right space-x-1 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setViewingRun(run.id);
+                                  setBottomDrawerTab('analytics');
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-[#2A2E39] hover:bg-[#2962FF] text-[#D1D4DC] hover:text-white"
+                              >
+                                Inspect
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  requestConfirm({
+                                    title: 'Delete Saved Run?',
+                                    message: `Permanently delete "${run.name}" and its ${run.tradeCount} archived trade(s)?`,
+                                    confirmLabel: 'Delete Run',
+                                    danger: true,
+                                    onConfirm: () => {
+                                      setCompareRunIds((prev) => prev.filter((id) => id !== run.id));
+                                      deleteSavedRun(run.id);
+                                    },
+                                  })
+                                }
+                                aria-label={`Delete ${run.name}`}
+                                className="p-1 rounded text-[#A1A7B5] hover:text-[#EF5350]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 inline" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: AUTOMATED STRATEGY TESTER (WEB WORKER) */}
+          {tab === 'strategy' && (
+            <div className="space-y-2.5">
+              {/* Honest Provenance & Synthetic Warning Banner */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ProvenanceBadge symbol={activePane.symbol} />
+                {activeProvenance === 'none' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('data_manager')}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-semibold"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>Sync Real Data</span>
+                  </button>
                 )}
               </div>
 
-              {/* Right: Backtest Results, Optimizer Table, & Trade List */}
-              <div className="space-y-2">
-                {strategyAnalytics && activeStrategyResult ? (
-                  <>
-                    <div className="grid grid-cols-4 gap-1.5 font-mono text-[11px] tabular-nums">
-                      <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                        <div className="text-[10px] text-[#787B86] font-sans">Net Profit</div>
-                        <div
-                          className={`font-semibold ${
-                            strategyAnalytics.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
-                          }`}
-                        >
-                          {strategyAnalytics.netProfitUsd >= 0 ? '+' : ''}$
-                          {strategyAnalytics.netProfitUsd.toFixed(0)}
-                        </div>
-                      </div>
-                      <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                        <div className="text-[10px] text-[#787B86] font-sans">Win Rate</div>
-                        <div className="font-semibold text-[#D1D4DC]">
-                          {strategyAnalytics.winRatePct}% ({strategyAnalytics.totalTrades})
-                        </div>
-                      </div>
-                      <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                        <div className="text-[10px] text-[#787B86] font-sans">Profit Factor</div>
-                        <div className="font-semibold text-[#D1D4DC]">
-                          {strategyAnalytics.profitFactor}
-                        </div>
-                      </div>
-                      <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                        <div className="text-[10px] text-[#787B86] font-sans">Max DD</div>
-                        <div className="font-semibold text-[#EF5350]">
-                          -{strategyAnalytics.maxDrawdownPct}%
-                        </div>
-                      </div>
-                    </div>
+              {activeProvenance === 'synthetic' && (
+                <div
+                  data-testid="strategy-synthetic-warning"
+                  className="flex items-center gap-2 px-3 py-1.5 rounded bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B] text-[11px]"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>
+                    <strong>Running on synthetic demo data</strong> — do not trust backtest results for live trading.
+                  </span>
+                </div>
+              )}
 
-                    <EquityChartSvg
-                      curve={strategyAnalytics.equityCurve}
-                      startingBalance={startingBalance}
-                    />
-
-                    {/* Strategy Trade List */}
-                    <div className="max-h-36 overflow-y-auto border border-[#2A2E39] rounded bg-[#131722]">
-                      <table className="w-full text-left font-mono text-[10px] tabular-nums">
-                        <thead className="sticky top-0 bg-[#1E222D] text-[#787B86]">
-                          <tr>
-                            <th className="px-2 py-1">#</th>
-                            <th className="px-2 py-1">Side</th>
-                            <th className="px-2 py-1 text-right">Entry</th>
-                            <th className="px-2 py-1 text-right">Exit</th>
-                            <th className="px-2 py-1 text-right">Reason</th>
-                            <th className="px-2 py-1 text-right">P&amp;L</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#2A2E39]/50">
-                          {activeStrategyResult.trades.map((tr, i) => (
-                            <tr key={tr.id}>
-                              <td className="px-2 py-1 text-[#787B86]">{i + 1}</td>
-                              <td
-                                className={`px-2 py-1 uppercase font-semibold ${
-                                  tr.side === 'buy' ? 'text-[#26A69A]' : 'text-[#EF5350]'
-                                }`}
-                              >
-                                {tr.side}
-                              </td>
-                              <td className="px-2 py-1 text-right">
-                                {formatPrice(tr.entryPrice, tr.symbol)}
-                              </td>
-                              <td className="px-2 py-1 text-right">
-                                {formatPrice(tr.exitPrice, tr.symbol)}
-                              </td>
-                              <td className="px-2 py-1 text-right uppercase text-[#787B86]">
-                                {tr.exitReason}
-                              </td>
-                              <td
-                                className={`px-2 py-1 text-right font-semibold ${
-                                  tr.pnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
-                                }`}
-                              >
-                                {tr.pnlUsd >= 0 ? '+' : ''}${tr.pnlUsd.toFixed(2)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
-                ) : (
-                  <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center p-4 border border-[#2A2E39] rounded bg-[#131722] text-[#787B86]">
-                    <p className="text-xs text-[#D1D4DC] font-medium mb-1">
-                      Ready to test on {INSTRUMENTS[activePane.symbol].ticker} ({activePane.timeframe})
-                    </p>
-                    <p className="text-[11px]">
-                      Click <strong className="text-[#D1D4DC]">Run Backtest</strong> to execute the strategy across historical candles and plot every entry, SL, TP, and trade connector on the chart.
-                    </p>
+              <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-3">
+                {/* Left: Template Selector, Params, Code Editor */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Strategy Template"
+                      value={selectedStratId}
+                      onChange={(e) => handleSelectStrategy(e.target.value)}
+                      className="flex-1 min-w-[200px] bg-[#131722] border border-[#2A2E39] rounded px-2 py-1.5 text-xs text-[#D1D4DC]"
+                    >
+                      {strategies.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={strategyRunning || activeProvenance === 'none'}
+                      onClick={() => void handleRunStrategy()}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white font-semibold text-xs whitespace-nowrap disabled:opacity-40"
+                    >
+                      {strategyRunning ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5" />
+                      )}
+                      <span>{strategyRunning ? 'Running...' : 'Run Backtest'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={strategyRunning || activeProvenance === 'none'}
+                      onClick={() => void handleOptimize()}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-xs whitespace-nowrap disabled:opacity-40"
+                    >
+                      <Sliders className="w-3.5 h-3.5" />
+                      <span>Optimize</span>
+                    </button>
+                    {activeStrategyResult && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveStrategyResult(null)}
+                        title="Clear Strategy Markers from Chart"
+                        aria-label="Clear Strategy Markers"
+                        className="p-1.5 rounded bg-[#2A2E39] hover:text-[#EF5350] text-[#A1A7B5]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                )}
 
-                {/* Optimizer Results */}
-                {optRows.length > 0 && (
-                  <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
-                    <div className="text-[11px] font-semibold text-[#D1D4DC] mb-1">
-                      Top Parameter Grid Runs (click to apply)
-                    </div>
-                    <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px]">
-                      {optRows.slice(0, 6).map((row, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            setParamValues((prev) => ({ ...prev, ...row.params }));
-                            handleRunStrategy(row.params);
-                          }}
-                          className="w-full flex items-center justify-between px-2 py-1 rounded hover:bg-[#2A2E39] text-left"
+                  {/* Configurable Strategy Parameters */}
+                  {activeStrategy && (
+                    <div className="flex flex-wrap gap-2">
+                      {activeStrategy.params.map((p) => (
+                        <label
+                          key={p.key}
+                          className="flex items-center gap-1.5 bg-[#131722] border border-[#2A2E39] rounded px-2 py-1 text-[11px]"
                         >
-                          <span className="text-[#D1D4DC]">
-                            {Object.entries(row.params)
-                              .map(([k, v]) => `${k}=${v}`)
-                              .join(', ')}
-                          </span>
-                          <span className="text-[#787B86]">{row.trades}t · {row.winRatePct}%</span>
-                          <span className={row.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
-                            {row.netProfitUsd >= 0 ? '+' : ''}${row.netProfitUsd.toFixed(0)}
-                          </span>
-                        </button>
+                          <span className="text-[#A1A7B5]">{p.label}</span>
+                          <input
+                            type="number"
+                            min={p.min}
+                            max={p.max}
+                            step={p.step}
+                            value={paramValues[p.key] ?? p.value}
+                            onChange={(e) =>
+                              setParamValues((prev) => ({ ...prev, [p.key]: Number(e.target.value) }))
+                            }
+                            className="w-14 bg-transparent text-right font-mono text-[#D1D4DC] focus:outline-none"
+                          />
+                        </label>
                       ))}
                     </div>
-                  </div>
-                )}
+                  )}
+
+                  {/* Code Editor */}
+                  <textarea
+                    aria-label="Strategy Code Editor"
+                    value={codeDraft}
+                    onChange={(e) => setCodeDraft(e.target.value)}
+                    spellCheck={false}
+                    rows={8}
+                    className="w-full bg-[#131722] border border-[#2A2E39] rounded p-2.5 font-mono text-[11px] leading-relaxed text-[#D1D4DC] focus:outline-none focus:border-[#2962FF]"
+                  />
+                  {strategyError && (
+                    <div className="text-[11px] text-[#EF5350] bg-[#EF5350]/10 border border-[#EF5350]/30 rounded px-2 py-1 font-mono">
+                      {strategyError}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right: Backtest Results, Optimizer Table, & Trade List */}
+                <div className="space-y-2">
+                  {strategyAnalytics && activeStrategyResult ? (
+                    <>
+                      <div className="flex items-center justify-between text-[11px] px-1">
+                        <span className="text-[#D1D4DC] font-semibold">
+                          Result: {INSTRUMENTS[activeStrategyResult.symbol].ticker} ({activeStrategyResult.timeframe})
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] px-1.5 py-0.5 rounded uppercase ${
+                            activeStrategyResult.provenance === 'synthetic'
+                              ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
+                              : activeStrategyResult.provenance === 'imported'
+                              ? 'bg-[#2962FF]/15 text-[#60A5FA]'
+                              : 'bg-[#26A69A]/15 text-[#26A69A]'
+                          }`}
+                        >
+                          {activeStrategyResult.provenance === 'synthetic'
+                            ? 'synthetic data'
+                            : activeStrategyResult.provenance ?? 'real'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 font-mono text-[11px] tabular-nums">
+                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
+                          <div className="text-[10px] text-[#A1A7B5] font-sans">Net Profit</div>
+                          <div
+                            className={`font-semibold ${
+                              strategyAnalytics.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                            }`}
+                          >
+                            {strategyAnalytics.netProfitUsd >= 0 ? '+' : ''}$
+                            {strategyAnalytics.netProfitUsd.toFixed(0)}
+                          </div>
+                        </div>
+                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
+                          <div className="text-[10px] text-[#A1A7B5] font-sans">Win Rate</div>
+                          <div className="font-semibold text-[#D1D4DC]">
+                            {strategyAnalytics.winRatePct}% ({strategyAnalytics.totalTrades})
+                          </div>
+                        </div>
+                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
+                          <div className="text-[10px] text-[#A1A7B5] font-sans">Profit Factor</div>
+                          <div className="font-semibold text-[#D1D4DC]">
+                            {strategyAnalytics.profitFactor}
+                          </div>
+                        </div>
+                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
+                          <div className="text-[10px] text-[#A1A7B5] font-sans">Max DD</div>
+                          <div className="font-semibold text-[#EF5350]">
+                            -{strategyAnalytics.maxDrawdownPct}%
+                          </div>
+                        </div>
+                      </div>
+
+                      <EquityChartSvg
+                        curve={strategyAnalytics.equityCurve}
+                        startingBalance={startingBalance}
+                        title={
+                          activeStrategyResult.provenance === 'synthetic'
+                            ? 'Equity Curve (synthetic data)'
+                            : 'Strategy Equity Curve'
+                        }
+                      />
+
+                      {/* Strategy Trade List */}
+                      <div className="max-h-36 overflow-y-auto border border-[#2A2E39] rounded bg-[#131722]">
+                        <table className="w-full text-left font-mono text-[10px] tabular-nums">
+                          <thead className="sticky top-0 bg-[#1E222D] text-[#A1A7B5]">
+                            <tr>
+                              <th className="px-2 py-1">#</th>
+                              <th className="px-2 py-1">Side</th>
+                              <th className="px-2 py-1 text-right">Entry</th>
+                              <th className="px-2 py-1 text-right">Exit</th>
+                              <th className="px-2 py-1 text-right">Reason</th>
+                              <th className="px-2 py-1 text-right">P&amp;L</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#2A2E39]/50">
+                            {activeStrategyResult.trades.map((tr, i) => (
+                              <tr key={tr.id}>
+                                <td className="px-2 py-1 text-[#A1A7B5]">{i + 1}</td>
+                                <td
+                                  className={`px-2 py-1 uppercase font-semibold ${
+                                    tr.side === 'buy' ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                                  }`}
+                                >
+                                  {tr.side}
+                                </td>
+                                <td className="px-2 py-1 text-right">
+                                  {formatPrice(tr.entryPrice, tr.symbol)}
+                                </td>
+                                <td className="px-2 py-1 text-right">
+                                  {formatPrice(tr.exitPrice, tr.symbol)}
+                                </td>
+                                <td className="px-2 py-1 text-right uppercase text-[#A1A7B5]">
+                                  {tr.exitReason}
+                                </td>
+                                <td
+                                  className={`px-2 py-1 text-right font-semibold ${
+                                    tr.pnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                                  }`}
+                                >
+                                  {tr.pnlUsd >= 0 ? '+' : ''}${tr.pnlUsd.toFixed(2)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center p-4 border border-[#2A2E39] rounded bg-[#131722] text-[#A1A7B5]">
+                      <p className="text-xs text-[#D1D4DC] font-medium mb-1">
+                        Ready to test on {INSTRUMENTS[activePane.symbol].ticker} ({activePane.timeframe})
+                      </p>
+                      <p className="text-[11px]">
+                        Strategies run in an isolated Web Worker (10s watchdog) so the UI never freezes.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Optimizer Results */}
+                  {optRows.length > 0 && (
+                    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
+                      <div className="text-[11px] font-semibold text-[#D1D4DC] mb-1">
+                        Top Parameter Grid Runs (click to apply)
+                      </div>
+                      <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px]">
+                        {optRows.slice(0, 6).map((row, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setParamValues((prev) => ({ ...prev, ...row.params }));
+                              void handleRunStrategy(row.params);
+                            }}
+                            className="w-full flex items-center justify-between px-2 py-1 rounded hover:bg-[#2A2E39] text-left"
+                          >
+                            <span className="text-[#D1D4DC]">
+                              {Object.entries(row.params)
+                                .map(([k, v]) => `${k}=${v}`)
+                                .join(', ')}
+                            </span>
+                            <span className="text-[#A1A7B5]">
+                              {row.trades}t · {row.winRatePct}%
+                            </span>
+                            <span className={row.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
+                              {row.netProfitUsd >= 0 ? '+' : ''}${row.netProfitUsd.toFixed(0)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1009,11 +1761,11 @@ export const BottomDrawer: React.FC = () => {
       {/* Screenshot Lightbox Modal */}
       {previewImg && (
         <div
-          onClick={() => setPreviewImg(null)}
+          onClick={closePreview}
           className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6"
         >
           <img
-            src={previewImg}
+            src={previewImg.url}
             alt="Trade chart snapshot"
             className="max-w-full max-h-full rounded border border-[#2A2E39] shadow-2xl"
           />

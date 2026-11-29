@@ -46,8 +46,15 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [filter, setFilter] = useState<'All' | AssetClass>('All');
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const panes = useTradingStore((s) => s.panes);
+  const serverDatasets = useTradingStore((s) => s.serverDatasets);
+  const customDatasets = useTradingStore((s) => s.customDatasets);
+  const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
+  const replayActive = useTradingStore((s) => s.replayActive);
+  const blindMode = useTradingStore((s) => s.blindMode);
+  const blindRevealed = useTradingStore((s) => s.blindRevealed);
   const setPaneSymbol = useTradingStore((s) => s.setPaneSymbol);
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
+  const isBlindHidden = replayActive && blindMode && !blindRevealed;
 
   const filtered = INSTRUMENT_LIST.filter((inst) => {
     if (filter !== 'All' && inst.assetClass !== filter) return false;
@@ -69,70 +76,101 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
         <h2 className="text-sm font-semibold text-[#D1D4DC]">Symbol Search</h2>
-        <button type="button" onClick={onClose} aria-label="Close Symbol Search" className="text-[#787B86] hover:text-[#D1D4DC]">
+        <button type="button" onClick={onClose} aria-label="Close Symbol Search" className="text-[#A1A7B5] hover:text-[#D1D4DC]">
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="p-3 border-b border-[#2A2E39] space-y-2.5">
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#787B86] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search XAUUSD, BTCUSD, USTEC, DE30, EURUSD, USDJPY..."
-            className="w-full bg-[#131722] border border-[#2A2E39] rounded pl-9 pr-3 py-2 text-xs text-[#D1D4DC] focus:outline-none focus:border-[#2962FF]"
-          />
+      {isBlindHidden ? (
+        <div className="p-6 text-center space-y-2 text-xs text-[#A1A7B5]">
+          <div className="text-[#F59E0B] font-semibold">Blind Mode Active</div>
+          <p>Symbol switching is locked while Blind Mode is active so the current instrument stays hidden. Click Reveal on the Replay bar first.</p>
         </div>
-        <div className="flex items-center gap-1 flex-wrap">
-          {(['All', 'Forex', 'Metals', 'Indices', 'Crypto'] as const).map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setFilter(cat)}
-              className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                filter === cat
-                  ? 'bg-[#2962FF] text-white'
-                  : 'bg-[#131722] text-[#787B86] hover:text-[#D1D4DC]'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-      </div>
+      ) : (
+        <>
+          <div className="p-3 border-b border-[#2A2E39] space-y-2.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#A1A7B5] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search XAUUSD, BTCUSD, USTEC, DE30, EURUSD, USDJPY..."
+                className="w-full bg-[#131722] border border-[#2A2E39] rounded pl-9 pr-3 py-2 text-xs text-[#D1D4DC] focus:outline-none focus:border-[#2962FF]"
+              />
+            </div>
+            <div className="flex items-center gap-1 flex-wrap">
+              {(['All', 'Forex', 'Metals', 'Indices', 'Crypto'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setFilter(cat)}
+                  className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+                    filter === cat
+                      ? 'bg-[#2962FF] text-white'
+                      : 'bg-[#131722] text-[#A1A7B5] hover:text-[#D1D4DC]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      <div className="max-h-80 overflow-y-auto divide-y divide-[#2A2E39]/60">
-        {filtered.map((inst) => (
-          <button
-            key={inst.id}
-            type="button"
-            onClick={() => {
-              setPaneSymbol(activePane.id, inst.id);
-              onClose();
-            }}
-            className={`w-full flex items-center justify-between px-4 py-2.5 text-left hover:bg-[#2A2E39]/70 transition-colors ${
-              activePane.symbol === inst.id ? 'bg-[#2962FF]/15' : ''
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold text-[#D1D4DC]">
-                {inst.ticker}{' '}
-                <span className="font-mono text-[11px] font-normal text-[#787B86] ml-1">
-                  {inst.id}
-                </span>
-              </div>
-              <div className="text-[11px] text-[#787B86]">{inst.description}</div>
-            </div>
-            <div className="text-right text-[11px] text-[#787B86] font-mono shrink-0 ml-3">
-              <div>{inst.assetClass}</div>
-              <div className="text-[10px]">{inst.exchange}</div>
-            </div>
-          </button>
-        ))}
-      </div>
+          <div className="max-h-80 overflow-y-auto divide-y divide-[#2A2E39]/60">
+            {filtered.map((inst) => {
+              const ds = serverDatasets[inst.id];
+              const hasReal = (ds?.barCount ?? 0) > 0;
+              const hasCsv = (customDatasets[inst.id]?.length ?? 0) > 0;
+              return (
+                <button
+                  key={inst.id}
+                  type="button"
+                  onClick={() => {
+                    setPaneSymbol(activePane.id, inst.id);
+                    onClose();
+                  }}
+                  className={`w-full flex items-center justify-between px-4 py-2.5 text-left hover:bg-[#2A2E39]/70 transition-colors ${
+                    activePane.symbol === inst.id ? 'bg-[#2962FF]/15' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#D1D4DC]">
+                      <span>{inst.ticker}</span>
+                      <span className="font-mono text-[11px] font-normal text-[#A1A7B5]">
+                        {inst.id}
+                      </span>
+                      {hasCsv ? (
+                        <span className="px-1.5 py-0.5 rounded bg-[#2962FF]/15 text-[#60A5FA] text-[10px] font-mono">
+                          CSV
+                        </span>
+                      ) : hasReal ? (
+                        <span className="px-1.5 py-0.5 rounded bg-[#26A69A]/15 text-[#26A69A] text-[10px] font-mono">
+                          REAL · {ds!.source}
+                        </span>
+                      ) : demoModeEnabled ? (
+                        <span className="px-1.5 py-0.5 rounded bg-[#F59E0B]/15 text-[#F59E0B] text-[10px] font-mono">
+                          SYNTHETIC
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-[#2A2E39] text-[#A1A7B5] text-[10px] font-mono">
+                          Not synced
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[#A1A7B5] truncate">{inst.description}</div>
+                  </div>
+                  <div className="text-right text-[11px] text-[#A1A7B5] font-mono shrink-0 ml-3">
+                    <div>{inst.assetClass}</div>
+                    <div className="text-[10px]">{inst.exchange}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 };
@@ -484,11 +522,11 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const customDatasets = useTradingStore((s) => s.customDatasets);
+  const serverDatasets = useTradingStore((s) => s.serverDatasets);
   const setCustomDataset = useTradingStore((s) => s.setCustomDataset);
   const clearCustomDataset = useTradingStore((s) => s.clearCustomDataset);
+  const setActiveModal = useTradingStore((s) => s.setActiveModal);
   const showToast = useTradingStore((s) => s.showToast);
-  const marketDbSync = useTradingStore((s) => s.marketDbSync);
-  const syncAllMarketsToDB = useTradingStore((s) => s.syncAllMarketsToDB);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const [targetSymbol, setTargetSymbol] = useState<SymbolId>(activePane.symbol);
@@ -499,7 +537,11 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
   useEffect(() => {
     void getHistoryChunkStats().then(setIdbStats);
-  }, [marketDbSync.completedSymbols, marketDbSync.status]);
+  }, [customDatasets]);
+
+  const syncedRealCount = INSTRUMENT_LIST.filter(
+    (inst) => (serverDatasets[inst.id]?.barCount ?? 0) > 0
+  ).length;
 
   const handleFile = async (file: File) => {
     setErrorMsg(null);
@@ -551,100 +593,40 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
         <h2 className="text-sm font-semibold text-[#D1D4DC]">
-          Historical Data Importer &amp; Feed Connectors
+          CSV / JSON Data Importer &amp; Feed Connectors
         </h2>
-        <button type="button" onClick={onClose} aria-label="Close Data Importer" className="text-[#787B86] hover:text-[#D1D4DC]">
+        <button type="button" onClick={onClose} aria-label="Close Data Importer" className="text-[#A1A7B5] hover:text-[#D1D4DC]">
           <X className="w-4 h-4" />
         </button>
       </div>
 
       <div className="p-4 space-y-4 max-h-[78vh] overflow-y-auto">
-        {/* All-Markets 3-Year Local Database (IndexedDB Zero-Delay Cache) */}
-        <div
-          data-testid="all-markets-db-panel"
-          className="bg-[#131722] border border-[#2A2E39] rounded-md p-3 space-y-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#D1D4DC]">
-                <Database className="w-3.5 h-3.5 text-[#2962FF]" />
-                <span>All-Markets 3-Year Local Database (IndexedDB)</span>
-              </div>
-              <div className="text-[11px] text-[#787B86] mt-0.5">
-                {marketDbSync.status === 'syncing'
-                  ? `Downloading ${marketDbSync.currentSymbol ?? ''} (${marketDbSync.completedSymbols}/${marketDbSync.totalSymbols})...`
-                  : `${marketDbSync.completedSymbols}/${marketDbSync.totalSymbols} markets cached · ${idbStats.count} chunks (${(
-                      idbStats.totalBytes /
-                      (1024 * 1024)
-                    ).toFixed(2)} MB) · Zero-delay replay`}
-              </div>
+        {/* Link to Real SQLite Market Data Manager */}
+        <div className="bg-[#131722] border border-[#2A2E39] rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#D1D4DC]">
+              <Database className="w-3.5 h-3.5 text-[#26A69A]" />
+              <span>Real SQLite Market Database ({syncedRealCount}/{INSTRUMENT_LIST.length} synced)</span>
             </div>
-            <button
-              type="button"
-              data-testid="sync-all-markets-btn"
-              disabled={marketDbSync.status === 'syncing'}
-              onClick={() => void syncAllMarketsToDB(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-semibold disabled:opacity-50 transition-colors"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${marketDbSync.status === 'syncing' ? 'animate-spin' : ''}`}
-              />
-              <span>
-                {marketDbSync.status === 'syncing'
-                  ? `Downloading (${marketDbSync.completedSymbols}/${marketDbSync.totalSymbols})`
-                  : 'Download & Save All 6 Markets to DB'}
-              </span>
-            </button>
+            <div className="text-[11px] text-[#A1A7B5] mt-0.5">
+              Client IndexedDB cache: {idbStats.count} day chunks ({(idbStats.totalBytes / (1024 * 1024)).toFixed(2)} MB)
+            </div>
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-            {INSTRUMENT_LIST.map((inst) => {
-              const meta = marketDbSync.markets[inst.id];
-              const isCurrent = marketDbSync.status === 'syncing' && marketDbSync.currentSymbol === inst.id;
-              return (
-                <div
-                  key={inst.id}
-                  data-testid={`db-market-${inst.id}`}
-                  className="flex flex-col justify-between bg-[#1E222D] border border-[#2A2E39] rounded px-2 py-1.5"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-semibold text-[#D1D4DC]">{inst.ticker}</span>
-                    <span
-                      className={`text-[10px] font-mono ${
-                        isCurrent
-                          ? 'text-[#2962FF]'
-                          : meta
-                          ? 'text-[#26A69A]'
-                          : 'text-[#787B86]'
-                      }`}
-                    >
-                      {isCurrent
-                        ? 'Syncing...'
-                        : meta
-                        ? meta.source === 'binance'
-                          ? 'Binance DB'
-                          : meta.source === 'yahoo'
-                          ? 'Market DB'
-                          : 'Local DB'
-                        : 'Pending'}
-                    </span>
-                  </div>
-                  <div className="text-[10px] font-mono text-[#787B86] tabular-nums mt-0.5">
-                    {meta
-                      ? `${meta.dailyCount}D + ${meta.hourlyCount.toLocaleString()}H bars`
-                      : 'Not cached yet'}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            onClick={() => setActiveModal('data_manager')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-semibold transition-colors"
+          >
+            <Database className="w-3.5 h-3.5" />
+            <span>Open Data Manager</span>
+          </button>
         </div>
 
         {/* CSV / JSON Uploader */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-[#787B86]">Target Symbol:</span>
+              <span className="text-[#A1A7B5]">Target Symbol:</span>
               <select
                 value={targetSymbol}
                 onChange={(e) => setTargetSymbol(e.target.value as SymbolId)}
@@ -662,7 +644,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   onClick={() => clearCustomDataset(targetSymbol)}
                   className="px-2 py-1 rounded bg-[#2A2E39] text-[#EF5350] text-[11px]"
                 >
-                  Restore Built-In Data
+                  Clear Imported CSV
                 </button>
               )}
             </div>
@@ -672,7 +654,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-[11px]"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export Current CSV</span>
+              <span>Export CSV</span>
             </button>
           </div>
 
@@ -689,7 +671,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <span className="font-medium text-[#D1D4DC]">
               Drop CSV or JSON file here, or click to browse
             </span>
-            <span className="text-[11px] text-[#787B86] mt-1">
+            <span className="text-[11px] text-[#A1A7B5] mt-1">
               Supports TradingView CSV, OANDA v20 JSON/CSV, and MT4/MT5 OHLCV exports
             </span>
             <input
@@ -718,7 +700,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
         {/* Pluggable DataFeedAdapter Connectors */}
         <div className="border-t border-[#2A2E39] pt-3 space-y-2">
-          <div className="text-[11px] font-semibold text-[#787B86]">
+          <div className="text-[11px] font-semibold text-[#A1A7B5]">
             Pluggable DataFeedAdapter Connectors
           </div>
           <div className="space-y-2">
@@ -729,8 +711,8 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-[#D1D4DC]">{conn.name}</div>
-                  <div className="text-[11px] text-[#787B86]">{conn.description}</div>
-                  <div className="text-[10px] font-mono text-[#787B86] mt-0.5 truncate">
+                  <div className="text-[11px] text-[#A1A7B5]">{conn.description}</div>
+                  <div className="text-[10px] font-mono text-[#A1A7B5] mt-0.5 truncate">
                     {conn.supportedSymbols.join(' · ')}
                   </div>
                 </div>
@@ -742,7 +724,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-medium shrink-0 disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3 h-3 ${fetchingBinance ? 'animate-spin' : ''}`} />
-                    <span>Sync BTCUSD</span>
+                    <span>Fetch Latest</span>
                   </button>
                 ) : conn.provider === 'builtin' ? (
                   <span className="text-[11px] font-mono text-[#26A69A] shrink-0">Active</span>

@@ -1,12 +1,13 @@
 import { Candle, InstrumentSpec, OrderSide, SymbolId, Timeframe } from './types';
 
-export const TIMEFRAMES: Timeframe[] = ['1m', '3m', '5m', '15m', '1H', '4H', '1D', '1W', '1M'];
+export const TIMEFRAMES: Timeframe[] = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W', '1M'];
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   '1m': 60,
   '3m': 180,
   '5m': 300,
   '15m': 900,
+  '30m': 1800,
   '1H': 3600,
   '4H': 14400,
   '1D': 86400,
@@ -37,9 +38,9 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
   },
   BTCUSD: {
     id: 'BTCUSD',
-    ticker: 'BTC/USD',
-    displayName: 'Bitcoin / US Dollar',
-    description: 'BTCUSD · 24/7 Continuous Spot · 1 lot = 1 BTC',
+    ticker: 'BTC/USDT',
+    displayName: 'Bitcoin / Tether (Binance Spot)',
+    description: 'BTCUSDT · Binance 24/7 Spot (quoted in USDT) · 1 lot = 1 BTC',
     assetClass: 'Crypto',
     exchange: 'BINANCE',
     decimals: 2,
@@ -273,14 +274,51 @@ export function calculatePositionSize(params: {
   };
 }
 
+const londonFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+const nyFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function getLocalMinutes(date: Date, formatter: Intl.DateTimeFormat): number {
+  const parts = formatter.formatToParts(date);
+  let hour = 0;
+  let minute = 0;
+  for (const p of parts) {
+    if (p.type === 'hour') hour = Number(p.value) % 24;
+    else if (p.type === 'minute') minute = Number(p.value);
+  }
+  return hour * 60 + minute;
+}
+
 /**
- * Classifies a UTC timestamp into Asian, London, New York, or Off-Session.
+ * DST-aware trading session classifier using `Europe/London` and `America/New_York` timezones:
+ * - New York: 08:00–17:00 America/New_York (takes precedence during London/NY overlap)
+ * - London: 08:00–16:30 Europe/London (07:00 UTC in BST summer, 08:00 UTC in GMT winter)
+ * - Asian: 00:00–08:00 UTC when London is not yet open
+ * - Off-Session: outside Asian/London/NY active hours
  */
 export function getTradingSession(timestampSec: number): 'Asian' | 'London' | 'New York' | 'Off-Session' {
   const date = new Date(timestampSec * 1000);
-  const hourUtc = date.getUTCHours();
-  if (hourUtc >= 0 && hourUtc < 7) return 'Asian';
-  if (hourUtc >= 7 && hourUtc < 12) return 'London';
-  if (hourUtc >= 12 && hourUtc < 20) return 'New York';
+  const nyMins = getLocalMinutes(date, nyFormatter);
+  if (nyMins >= 8 * 60 && nyMins < 17 * 60) {
+    return 'New York';
+  }
+  const lonMins = getLocalMinutes(date, londonFormatter);
+  if (lonMins >= 8 * 60 && lonMins < 16 * 60 + 30) {
+    return 'London';
+  }
+  const utcHour = date.getUTCHours();
+  if (utcHour >= 0 && utcHour < 8) {
+    return 'Asian';
+  }
   return 'Off-Session';
 }

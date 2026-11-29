@@ -387,8 +387,14 @@ export const LeftDrawingToolbar: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              removeAllDrawings();
               setOpenFlyout(null);
+              useTradingStore.getState().requestConfirm({
+                title: 'Remove All Drawings?',
+                message: 'This will remove all drawings from the active replay session.',
+                confirmLabel: 'Remove Drawings',
+                danger: true,
+                onConfirm: () => removeAllDrawings(),
+              });
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
           >
@@ -397,8 +403,14 @@ export const LeftDrawingToolbar: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              removeAllIndicators();
               setOpenFlyout(null);
+              useTradingStore.getState().requestConfirm({
+                title: 'Remove All Indicators?',
+                message: 'This will remove all active indicators from the chart.',
+                confirmLabel: 'Remove Indicators',
+                danger: true,
+                onConfirm: () => removeAllIndicators(),
+              });
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
           >
@@ -408,9 +420,17 @@ export const LeftDrawingToolbar: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              removeAllDrawings();
-              removeAllIndicators();
               setOpenFlyout(null);
+              useTradingStore.getState().requestConfirm({
+                title: 'Remove All Objects?',
+                message: 'This will remove all drawings and indicators from the chart.',
+                confirmLabel: 'Remove All',
+                danger: true,
+                onConfirm: () => {
+                  removeAllDrawings();
+                  removeAllIndicators();
+                },
+              });
             }}
             className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#EF5350] font-medium"
           >

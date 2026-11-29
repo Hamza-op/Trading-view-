@@ -20,8 +20,9 @@ export const RightToolRail: React.FC = () => {
   const orderPanelOpen = useTradingStore((s) => s.orderPanelOpen);
   const bottomDrawerOpen = useTradingStore((s) => s.bottomDrawerOpen);
   const bottomDrawerTab = useTradingStore((s) => s.bottomDrawerTab);
-  const marketDbSync = useTradingStore((s) => s.marketDbSync);
+  const serverDatasets = useTradingStore((s) => s.serverDatasets);
   const positionsCount = useTradingStore((s) => s.positions.length + s.pendingOrders.length);
+  const savedRunsCount = useTradingStore((s) => s.savedRuns.length);
 
   const setRightSidebarOpen = useTradingStore((s) => s.setRightSidebarOpen);
   const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
@@ -29,6 +30,8 @@ export const RightToolRail: React.FC = () => {
   const setBottomDrawerOpen = useTradingStore((s) => s.setBottomDrawerOpen);
   const setBottomDrawerTab = useTradingStore((s) => s.setBottomDrawerTab);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
+
+  const syncedRealCount = Object.values(serverDatasets).filter((d) => (d?.barCount ?? 0) > 0).length;
 
   const toggleRightTab = (tab: 'watchlist' | 'object_tree' | 'data_window') => {
     if (rightSidebarOpen && rightSidebarTab === tab) {
@@ -39,7 +42,7 @@ export const RightToolRail: React.FC = () => {
     }
   };
 
-  const toggleBottomTab = (tab: 'positions' | 'journal' | 'analytics' | 'strategy') => {
+  const toggleBottomTab = (tab: 'positions' | 'journal' | 'analytics' | 'runs' | 'strategy') => {
     if (bottomDrawerOpen && bottomDrawerTab === tab) {
       setBottomDrawerOpen(false);
     } else {
@@ -60,7 +63,7 @@ export const RightToolRail: React.FC = () => {
       aria-label="Right Tool Rail"
       className="hidden md:flex w-[44px] shrink-0 bg-[#131722] flex-col items-center py-1.5 gap-1 select-none z-20"
     >
-      {/* Primary Right-Sidebar Panels (Matching TradingView Far-Right Rail) */}
+      {/* Primary Right-Sidebar Panels */}
       <button
         type="button"
         onClick={() => toggleRightTab('watchlist')}
@@ -97,7 +100,7 @@ export const RightToolRail: React.FC = () => {
       <button
         type="button"
         onClick={() => setOrderPanelOpen(!orderPanelOpen)}
-        title="Order panel (DOM / Risk Calculator)"
+        title="Order panel (Risk Calculator & Checklist)"
         aria-label="Order panel"
         className={railBtn(orderPanelOpen)}
       >
@@ -122,7 +125,7 @@ export const RightToolRail: React.FC = () => {
       <button
         type="button"
         onClick={() => toggleBottomTab('strategy')}
-        title="Strategy Tester & Pine Editor"
+        title="Strategy Tester (Web Worker)"
         aria-label="Strategy Tester"
         className={railBtn(bottomDrawerOpen && bottomDrawerTab === 'strategy')}
       >
@@ -147,11 +150,14 @@ export const RightToolRail: React.FC = () => {
         className={railBtn(bottomDrawerOpen && bottomDrawerTab === 'analytics')}
       >
         <BarChart3 className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        {savedRunsCount > 0 && (
+          <span className="sr-only">{savedRunsCount} saved runs</span>
+        )}
       </button>
 
       <div className="w-6 h-px bg-[#2A2E39] my-1 shrink-0" />
 
-      {/* Indicators & Historical Data DB */}
+      {/* Indicators & Real SQLite Market Data Manager */}
       <button
         type="button"
         onClick={() => setActiveModal('indicators')}
@@ -164,19 +170,13 @@ export const RightToolRail: React.FC = () => {
 
       <button
         type="button"
-        onClick={() => setActiveModal('data_importer')}
-        title={
-          marketDbSync.status === 'syncing'
-            ? `Syncing all 6 markets (${marketDbSync.completedSymbols}/${marketDbSync.totalSymbols})...`
-            : '3-Year Local Database & Feed Connectors'
-        }
-        aria-label="Local Historical Database"
+        onClick={() => setActiveModal('data_manager')}
+        title={`Real SQLite Market Data Manager (${syncedRealCount} synced)`}
+        aria-label="Market Data Manager"
         className={railBtn(false)}
       >
         <Database
-          className={`w-[18px] h-[18px] ${
-            marketDbSync.status === 'syncing' ? 'text-[#2962FF]' : ''
-          }`}
+          className={`w-[18px] h-[18px] ${syncedRealCount > 0 ? 'text-[#26A69A]' : ''}`}
           strokeWidth={1.65}
         />
       </button>

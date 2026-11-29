@@ -8,7 +8,7 @@
     --tv-panel-hover: #2A2E39;
     --tv-border: #2A2E39;
     --tv-text: #D1D4DC;
-    --tv-muted: #787B86;
+    --tv-muted: #A1A7B5;
     --tv-bull: #26A69A;
     --tv-bear: #EF5350;
     --tv-accent: #2962FF;
@@ -18,6 +18,16 @@
   * {
     box-sizing: border-box;
     border-color: #2A2E39;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #2962FF;
+    outline-offset: 1px;
   }
 
   html,

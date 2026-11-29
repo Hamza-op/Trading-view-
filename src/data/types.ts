@@ -8,7 +8,52 @@ export type SymbolId =
 
 export type AssetClass = 'Metals' | 'Crypto' | 'Indices' | 'Forex';
 
-export type Timeframe = '1m' | '3m' | '5m' | '15m' | '1H' | '4H' | '1D' | '1W' | '1M';
+export type Timeframe = '1m' | '3m' | '5m' | '15m' | '30m' | '1H' | '4H' | '1D' | '1W' | '1M';
+
+export type DataProvenance = 'real' | 'imported' | 'synthetic';
+
+export type ReplayStepSize = 'chart' | '1m' | '5m' | '15m' | '1H';
+
+export interface DatasetInfo {
+  symbol: SymbolId;
+  source: 'binance' | 'dukascopy';
+  sourceSymbol: string;
+  priceType: 'spot' | 'bid';
+  note: string;
+  minTs: number | null;
+  maxTs: number | null;
+  barCount: number;
+  issueCount: number;
+  issueCounts: Record<string, number>;
+  syncedAt: number | null;
+  isReal: true;
+}
+
+export interface DatasetCatalogItem {
+  symbol: SymbolId;
+  source: 'binance' | 'dukascopy';
+  sourceSymbol: string;
+  priceType: 'spot' | 'bid';
+  note: string;
+}
+
+export interface DataIssueItem {
+  ts: number | null;
+  kind: string;
+  detail: string;
+}
+
+export interface ChecklistItem {
+  id: string;
+  label: string;
+}
+
+export interface ReplayedWindow {
+  symbol: SymbolId;
+  fromTs: number;
+  toTs: number;
+  createdAt: number;
+}
 
 export type ChartType =
   | 'candles'
@@ -252,6 +297,8 @@ export interface DrawingObject {
   };
   // Extra data for Bars Pattern snapshot
   barsSnapshot?: Array<{ dTime: number; o: number; h: number; l: number; c: number }>;
+  /** Replay session ID that created this drawing so archived runs don't bleed into fresh sessions */
+  sessionId?: string;
   createdAt: number;
 }
 
@@ -323,6 +370,11 @@ export interface OpenPosition {
   tag?: string;
   notes?: string;
   entryScreenshot?: string;
+  hasEntryScreenshot?: boolean;
+  maePrice?: number;
+  mfePrice?: number;
+  plannedR?: number | null;
+  checklist?: string[];
 }
 
 export interface ClosedTrade {
@@ -344,7 +396,44 @@ export interface ClosedTrade {
   notes: string;
   entryScreenshot?: string;
   exitScreenshot?: string;
+  hasEntryScreenshot?: boolean;
+  hasExitScreenshot?: boolean;
   session: 'Asian' | 'London' | 'New York' | 'Off-Session';
+  maePrice?: number;
+  mfePrice?: number;
+  maeR?: number;
+  mfeR?: number;
+  plannedR?: number | null;
+  durationSec?: number;
+  followedPlan?: boolean;
+  mistakes?: string[];
+  checklist?: string[];
+  runId?: string;
+}
+
+export interface SavedRun {
+  id: string;
+  name: string;
+  sessionId: string;
+  symbol: SymbolId;
+  timeframe: Timeframe;
+  blindMode: boolean;
+  revealed: boolean;
+  startTs: number;
+  endTs: number;
+  startingBalance: number;
+  endingBalance: number;
+  netPnlUsd: number;
+  netR: number;
+  winRatePct: number;
+  profitFactor: number;
+  maxDrawdownPct: number;
+  tradeCount: number;
+  trades: ClosedTrade[];
+  drawings: DrawingObject[];
+  friction: InstrumentFriction;
+  provenance: DataProvenance;
+  createdAt: number;
 }
 
 export interface StrategyParamDef {
@@ -387,5 +476,6 @@ export interface StrategyBacktestResult {
     exitPrice: number;
     profit: boolean;
   }>;
+  provenance?: DataProvenance;
   runAt: number;
 }

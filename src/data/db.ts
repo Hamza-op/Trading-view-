@@ -1,6 +1,7 @@
 import {
   Candle,
   ChartSettings,
+  ChecklistItem,
   ClosedTrade,
   DrawingObject,
   DrawingTemplate,
@@ -8,13 +9,15 @@ import {
   IndicatorInstance,
   OpenPosition,
   PendingOrder,
+  ReplayedWindow,
+  SavedRun,
   StrategyDefinition,
   SymbolId,
   Timeframe,
 } from './types';
 
 const DB_NAME = 'QuantReplayDB';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 export type StoreName =
   | 'datasets'
@@ -23,7 +26,10 @@ export type StoreName =
   | 'sessions'
   | 'strategies'
   | 'preferences'
-  | 'history_chunks';
+  | 'history_chunks'
+  | 'screenshots'
+  | 'runs'
+  | 'replayed_windows';
 
 export interface HistoryChunkRecord {
   key: string;
@@ -37,7 +43,7 @@ export interface HistoryChunkRecord {
 
 export interface SyncedMarketMeta {
   symbol: SymbolId;
-  source: 'binance' | 'yahoo' | 'local';
+  source: 'binance' | 'dukascopy' | 'local';
   dailyCount: number;
   hourlyCount: number;
   minTime: number;
@@ -74,14 +80,17 @@ function openDB(): Promise<IDBDatabase> {
         'strategies',
         'preferences',
         'history_chunks',
+        'screenshots',
+        'runs',
+        'replayed_windows',
       ];
       for (const name of stores) {
         if (!db.objectStoreNames.contains(name)) {
           db.createObjectStore(name);
         }
       }
-      // Purge obsolete pre-v4 history chunks so upgraded real market data hydrates cleanly
-      if (oldVersion > 0 && oldVersion < 4 && req.transaction) {
+      // Purge pre-v5 history chunks (synthetic/Yahoo/v3 chunks) so real 1m chunks hydrate cleanly
+      if (oldVersion > 0 && oldVersion < 5 && req.transaction) {
         try {
           req.transaction.objectStore('history_chunks').clear();
         } catch {
@@ -129,6 +138,21 @@ export async function dbGet<T>(storeName: StoreName, key: string): Promise<T | n
   }
 }
 
+export async function dbDelete(storeName: StoreName, key: string): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore
+  }
+}
+
 /**
  * Lossless compact binary packing for OHLCV candles (~48 bytes/candle vs ~200+ bytes as JS objects).
  */
@@ -168,10 +192,6 @@ export function unpackCandles(buffer: ArrayBuffer): Candle[] {
   return out;
 }
 
-/**
- * Enforces strict IndexedDB chunk storage cap using LRU eviction on `lastAccess`,
- * keeping all 1D and 1H permanent market histories pinned and only pruning old 1m day chunks.
- */
 export async function pruneHistoryChunks(maxChunks = MAX_IDB_HISTORY_CHUNKS): Promise<number> {
   if (!isIndexedDbAvailable()) return 0;
   try {
@@ -179,7 +199,7 @@ export async function pruneHistoryChunks(maxChunks = MAX_IDB_HISTORY_CHUNKS): Pr
     return await new Promise<number>((resolve, reject) => {
       const tx = db.transaction('history_chunks', 'readwrite');
       const store = tx.objectStore('history_chunks');
-      const entries: Array<{ key: IDBValidKey; lastAccess: number; resolution: string }> = [];
+      const entries: Array<{ key: IDBValidKey; lastAccess: number }> = [];
       const cursorReq = store.openCursor();
       cursorReq.onsuccess = () => {
         const cursor = cursorReq.result;
@@ -188,7 +208,6 @@ export async function pruneHistoryChunks(maxChunks = MAX_IDB_HISTORY_CHUNKS): Pr
           entries.push({
             key: cursor.key,
             lastAccess: val?.lastAccess ?? 0,
-            resolution: val?.resolution ?? '1m',
           });
           cursor.continue();
         } else {
@@ -196,13 +215,7 @@ export async function pruneHistoryChunks(maxChunks = MAX_IDB_HISTORY_CHUNKS): Pr
             resolve(0);
             return;
           }
-          // Protect permanent 1D and 1H market chunks; evict oldest 1m chunks first
-          entries.sort((a, b) => {
-            const aPin = a.resolution === '1D' || a.resolution === '1H' ? 1 : 0;
-            const bPin = b.resolution === '1D' || b.resolution === '1H' ? 1 : 0;
-            if (aPin !== bPin) return aPin - bPin;
-            return a.lastAccess - b.lastAccess;
-          });
+          entries.sort((a, b) => a.lastAccess - b.lastAccess);
           const toDelete = entries.length - maxChunks;
           for (let i = 0; i < toDelete; i++) {
             store.delete(entries[i].key);
@@ -247,12 +260,66 @@ export async function loadHistoryChunk(key: string): Promise<Candle[] | null> {
   return unpackCandles(record.buffer);
 }
 
+export async function clearHistoryChunks(): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('history_chunks', 'readwrite');
+      tx.objectStore('history_chunks').clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+// Screenshot Blob storage (keeps session JSON tiny and fast!)
+export async function saveScreenshotDataUrlAsBlob(
+  tradeOrPosId: string,
+  kind: 'entry' | 'exit',
+  dataUrl: string
+): Promise<boolean> {
+  if (!isIndexedDbAvailable() || !dataUrl) return false;
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    await dbSet('screenshots', `${tradeOrPosId}:${kind}`, blob);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveScreenshotBlob(
+  tradeOrPosId: string,
+  kind: 'entry' | 'exit',
+  blob: Blob
+): Promise<void> {
+  await dbSet('screenshots', `${tradeOrPosId}:${kind}`, blob);
+}
+
+export async function loadScreenshotBlob(
+  tradeOrPosId: string,
+  kind: 'entry' | 'exit'
+): Promise<Blob | null> {
+  return dbGet<Blob>('screenshots', `${tradeOrPosId}:${kind}`);
+}
+
+export async function deleteScreenshotsForId(tradeOrPosId: string): Promise<void> {
+  await Promise.all([
+    dbDelete('screenshots', `${tradeOrPosId}:entry`),
+    dbDelete('screenshots', `${tradeOrPosId}:exit`),
+  ]);
+}
+
 export async function saveMarketSyncMeta(meta: Record<string, SyncedMarketMeta>): Promise<void> {
-  await dbSet('preferences', 'market_sync_meta_v3', meta);
+  await dbSet('preferences', 'market_sync_meta_v5', meta);
 }
 
 export async function loadMarketSyncMeta(): Promise<Record<string, SyncedMarketMeta> | null> {
-  return dbGet<Record<string, SyncedMarketMeta>>('preferences', 'market_sync_meta_v3');
+  return dbGet<Record<string, SyncedMarketMeta>>('preferences', 'market_sync_meta_v5');
 }
 
 export async function getHistoryChunkStats(): Promise<{ count: number; totalBytes: number }> {
@@ -284,6 +351,7 @@ export async function getHistoryChunkStats(): Promise<{ count: number; totalByte
 }
 
 export interface PersistedSession {
+  sessionId?: string;
   startingBalance: number;
   balance: number;
   positions: OpenPosition[];
@@ -297,6 +365,7 @@ export interface PersistedPreferences {
   favoriteTimeframes?: Timeframe[];
   favoriteTools?: DrawingToolId[];
   indicators?: IndicatorInstance[];
+  checklistItems?: ChecklistItem[];
 }
 
 export const persistence = {
@@ -308,6 +377,12 @@ export const persistence = {
 
   saveSession: (session: PersistedSession) => dbSet('sessions', 'active', session),
   loadSession: () => dbGet<PersistedSession>('sessions', 'active'),
+
+  saveRuns: (runs: SavedRun[]) => dbSet('runs', 'all', runs),
+  loadRuns: () => dbGet<SavedRun[]>('runs', 'all'),
+
+  saveReplayedWindows: (windows: ReplayedWindow[]) => dbSet('replayed_windows', 'all', windows),
+  loadReplayedWindows: () => dbGet<ReplayedWindow[]>('replayed_windows', 'all'),
 
   saveStrategies: (strategies: StrategyDefinition[]) => dbSet('strategies', 'all', strategies),
   loadStrategies: () => dbGet<StrategyDefinition[]>('strategies', 'all'),
@@ -321,5 +396,11 @@ export const persistence = {
   saveHistoryChunk,
   loadHistoryChunk,
   pruneHistoryChunks,
+  clearHistoryChunks,
   getHistoryChunkStats,
+
+  saveScreenshotDataUrlAsBlob,
+  saveScreenshotBlob,
+  loadScreenshotBlob,
+  deleteScreenshotsForId,
 };

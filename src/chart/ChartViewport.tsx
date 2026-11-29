@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { Calendar, ChevronDown, ChevronUp, ChevronsRight, Eye, EyeOff, X } from 'lucide-react';
+import { AlertTriangle, Calendar, ChevronDown, ChevronUp, ChevronsRight, Database, Eye, EyeOff, FlaskConical, RefreshCw, X } from 'lucide-react';
 import { SymbolBadge } from '../components/SymbolBadge';
+import { ProvenanceBadge } from '../components/ProvenanceBadge';
 import {
   AreaSeries,
   BarSeries,
@@ -43,8 +44,12 @@ import {
   MAX_VIEWPORT_BARS,
   getChartCandles,
   getDatasetTimeBounds,
-  historicalDataGenerator,
 } from '../data/historicalGenerator';
+import {
+  fetchChartCandlesRange,
+  fetchChartCandlesWindow,
+  getSymbolProvenance,
+} from '../data/marketClient';
 import { formatBarCountdown, formatTimestampInTz, toHeikinAshi, toRenko } from './transforms';
 import {
   calcADX,
@@ -150,7 +155,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   } | null>(null);
 
   const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
-  const [liveHudCandle, setLiveHudCandle] = useState<Candle | null>(null);
   const [countdownText, setCountdownText] = useState<string>('');
   const [overlayVersion, setOverlayVersion] = useState(0);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -158,14 +162,27 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const [indicatorsExpanded, setIndicatorsExpanded] = useState(true);
   const [clockText, setClockText] = useState<string>('');
   const [activeRangePreset, setActiveRangePreset] = useState<string | null>(null);
+  const [realCandlesState, setRealCandlesState] = useState<{
+    symbol: ChartPaneState['symbol'];
+    timeframe: ChartPaneState['timeframe'];
+    candles: Candle[];
+  }>({ symbol: pane.symbol, timeframe: pane.timeframe, candles: [] });
+  const [isLoadingCandles, setIsLoadingCandles] = useState(false);
+  const [candleLoadError, setCandleLoadError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
+  const realLoadingOlderRef = useRef(false);
 
-  // Store selectors (narrowly scoped so unrelated symbol ticks never re-render this pane)
+  // Store selectors
   const customDataset = useTradingStore((s) => s.customDatasets[pane.symbol]);
-  const liveTick = useTradingStore((s) => s.liveTicks[pane.symbol]);
-  const liveStreamEnabled = useTradingStore((s) => s.liveStreamEnabled);
+  const serverDataset = useTradingStore((s) => s.serverDatasets[pane.symbol]);
+  const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
+  const datasetsLoading = useTradingStore((s) => s.datasetsLoading);
   const chartSettings = useTradingStore((s) => s.chartSettings);
   const indicators = useTradingStore((s) => s.indicators);
   const drawings = useTradingStore((s) => s.drawings);
+  const activeSessionId = useTradingStore((s) => s.activeSessionId);
+  const savedRuns = useTradingStore((s) => s.savedRuns);
+  const viewingRunId = useTradingStore((s) => s.viewingRunId);
   const selectedDrawingId = useTradingStore((s) => s.selectedDrawingId);
   const activeTool = useTradingStore((s) => s.activeTool);
   const magnetMode = useTradingStore((s) => s.magnetMode);
@@ -179,7 +196,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const replayPickingBar = useTradingStore((s) => s.replayPickingBar);
   const replayTimestamp = useTradingStore((s) => s.replayTimestamp);
   const replayJumpSeq = useTradingStore((s) => s.replayJumpSeq);
-  const symbolSyncedAt = useTradingStore((s) => s.marketDbSync.markets[pane.symbol]?.syncedAt ?? 0);
+  const blindMode = useTradingStore((s) => s.blindMode);
+  const blindRevealed = useTradingStore((s) => s.blindRevealed);
+  const symbolSyncedAt = serverDataset?.syncedAt ?? 0;
   const positions = useTradingStore((s) => s.positions);
   const pendingOrders = useTradingStore((s) => s.pendingOrders);
   const closedTrades = useTradingStore((s) => s.closedTrades);
@@ -209,18 +228,30 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const removeIndicator = useTradingStore((s) => s.removeIndicator);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
   const setPaneTimeframe = useTradingStore((s) => s.setPaneTimeframe);
+  const updateActivePrice = useTradingStore((s) => s.updateActivePrice);
+  const setDemoModeEnabled = useTradingStore((s) => s.setDemoModeEnabled);
 
+  const isBlindMasked = blindMode && !blindRevealed;
   const spec = INSTRUMENTS[pane.symbol];
   const decimals = getEffectiveDecimals(pane.symbol, pane.invertJpyUsd);
   const displayTicker = getDisplayTicker(pane.symbol, pane.invertJpyUsd);
 
-  // Key that resets the lazy back-scroll window when symbol, timeframe, DB sync, or replay jump changes
-  // (Deliberately uses replayJumpSeq instead of replayTimestamp so stepping forward doesn't reset user zoom/scroll!)
-  const historyBaseKey = `${pane.symbol}_${pane.timeframe}_${replayActive ? 1 : 0}_${replayJumpSeq}_${symbolSyncedAt}`;
+  const provenance = useMemo(
+    () =>
+      getSymbolProvenance(
+        pane.symbol,
+        customDataset ? { [pane.symbol]: customDataset } : {},
+        demoModeEnabled
+      ),
+    [pane.symbol, customDataset, demoModeEnabled, serverDataset]
+  );
 
-  // Effective lookback/window end for current base key (resets immediately without extra render lag)
+  const historyBaseKey = `${pane.symbol}_${pane.timeframe}_${replayActive ? 1 : 0}_${replayJumpSeq}_${symbolSyncedAt}_${provenance}`;
+
   const activeLookbackDays =
-    historyWindow.key === historyBaseKey ? historyWindow.lookbackDays : DEFAULT_LOOKBACK_DAYS[pane.timeframe];
+    historyWindow.key === historyBaseKey
+      ? historyWindow.lookbackDays
+      : DEFAULT_LOOKBACK_DAYS[pane.timeframe];
   const activeWindowEndSec = historyWindow.key === historyBaseKey ? historyWindow.windowEndSec : null;
 
   const paneContextRef = useRef({
@@ -229,6 +260,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     replayActive,
     replayTimestamp,
     customDataset,
+    provenance,
     historyBaseKey,
     activeLookbackDays,
     activeWindowEndSec,
@@ -239,46 +271,129 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     replayActive,
     replayTimestamp,
     customDataset,
+    provenance,
     historyBaseKey,
     activeLookbackDays,
     activeWindowEndSec,
   };
 
-  // Warm 3-year IndexedDB skeleton for active symbol on idle
+  // Fetch real candles from SQLite Market API when symbol has real data
   useEffect(() => {
-    void historicalDataGenerator.warmSymbolInIndexedDB(pane.symbol);
-  }, [pane.symbol]);
+    if (provenance !== 'real') {
+      setIsLoadingCandles(false);
+      setCandleLoadError(null);
+      return;
+    }
 
-  // 1. Compute structural base candles (strictly decoupled from liveTicks so scrolling never stutters!)
-  const rawCandles = useMemo(() => {
-    void symbolSyncedAt; // recompute immediately when this market finishes hydrating/downloading from DB
-    const base = getChartCandles(
-      pane.symbol,
-      pane.timeframe,
-      replayActive ? replayTimestamp : null,
-      customDataset,
-      {
-        lookbackDays: activeLookbackDays,
-        windowEndSec: activeWindowEndSec ?? undefined,
-        maxBars: MAX_VIEWPORT_BARS,
-      }
+    const ac = new AbortController();
+    setIsLoadingCandles(true);
+    setCandleLoadError(null);
+
+    const tfSec = TIMEFRAME_SECONDS[pane.timeframe];
+    const desiredLimit = Math.min(
+      5000,
+      Math.max(400, Math.min(2500, Math.ceil((activeLookbackDays * 86400) / tfSec)))
     );
+
+    void fetchChartCandlesWindow({
+      symbol: pane.symbol,
+      tf: pane.timeframe,
+      asOf: replayActive ? replayTimestamp : null,
+      limit: desiredLimit,
+      signal: ac.signal,
+    })
+      .then((res) => {
+        if (ac.signal.aborted) return;
+        setRealCandlesState({
+          symbol: pane.symbol,
+          timeframe: pane.timeframe,
+          candles: res.candles,
+        });
+        setIsLoadingCandles(false);
+        if (res.candles.length > 0) {
+          const last = res.candles[res.candles.length - 1];
+          const prev = res.candles.length > 1 ? res.candles[res.candles.length - 2] : last;
+          updateActivePrice(pane.symbol, last.close, last.time, prev.close);
+        }
+      })
+      .catch((err) => {
+        if (ac.signal.aborted) return;
+        setIsLoadingCandles(false);
+        setCandleLoadError(err instanceof Error ? err.message : 'Failed to load candles');
+      });
+
+    return () => {
+      ac.abort();
+    };
+  }, [
+    provenance,
+    pane.symbol,
+    pane.timeframe,
+    replayActive,
+    replayTimestamp,
+    symbolSyncedAt,
+    activeLookbackDays,
+    retryToken,
+    updateActivePrice,
+  ]);
+
+  // 1. Compute structural base candles (strict provenance separation: real | imported | synthetic | none)
+  const rawCandles = useMemo(() => {
+    let base: Candle[] = [];
+    if (provenance === 'real') {
+      if (
+        realCandlesState.symbol === pane.symbol &&
+        realCandlesState.timeframe === pane.timeframe
+      ) {
+        base = realCandlesState.candles;
+      } else {
+        base = [];
+      }
+    } else if (provenance === 'imported' && customDataset && customDataset.length > 0) {
+      base = getChartCandles(
+        pane.symbol,
+        pane.timeframe,
+        replayActive ? replayTimestamp : null,
+        customDataset
+      );
+    } else if (provenance === 'synthetic') {
+      base = getChartCandles(
+        pane.symbol,
+        pane.timeframe,
+        replayActive ? replayTimestamp : null,
+        undefined,
+        {
+          lookbackDays: activeLookbackDays,
+          windowEndSec: activeWindowEndSec ?? undefined,
+          maxBars: MAX_VIEWPORT_BARS,
+        }
+      );
+    }
 
     if (pane.symbol === 'USDJPY' && pane.invertJpyUsd) {
       return invertCandles(base);
     }
     return base;
   }, [
+    provenance,
+    realCandlesState,
     pane.symbol,
     pane.timeframe,
     pane.invertJpyUsd,
     replayActive,
     replayTimestamp,
-    symbolSyncedAt,
     customDataset,
     activeLookbackDays,
     activeWindowEndSec,
   ]);
+
+  // Keep store active price synced for imported/synthetic datasets too
+  useEffect(() => {
+    if (provenance === 'real' || rawCandles.length === 0) return;
+    const last = rawCandles[rawCandles.length - 1];
+    const prev = rawCandles.length > 1 ? rawCandles[rawCandles.length - 2] : last;
+    updateActivePrice(pane.symbol, last.close, last.time, prev.close);
+  }, [provenance, rawCandles, pane.symbol, updateActivePrice]);
 
   // 2. Transform candles according to Chart Type (Heikin Ashi / Renko)
   const displayCandles = useMemo(() => {
@@ -291,9 +406,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   candlesRef.current = displayCandles;
 
   const baseLastCandle = displayCandles[displayCandles.length - 1] ?? null;
-  const lastCandle = liveHudCandle && baseLastCandle && liveHudCandle.time === baseLastCandle.time
-    ? liveHudCandle
-    : baseLastCandle;
+  const lastCandle = baseLastCandle;
   const prevCandle = displayCandles[displayCandles.length - 2] ?? lastCandle;
 
   // Countdown to bar close timer
@@ -413,7 +526,19 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     ctx.scale(dpr, dpr);
 
     const store = useTradingStore.getState();
-    const symbolDrawings = store.drawings.filter((d) => d.symbol === pane.symbol);
+    const viewedRun = store.viewingRunId
+      ? store.savedRuns.find((r) => r.id === store.viewingRunId) ?? null
+      : null;
+    const rawDrawings = viewedRun
+      ? viewedRun.drawings
+      : store.drawings.filter((d) => !d.sessionId || d.sessionId === store.activeSessionId);
+    const symbolDrawings = rawDrawings.filter((d) => {
+      if (d.symbol !== pane.symbol) return false;
+      if (store.replayActive && store.replayTimestamp != null) {
+        if (d.points.some((pt) => pt.time > store.replayTimestamp!)) return false;
+      }
+      return true;
+    });
 
     renderChartOverlay({
       ctx,
@@ -568,22 +693,75 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const upperBound = ctx.replayActive && ctx.replayTimestamp != null ? ctx.replayTimestamp : bounds.maxTime;
       const maxWindowDays = Math.max(1, Math.floor((MAX_VIEWPORT_BARS * tfSec) / 86400));
 
-      // Seamless Left-Edge 3-Year Historical Expansion / Sliding Back-Scroll
+      // Seamless Left-Edge Historical Expansion (real SQLite range fetch OR synthetic demo fallback)
       if (logicalRange.from < 30 && candles[0].time > bounds.minTime + tfSec) {
         const oldIdx = Math.min(candles.length - 1, Math.max(0, Math.round(logicalRange.from) + 12));
         const anchorTime = candles[oldIdx].time;
         const visibleSpan = logicalRange.to - logicalRange.from;
 
+        if (ctx.provenance === 'real') {
+          if (realLoadingOlderRef.current) return;
+          realLoadingOlderRef.current = true;
+          const oldestLoaded = candles[0].time;
+          const fetchSpanSec = Math.max(86400 * 3, tfSec * 1200);
+          const fetchFrom = Math.max(bounds.minTime, oldestLoaded - fetchSpanSec);
+          const fetchTo = oldestLoaded - 1;
+          if (fetchTo <= fetchFrom) {
+            realLoadingOlderRef.current = false;
+            return;
+          }
+          setIsLoadingCandles(true);
+          pendingRangeAnchorRef.current = {
+            anchorTime,
+            oldIdx,
+            prevFrom: logicalRange.from,
+            visibleSpan,
+          };
+          void fetchChartCandlesRange({
+            symbol: ctx.symbol,
+            tf: ctx.timeframe,
+            from: fetchFrom,
+            to: fetchTo,
+          })
+            .then((res) => {
+              if (res.candles.length > 0) {
+                setRealCandlesState((prev) => {
+                  if (prev.symbol !== ctx.symbol || prev.timeframe !== ctx.timeframe) return prev;
+                  const seen = new Set(prev.candles.map((c) => c.time));
+                  const older = res.candles.filter((c) => !seen.has(c.time));
+                  if (older.length === 0) return prev;
+                  const merged = [...older, ...prev.candles];
+                  // Keep RAM capped smoothly around 5,000 bars
+                  const capped = merged.length > 5500 ? merged.slice(0, 5500) : merged;
+                  return { ...prev, candles: capped };
+                });
+              } else {
+                pendingRangeAnchorRef.current = null;
+              }
+            })
+            .catch(() => {
+              pendingRangeAnchorRef.current = null;
+            })
+            .finally(() => {
+              realLoadingOlderRef.current = false;
+              setIsLoadingCandles(false);
+            });
+          return;
+        }
+
+        if (ctx.provenance !== 'synthetic') return;
+
         let nextLookbackDays = ctx.activeLookbackDays;
         let nextWindowEndSec = ctx.activeWindowEndSec;
 
         if (ctx.activeLookbackDays < maxWindowDays) {
-          // Expand loaded window up to MAX_VIEWPORT_BARS capacity first
-          nextLookbackDays = Math.min(maxWindowDays, Math.max(ctx.activeLookbackDays + 3, Math.round(ctx.activeLookbackDays * 2)));
+          nextLookbackDays = Math.min(
+            maxWindowDays,
+            Math.max(ctx.activeLookbackDays + 3, Math.round(ctx.activeLookbackDays * 2))
+          );
         } else {
-          // Already at MAX_VIEWPORT_BARS (e.g., 1m/3m/5m deep scroll) -> slide window smoothly backward toward -3Y!
           const curEnd = ctx.activeWindowEndSec ?? upperBound;
-          const shiftSec = Math.max(86400, Math.floor((MAX_VIEWPORT_BARS * tfSec) * 0.4));
+          const shiftSec = Math.max(86400, Math.floor(MAX_VIEWPORT_BARS * tfSec * 0.4));
           const minEnd = bounds.minTime + Math.floor(MAX_VIEWPORT_BARS * tfSec * 0.5);
           nextWindowEndSec = Math.max(minEnd, curEnd - shiftSec);
           if (nextWindowEndSec >= curEnd - tfSec) return;
@@ -597,10 +775,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           visibleSpan,
         };
 
-        const targetEnd = nextWindowEndSec ?? upperBound;
-        const targetStart = Math.max(bounds.minTime, targetEnd - nextLookbackDays * 86400);
-        void historicalDataGenerator.hydrateRangeFromIndexedDB(ctx.symbol, ctx.timeframe, targetStart, targetEnd);
-
         setHistoryWindow({
           key: ctx.historyBaseKey,
           lookbackDays: nextLookbackDays,
@@ -609,8 +783,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         return;
       }
 
-      // Seamless Right-Edge Forward Slide when returning from deep 3-year intraday scroll
+      // Seamless Right-Edge Forward Slide when returning from deep synthetic demo scroll
       if (
+        ctx.provenance === 'synthetic' &&
         ctx.activeWindowEndSec != null &&
         ctx.activeWindowEndSec < upperBound - tfSec &&
         logicalRange.to > candles.length - 30
@@ -618,7 +793,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         const oldIdx = Math.max(0, Math.min(candles.length - 1, Math.round(logicalRange.to) - 12));
         const anchorTime = candles[oldIdx].time;
         const visibleSpan = logicalRange.to - logicalRange.from;
-        const shiftSec = Math.max(86400, Math.floor((MAX_VIEWPORT_BARS * tfSec) * 0.4));
+        const shiftSec = Math.max(86400, Math.floor(MAX_VIEWPORT_BARS * tfSec * 0.4));
         const nextEnd = Math.min(upperBound, ctx.activeWindowEndSec + shiftSec);
 
         isExpandingHistoryRef.current = true;
@@ -724,11 +899,31 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         autoScale: pane.autoScale,
       },
       localization: {
-        timeFormatter: (t: number) => formatTimestampInTz(t, chartSettings.timezone, false),
+        timeFormatter: (t: number) => {
+          if (isBlindMasked) {
+            const d = new Date(t * 1000);
+            const hh = String(d.getUTCHours()).padStart(2, '0');
+            const mm = String(d.getUTCMinutes()).padStart(2, '0');
+            const idx = findCandleIndexByTime(candlesRef.current, t);
+            return idx >= 0 ? `#${idx + 1} · ${hh}:${mm}` : `${hh}:${mm}`;
+          }
+          return formatTimestampInTz(t, chartSettings.timezone, false);
+        },
+      },
+      timeScale: {
+        tickMarkFormatter: isBlindMasked
+          ? (t: Time) => {
+              if (typeof t !== 'number') return '';
+              const d = new Date(t * 1000);
+              const hh = String(d.getUTCHours()).padStart(2, '0');
+              const mm = String(d.getUTCMinutes()).padStart(2, '0');
+              return `${hh}:${mm}`;
+            }
+          : undefined,
       },
     });
     requestAnimationFrame(() => redrawOverlay());
-  }, [chartSettings, pane.priceScaleMode, pane.autoScale, redrawOverlay]);
+  }, [chartSettings, pane.priceScaleMode, pane.autoScale, isBlindMasked, redrawOverlay]);
 
   // 5. Sync visible time range across split panes when syncTime is enabled
   useEffect(() => {
@@ -975,7 +1170,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       markersPluginRef.current.setMarkers(markers);
     }
 
-    setLiveHudCandle(null);
     scheduleOverlayRedraw(true);
   }, [
     displayCandles,
@@ -989,83 +1183,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     activeStrategyResult,
     baseLastCandle,
     scheduleOverlayRedraw,
-  ]);
-
-  // 7b. O(1) Incremental Live WebSocket Tick Update (zero setData / zero indicator rebuild / zero scroll stutter!)
-  useEffect(() => {
-    if (
-      replayActive ||
-      !liveStreamEnabled ||
-      !liveTick ||
-      customDataset ||
-      activeWindowEndSec != null ||
-      pane.chartType === 'renko'
-    ) {
-      return;
-    }
-    const series = mainSeriesRef.current;
-    const base = baseLastCandle;
-    if (!series || !base) return;
-
-    const tickPrice =
-      pane.symbol === 'USDJPY' && pane.invertJpyUsd
-        ? Number((1 / Math.max(0.0001, liveTick.price)).toFixed(decimals))
-        : liveTick.price;
-
-    // Guard against stale WS ticks diverging from freshly synced real market bars
-    if (Math.abs(tickPrice - base.close) / Math.max(1e-6, base.close) > 0.05) {
-      return;
-    }
-
-    const updatedBar: Candle = {
-      ...base,
-      close: tickPrice,
-      high: Math.max(base.high, tickPrice),
-      low: Math.min(base.low, tickPrice),
-    };
-
-    try {
-      if (pane.chartType === 'line' || pane.chartType === 'area' || pane.chartType === 'baseline') {
-        series.update({ time: updatedBar.time as Time, value: updatedBar.close });
-      } else {
-        series.update({
-          time: updatedBar.time as Time,
-          open: updatedBar.open,
-          high: updatedBar.high,
-          low: updatedBar.low,
-          close: updatedBar.close,
-        });
-      }
-    } catch {
-      // Ignore if series is mid-transition
-    }
-
-    // Update existing Bid/Ask price lines in place without destroying/recreating
-    if (chartSettings.showBidAsk && bidAskLinesRef.current.length === 2) {
-      const halfSpread = pipsToPrice(frictions[pane.symbol].spreadPips / 2, pane.symbol);
-      const effectiveHalf = pane.symbol === 'USDJPY' && pane.invertJpyUsd ? halfSpread * 0.00004 : halfSpread;
-      try {
-        bidAskLinesRef.current[0].applyOptions({ price: updatedBar.close + effectiveHalf });
-        bidAskLinesRef.current[1].applyOptions({ price: updatedBar.close - effectiveHalf });
-      } catch {
-        // ignore
-      }
-    }
-
-    setLiveHudCandle(updatedBar);
-  }, [
-    liveTick,
-    liveStreamEnabled,
-    replayActive,
-    customDataset,
-    activeWindowEndSec,
-    baseLastCandle,
-    pane.chartType,
-    pane.symbol,
-    pane.invertJpyUsd,
-    decimals,
-    chartSettings.showBidAsk,
-    frictions,
   ]);
 
   // 8. Frame viewport cleanly on symbol/timeframe/chartType/DB sync/replay jump AND smoothly glide forward on replay step
@@ -1082,9 +1199,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
     if (viewKey !== lastViewKeyRef.current) {
       lastViewKeyRef.current = viewKey;
-      // Clear stale hover/live HUD so top-left OHLC legend, Bid/Ask lines, and rightmost candle match 100%
       setHoveredCandle(null);
-      setLiveHudCandle(null);
       chart.priceScale('right').applyOptions({ autoScale: true });
       const visibleBars = Math.min(total, 110);
       isUpdatingRangeRef.current = true;
@@ -1950,6 +2065,75 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     >
       {/* Main Chart Canvas Viewport */}
       <div className={`relative flex-1 min-w-0 min-h-0 overflow-hidden touch-none overscroll-none ${cursorClass}`}>
+        {/* Thin Non-Blocking Top Progress Bar during Async Fetches */}
+        {(isLoadingCandles || datasetsLoading) && (
+          <div
+            aria-label="Loading market data"
+            className="absolute top-0 left-0 right-0 h-[2px] z-[20] overflow-hidden bg-[#2962FF]/20"
+          >
+            <div className="h-full w-1/3 bg-[#2962FF] animate-pulse" />
+          </div>
+        )}
+
+        {/* Honest Empty / Unsynced or Error Overlay (never silently fabricates data) */}
+        {!datasetsLoading && (provenance === 'none' || candleLoadError) && (
+          <div
+            data-testid={`chart-no-data-${pane.id}`}
+            className="absolute inset-0 z-[15] flex items-center justify-center p-4 bg-[#131722]/92"
+          >
+            <div className="max-w-md w-full bg-[#1E222D] border border-[#2A2E39] rounded-md p-5 space-y-3 shadow-2xl">
+              <div className="flex items-center gap-2 text-[#F0F3FA] font-semibold text-sm">
+                <AlertTriangle className="w-4 h-4 text-[#FBC02D] shrink-0" />
+                {candleLoadError
+                  ? `Unable to load ${displayTicker}`
+                  : `No local historical data for ${displayTicker}`}
+              </div>
+              <p className="text-xs text-[#A1A7B5] leading-relaxed">
+                {candleLoadError ? (
+                  candleLoadError
+                ) : (
+                  <>
+                    QuantReplay never fabricates prices silently. Run{' '}
+                    <code className="px-1.5 py-0.5 rounded bg-[#131722] text-[#4FD1C5] font-mono">
+                      npm run data:sync -- --symbol {pane.symbol}
+                    </code>{' '}
+                    to download 3 years of real 1-minute data, import a CSV, or explicitly enable
+                    Synthetic Demo Mode.
+                  </>
+                )}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {candleLoadError && (
+                  <button
+                    type="button"
+                    onClick={() => setRetryToken((v) => v + 1)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-medium"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveModal('data_manager')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-medium"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  Open Data Manager
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDemoModeEnabled(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2A2E39] hover:bg-[#363A45] border border-[#FBC02D]/40 text-[#FBC02D] text-xs font-medium"
+                >
+                  <FlaskConical className="w-3.5 h-3.5" />
+                  Use demo data
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Background Watermark */}
         {chartSettings.showWatermark && (
           <div
@@ -1957,10 +2141,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center z-0 overflow-hidden"
           >
             <span className="text-[44px] sm:text-[64px] font-bold tracking-tight text-[#D1D4DC]/[0.04] leading-none">
-              {displayTicker}
+              {isBlindMasked ? 'BLIND REPLAY' : displayTicker}
             </span>
             <span className="text-[18px] sm:text-[24px] font-semibold tracking-wider text-[#D1D4DC]/[0.035] mt-1">
-              {pane.timeframe} · {spec.exchange}
+              {isBlindMasked ? `${pane.timeframe} · HIDDEN` : `${pane.timeframe} · ${spec.exchange}`}
             </span>
           </div>
         )}
@@ -1981,50 +2165,56 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           }`}
         />
 
-        {/* Authentic TradingView Top-Left Legend + 1-Click Buy/Sell + Interactive Indicators */}
+        {/* Top-Left Legend + Provenance Badge + 1-Click Buy/Sell + Interactive Indicators */}
         <div className="pointer-events-none absolute top-2 left-2.5 z-[6] flex flex-col gap-1.5 max-w-[calc(100%-86px)] sm:max-w-[calc(100%-110px)]">
-          {/* Row 1: Symbol Badge + Full Name · TF · Exchange + Market Status + OHLCV */}
+          {/* Row 1: Symbol Badge + Name · TF · Provenance + OHLCV */}
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] leading-tight">
-            <SymbolBadge symbol={pane.symbol} size="sm" />
-            <span className="font-semibold text-[#F0F3FA] hidden sm:inline">{spec.displayName}</span>
-            <span className="font-semibold text-[#F0F3FA] sm:hidden">{displayTicker}</span>
-            <span className="text-[#787B86]">·</span>
-            <span className="text-[#D1D4DC] font-medium text-[12px]">{pane.timeframe}</span>
-            <span className="text-[#787B86] hidden sm:inline">·</span>
-            <span className="text-[#787B86] text-[11px] hidden sm:inline">{spec.exchange}</span>
-            <span
-              className={`w-1.5 h-1.5 rounded-full ml-0.5 ${
-                replayActive ? 'bg-[#FBC02D]' : 'bg-[#26A69A]'
-              }`}
-              title={replayActive ? 'Bar Replay Active' : 'Market Live'}
-            />
-            {pane.symbol === 'USDJPY' && pane.invertJpyUsd && (
+            {isBlindMasked ? (
+              <span className="px-1.5 py-0.5 rounded bg-[#2962FF]/20 border border-[#2962FF]/50 text-[#7CA8FF] text-[11px] font-semibold">
+                BLIND · {pane.timeframe}
+              </span>
+            ) : (
+              <>
+                <SymbolBadge symbol={pane.symbol} size="sm" />
+                <span className="font-semibold text-[#F0F3FA] hidden sm:inline">{spec.displayName}</span>
+                <span className="font-semibold text-[#F0F3FA] sm:hidden">{displayTicker}</span>
+                <span className="text-[#A1A7B5]">·</span>
+                <span className="text-[#D1D4DC] font-medium text-[12px]">{pane.timeframe}</span>
+                <div className="pointer-events-auto inline-flex">
+                  <ProvenanceBadge symbol={pane.symbol} compact />
+                </div>
+              </>
+            )}
+            {pane.symbol === 'USDJPY' && pane.invertJpyUsd && !isBlindMasked && (
               <span className="text-[10px] font-semibold text-[#2962FF]">INVERTED</span>
             )}
             {replayActive && (
               <span className="text-[10px] font-semibold text-[#FBC02D]">REPLAY</span>
             )}
+            {viewingRunId && (
+              <span className="text-[10px] font-semibold text-[#7CA8FF]">VIEWING RUN</span>
+            )}
             {legendCandle && (
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] tabular-nums ml-0.5">
-                <span className="text-[#787B86]">
+                <span className="text-[#A1A7B5]">
                   O
                   <span className={isBullBar ? 'text-[#26A69A] ml-0.5' : 'text-[#EF5350] ml-0.5'}>
                     {formatPrice(legendCandle.open, pane.symbol, pane.invertJpyUsd)}
                   </span>
                 </span>
-                <span className="text-[#787B86]">
+                <span className="text-[#A1A7B5]">
                   H
                   <span className={isBullBar ? 'text-[#26A69A] ml-0.5' : 'text-[#EF5350] ml-0.5'}>
                     {formatPrice(legendCandle.high, pane.symbol, pane.invertJpyUsd)}
                   </span>
                 </span>
-                <span className="text-[#787B86]">
+                <span className="text-[#A1A7B5]">
                   L
                   <span className={isBullBar ? 'text-[#26A69A] ml-0.5' : 'text-[#EF5350] ml-0.5'}>
                     {formatPrice(legendCandle.low, pane.symbol, pane.invertJpyUsd)}
                   </span>
                 </span>
-                <span className="text-[#787B86]">
+                <span className="text-[#A1A7B5]">
                   C
                   <span className={isBullBar ? 'text-[#26A69A] ml-0.5' : 'text-[#EF5350] ml-0.5'}>
                     {formatPrice(legendCandle.close, pane.symbol, pane.invertJpyUsd)}
@@ -2036,7 +2226,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   {legendChangePct.toFixed(2)}%)
                 </span>
                 {countdownText && (
-                  <span className="text-[#787B86] ml-0.5 hidden lg:inline">{countdownText}</span>
+                  <span className="text-[#A1A7B5] ml-0.5 hidden lg:inline">{countdownText}</span>
                 )}
               </div>
             )}

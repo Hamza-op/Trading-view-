@@ -174,11 +174,17 @@ function getSessionProfileFactor(
 }
 
 // ============================================================================
-// 3-YEAR FRACTAL MULTI-RESOLUTION TIMELINE CONSTANTS & MEMORY BUDGETS
+// DEMO-ONLY 3-YEAR FRACTAL TIMELINE CONSTANTS & MEMORY BUDGETS
+// Real datasets always supply their own exact [minTs, maxTs] from SQLite.
 // ============================================================================
 export const REPLAY_HISTORY_YEARS = 3;
-export const DATASET_END_TIME = Math.floor(Date.UTC(2026, 10, 27, 20, 0, 0) / 1000); // 2026-11-27 20:00:00 UTC
-export const DATASET_START_TIME = DATASET_END_TIME - REPLAY_HISTORY_YEARS * 365 * 86400; // 2023-11-28 20:00:00 UTC (exact 3 years)
+function computeDemoEndTime(): number {
+  const now = new Date();
+  const todayUtcStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0);
+  return Math.floor(todayUtcStartMs / 1000) - 60;
+}
+export const DATASET_END_TIME = computeDemoEndTime();
+export const DATASET_START_TIME = DATASET_END_TIME - REPLAY_HISTORY_YEARS * 365 * 86400;
 
 export const MAX_VIEWPORT_BARS = 14_000;
 
@@ -187,6 +193,7 @@ export const DEFAULT_LOOKBACK_DAYS: Record<Timeframe, number> = {
   '3m': 7,    // ~3,360 bars initially
   '5m': 12,   // ~3,456 bars initially
   '15m': 25,  // ~2,400 bars initially
+  '30m': 45,  // ~2,160 bars initially
   '1H': 90,   // ~2,160 bars initially
   '4H': 365,  // ~2,190 bars initially
   '1D': 1156, // Full 3+ years
@@ -232,6 +239,10 @@ const MASTER_1D_INDEX = new Map<SymbolId, Map<number, Candle>>();
 const REAL_1H_BY_DAY = new Map<SymbolId, Map<number, Candle[]>>();
 const SYMBOL_TIME_BOUNDS = new Map<SymbolId, { minTime: number; maxTime: number; isReal: boolean }>();
 const SYNCED_MARKETS_META = new Map<SymbolId, SyncedMarketMeta>();
+
+export function registerRealDatasetBounds(symbol: SymbolId, minTime: number, maxTime: number): void {
+  SYMBOL_TIME_BOUNDS.set(symbol, { minTime, maxTime, isReal: true });
+}
 
 const DAY_1H_CACHE = new ByteBudgetLruCache<string>(1_200, 2.5 * 1024 * 1024); // <= 2.5 MB
 const DAY_4H_CACHE = new ByteBudgetLruCache<string>(1_200, 1.0 * 1024 * 1024); // <= 1.0 MB
@@ -460,7 +471,7 @@ export function registerRealMarketData(
   symbol: SymbolId,
   dailyCandles: Candle[],
   hourlyCandles: Candle[] = [],
-  source: 'binance' | 'yahoo' | 'local' = 'yahoo'
+  source: 'binance' | 'dukascopy' | 'local' = 'local'
 ): SyncedMarketMeta | null {
   if (dailyCandles.length < 10) return null;
 
@@ -1213,6 +1224,37 @@ export function getChartCandles(
     return clampToMaxBars(aggregateCandlesNoLookAhead(source, '15m', effectiveEnd), maxBars);
   }
 
+  if (timeframe === '30m') {
+    const firstDay = Math.floor(startSec / 86400) * 86400;
+    const lastDay = Math.floor(effectiveEnd / 86400) * 86400;
+    const currentHourStart = Math.floor(effectiveEnd / 3600) * 3600;
+    const source: Candle[] = [];
+
+    for (let d = firstDay; d <= lastDay; d += 86400) {
+      const dayCandle = getDayCandle(symbol, d);
+      if (!dayCandle) continue;
+      const hours = get1hCandlesForDay(symbol, dayCandle);
+      for (let hi = 0; hi < hours.length; hi++) {
+        const h = hours[hi];
+        if (h.time + 3540 < startSec) continue;
+        if (h.time > currentHourStart) break;
+        if (h.time < currentHourStart) {
+          const m15s = get15mCandlesForHour(symbol, h);
+          for (const b of m15s) {
+            if (b.time >= startSec) source.push(b);
+          }
+        } else {
+          const mins = get1mCandlesForHour(symbol, h);
+          for (const m of mins) {
+            if (m.time > effectiveEnd) break;
+            source.push(m);
+          }
+        }
+      }
+    }
+    return clampToMaxBars(aggregateCandlesNoLookAhead(source, '30m', effectiveEnd), maxBars);
+  }
+
   if (timeframe === '1H') {
     const firstDay = Math.floor(startSec / 86400) * 86400;
     const currentDayStart = Math.floor(effectiveEnd / 86400) * 86400;
@@ -1447,30 +1489,7 @@ export class HistoricalDataGenerator {
 
       let daily: Candle[] | null = null;
       let hourly: Candle[] = [];
-      let source: 'binance' | 'yahoo' | 'local' = 'local';
-
-      // Attempt real market download via server proxy
-      if (typeof fetch !== 'undefined') {
-        try {
-          const res = await fetch(`/api/feed/history?symbol=${encodeURIComponent(sym)}`, {
-            signal: AbortSignal.timeout(12_000),
-          });
-          if (res.ok) {
-            const payload = (await res.json()) as {
-              source?: 'binance' | 'yahoo';
-              daily?: Candle[];
-              hourly?: Candle[];
-            };
-            if (Array.isArray(payload.daily) && payload.daily.length >= 100) {
-              daily = payload.daily;
-              hourly = Array.isArray(payload.hourly) ? payload.hourly : [];
-              source = payload.source ?? 'yahoo';
-            }
-          }
-        } catch {
-          // Offline / blocked -> fall through to deterministic correlated 3Y generator
-        }
-      }
+      let source: 'binance' | 'dukascopy' | 'local' = 'local';
 
       if (!daily) {
         // Generate deterministic 3-year 1D + trailing 180d 1H locally

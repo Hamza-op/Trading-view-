@@ -17,6 +17,14 @@ export interface BreakdownRow {
   avgR: number;
 }
 
+export interface RDistributionBucket {
+  label: string;
+  minR: number;
+  maxR: number;
+  count: number;
+  isPositive: boolean;
+}
+
 export interface PerformanceAnalytics {
   totalTrades: number;
   wins: number;
@@ -24,6 +32,7 @@ export interface PerformanceAnalytics {
   breakevens: number;
   netProfitUsd: number;
   netProfitPct: number;
+  netR: number;
   winRatePct: number;
   profitFactor: number;
   expectancyUsd: number;
@@ -37,10 +46,15 @@ export interface PerformanceAnalytics {
   longestWinStreak: number;
   longestLossStreak: number;
   equityCurve: EquityPoint[];
+  rDistribution: RDistributionBucket[];
   bySymbol: BreakdownRow[];
   byTimeframe: BreakdownRow[];
   byDayOfWeek: BreakdownRow[];
   bySession: BreakdownRow[];
+  byTag: BreakdownRow[];
+  byHour: BreakdownRow[];
+  byDirection: BreakdownRow[];
+  byChecklist: BreakdownRow[];
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -67,6 +81,57 @@ function buildBreakdown(
     netPnlUsd: Number(v.netPnlUsd.toFixed(2)),
     avgR: v.trades > 0 ? Number((v.sumR / v.trades).toFixed(2)) : 0,
   }));
+}
+
+function buildMultiKeyBreakdown(
+  trades: ClosedTrade[],
+  keysFn: (t: ClosedTrade) => string[]
+): BreakdownRow[] {
+  const map = new Map<string, { trades: number; wins: number; netPnlUsd: number; sumR: number }>();
+  for (const t of trades) {
+    const keys = keysFn(t);
+    const effectiveKeys = keys.length > 0 ? keys : ['Untagged'];
+    for (const k of effectiveKeys) {
+      const cur = map.get(k) || { trades: 0, wins: 0, netPnlUsd: 0, sumR: 0 };
+      cur.trades += 1;
+      if (t.pnlUsd > 0) cur.wins += 1;
+      cur.netPnlUsd += t.pnlUsd;
+      cur.sumR += t.rMultiple;
+      map.set(k, cur);
+    }
+  }
+  return Array.from(map.entries())
+    .map(([key, v]) => ({
+      key,
+      trades: v.trades,
+      wins: v.wins,
+      winRate: v.trades > 0 ? Number(((v.wins / v.trades) * 100).toFixed(1)) : 0,
+      netPnlUsd: Number(v.netPnlUsd.toFixed(2)),
+      avgR: v.trades > 0 ? Number((v.sumR / v.trades).toFixed(2)) : 0,
+    }))
+    .sort((a, b) => b.trades - a.trades);
+}
+
+function buildRDistribution(trades: ClosedTrade[]): RDistributionBucket[] {
+  const buckets: RDistributionBucket[] = [
+    { label: '<-2R', minR: -Infinity, maxR: -2, count: 0, isPositive: false },
+    { label: '-2..-1R', minR: -2, maxR: -1, count: 0, isPositive: false },
+    { label: '-1..0R', minR: -1, maxR: 0, count: 0, isPositive: false },
+    { label: '0..1R', minR: 0, maxR: 1, count: 0, isPositive: true },
+    { label: '1..2R', minR: 1, maxR: 2, count: 0, isPositive: true },
+    { label: '2..3R', minR: 2, maxR: 3, count: 0, isPositive: true },
+    { label: '>=3R', minR: 3, maxR: Infinity, count: 0, isPositive: true },
+  ];
+  for (const t of trades) {
+    const r = t.rMultiple;
+    for (const b of buckets) {
+      if (r >= b.minR && r < b.maxR) {
+        b.count++;
+        break;
+      }
+    }
+  }
+  return buckets;
 }
 
 export function computePerformanceAnalytics(
@@ -147,6 +212,7 @@ export function computePerformanceAnalytics(
   const totalTrades = sorted.length;
   const netProfitUsd = Number((equity - safeStart).toFixed(2));
   const netProfitPct = Number(((netProfitUsd / safeStart) * 100).toFixed(2));
+  const netR = Number(sumR.toFixed(2));
   const winRatePct = totalTrades > 0 ? Number(((wins / totalTrades) * 100).toFixed(1)) : 0;
   const profitFactor =
     grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : grossProfit > 0 ? 99.99 : 0;
@@ -156,14 +222,16 @@ export function computePerformanceAnalytics(
   const expectancyUsd = totalTrades > 0 ? Number((netProfitUsd / totalTrades).toFixed(2)) : 0;
   const expectancyR = totalTrades > 0 ? Number((sumR / totalTrades).toFixed(2)) : 0;
 
-  // Annualized-style per-trade Sharpe Ratio approximation
   let sharpeRatio = 0;
   if (returnsPct.length >= 2) {
     const mean = returnsPct.reduce((a, b) => a + b, 0) / returnsPct.length;
     const variance =
       returnsPct.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) / (returnsPct.length - 1);
     const std = Math.sqrt(variance);
-    sharpeRatio = std > 1e-9 ? Number(((mean / std) * Math.sqrt(Math.min(252, returnsPct.length))).toFixed(2)) : 0;
+    sharpeRatio =
+      std > 1e-9
+        ? Number(((mean / std) * Math.sqrt(Math.min(252, returnsPct.length))).toFixed(2))
+        : 0;
   }
 
   return {
@@ -173,6 +241,7 @@ export function computePerformanceAnalytics(
     breakevens,
     netProfitUsd,
     netProfitPct,
+    netR,
     winRatePct,
     profitFactor,
     expectancyUsd,
@@ -186,9 +255,19 @@ export function computePerformanceAnalytics(
     longestWinStreak,
     longestLossStreak,
     equityCurve,
+    rDistribution: buildRDistribution(sorted),
     bySymbol: buildBreakdown(sorted, (t) => t.symbol),
     byTimeframe: buildBreakdown(sorted, (t) => t.timeframe),
     byDayOfWeek: buildBreakdown(sorted, (t) => DAY_NAMES[new Date(t.entryTime * 1000).getUTCDay()]),
     bySession: buildBreakdown(sorted, (t) => t.session),
+    byTag: buildMultiKeyBreakdown(sorted, (t) => t.tags ?? []),
+    byHour: buildBreakdown(sorted, (t) => {
+      const h = new Date(t.entryTime * 1000).getUTCHours();
+      return `${String(h).padStart(2, '0')}:00 UTC`;
+    }).sort((a, b) => a.key.localeCompare(b.key)),
+    byDirection: buildBreakdown(sorted, (t) => (t.side === 'buy' ? 'Long' : 'Short')),
+    byChecklist: buildMultiKeyBreakdown(sorted, (t) =>
+      t.checklist && t.checklist.length > 0 ? t.checklist : ['No Checklist']
+    ),
   };
 }

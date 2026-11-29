@@ -1,0 +1,21 @@
+{
+  "generatedAt": "2026-11-29T04:37:20.657Z",
+  "dbSchemaVersion": 1,
+  "symbols": [
+    {
+      "symbol": "BTCUSD",
+      "source": "binance",
+      "sourceSymbol": "BTCUSDT",
+      "priceType": "spot",
+      "minTs": 1701216000,
+      "maxTs": 1795910340,
+      "minIso": "2023-11-29T00:00:00.000Z",
+      "maxIso": "2026-11-28T23:59:00.000Z",
+      "barCount": 1578240,
+      "issueCounts": {},
+      "totalIssues": 0,
+      "syncedAt": 1795927040,
+      "syncedAtIso": "2026-11-29T04:37:20.000Z"
+    }
+  ]
+}

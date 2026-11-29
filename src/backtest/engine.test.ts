@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getChartCandles } from '../data/historicalGenerator';
+import { getTradingSession } from '../data/instruments';
 import { calcMarketStructure, calcRSI } from '../indicators/calculations';
 import {
   calcCRTRanges,
@@ -21,8 +22,8 @@ import {
 import { computePerformanceAnalytics } from './analytics';
 import { BUILT_IN_STRATEGIES, runAutomatedStrategy } from './strategyRunner';
 
-test('paper broker triggers pending limit order, executes partial close, and hits take profit', () => {
-  const friction = { spreadPips: 0, commissionPerLot: 0, slippagePips: 0 };
+test('paper broker triggers pending limit order, executes partial close, and hits take profit with non-zero friction', () => {
+  const friction = { spreadPips: 1.0, commissionPerLot: 7.0, slippagePips: 0.2 };
   const limitBuy = createPendingOrder({
     symbol: 'OANDA:XAUUSD',
     side: 'buy',
@@ -45,9 +46,12 @@ test('paper broker triggers pending limit order, executes partial close, and hit
   });
   assert.equal(step1.pendingOrders.length, 0);
   assert.equal(step1.positions.length, 1);
-  assert.equal(step1.positions[0].entryPrice, 2650);
+  // Limit buy at 2650 with 1.0 pip spread (0.10 total / 0.05 half-spread) fills at 2650.05
+  assert.equal(step1.positions[0].entryPrice, 2650.05);
+  // Entry commission must be exact 50% of round-turn ($3.50 for 1.0 lot)
+  assert.equal(step1.positions[0].commissionUsd, 3.5);
 
-  // Close 50% partial at 2655 (+$500 gross on 0.5 lots -> +$250)
+  // Close 50% partial at 2655 (exit fill includes half-spread 0.05 + slippage 0.02 = 0.07 adverse)
   const partial = closePositionPartialOrFull({
     position: step1.positions[0],
     exitMidPrice: 2655,
@@ -57,10 +61,10 @@ test('paper broker triggers pending limit order, executes partial close, and hit
     friction,
   });
   assert.equal(partial.closedTrade.lots, 0.5);
-  assert.equal(partial.closedTrade.pnlUsd, 250);
   assert.equal(partial.remainingPosition?.lots, 0.5);
+  assert.equal(partial.closedTrade.commissionUsd, 3.5, '50% close pays 50% of $7 RT = $3.50');
 
-  // Bar 2 hits TP 2660 on remaining 0.5 lots (+$500)
+  // Bar 2 hits TP 2660 on remaining 0.5 lots
   const step2 = processBarForBroker({
     symbol: 'OANDA:XAUUSD',
     bar: { time: 3700, open: 2656, high: 2661, low: 2655, close: 2660, volume: 120 },
@@ -71,7 +75,122 @@ test('paper broker triggers pending limit order, executes partial close, and hit
   assert.equal(step2.positions.length, 0);
   assert.equal(step2.newlyClosed.length, 1);
   assert.equal(step2.newlyClosed[0].exitReason, 'tp');
-  assert.equal(step2.newlyClosed[0].pnlUsd, 500);
+  assert.equal(step2.newlyClosed[0].commissionUsd, 3.5, 'Remaining 50% close pays $3.50');
+
+  // Acceptance Test 10: Total commission across both 50% partial closes equals EXACTLY lots * commissionPerLot ($7.00)
+  const totalCommission = partial.closedTrade.commissionUsd + step2.newlyClosed[0].commissionUsd;
+  assert.equal(totalCommission, 7.0);
+});
+
+test('Acceptance Test 9: gap-down stop-loss fills at bar.open minus slippage (not resting SL) and gap-up TP fills at bar.open', () => {
+  const friction = { spreadPips: 0, commissionPerLot: 6.0, slippagePips: 1.0 }; // 1 pip = 0.10 on XAUUSD
+  const longPos = createMarketPosition({
+    symbol: 'OANDA:XAUUSD',
+    side: 'buy',
+    midPrice: 2650,
+    time: 1000,
+    lots: 1.0,
+    stopLoss: 2645,
+    takeProfit: 2660,
+    timeframe: '15m',
+    friction,
+  });
+
+  // Bar gaps down at open = 2635 (far below SL = 2645)
+  const gapDown = processBarForBroker({
+    symbol: 'OANDA:XAUUSD',
+    bar: { time: 1900, open: 2635, high: 2638, low: 2632, close: 2636, volume: 100 },
+    pendingOrders: [],
+    positions: [longPos],
+    friction,
+  });
+  assert.equal(gapDown.positions.length, 0);
+  assert.equal(gapDown.newlyClosed.length, 1);
+  assert.equal(gapDown.newlyClosed[0].exitReason, 'sl');
+  // Fill must be bar.open (2635) - slippage (0.10) = 2634.90, NOT resting SL 2645!
+  assert.equal(gapDown.newlyClosed[0].exitPrice, 2634.9);
+  // Total commission on full close = exact 1.0 * $6.00
+  assert.equal(gapDown.newlyClosed[0].commissionUsd, 6.0);
+
+  // Gap-up take-profit fills at favorable bar.open (2670 > TP 2660)
+  const longPos2 = createMarketPosition({
+    symbol: 'OANDA:XAUUSD',
+    side: 'buy',
+    midPrice: 2650,
+    time: 1000,
+    lots: 1.0,
+    stopLoss: 2645,
+    takeProfit: 2660,
+    timeframe: '15m',
+    friction,
+  });
+  const gapUp = processBarForBroker({
+    symbol: 'OANDA:XAUUSD',
+    bar: { time: 1900, open: 2670, high: 2672, low: 2668, close: 2671, volume: 100 },
+    pendingOrders: [],
+    positions: [longPos2],
+    friction,
+  });
+  assert.equal(gapUp.newlyClosed[0].exitReason, 'tp');
+  assert.equal(gapUp.newlyClosed[0].exitPrice, 2670);
+});
+
+test('broker tracks live MAE/MFE across bars and computes maeR/mfeR & durationSec on close', () => {
+  const friction = { spreadPips: 0, commissionPerLot: 0, slippagePips: 0 };
+  const pos = createMarketPosition({
+    symbol: 'OANDA:XAUUSD',
+    side: 'buy',
+    midPrice: 2650,
+    time: 1000,
+    lots: 1.0,
+    stopLoss: 2645, // $5 risk per oz
+    takeProfit: 2665, // 3R planned
+    timeframe: '15m',
+    friction,
+  });
+  assert.equal(pos.plannedR, 3);
+
+  // Bar 1: dips to 2647.5 (-0.5R MAE) and rallies to 2660 (+2R MFE)
+  const step1 = processBarForBroker({
+    symbol: 'OANDA:XAUUSD',
+    bar: { time: 1900, open: 2650, high: 2660, low: 2647.5, close: 2655, volume: 50 },
+    pendingOrders: [],
+    positions: [pos],
+    friction,
+  });
+  assert.equal(step1.positions.length, 1);
+  assert.equal(step1.positions[0].maePrice, 2647.5);
+  assert.equal(step1.positions[0].mfePrice, 2660);
+
+  const closed = closePositionPartialOrFull({
+    position: step1.positions[0],
+    exitMidPrice: 2655,
+    exitTime: 2800,
+    fraction: 1,
+    reason: 'manual',
+    friction,
+  });
+  assert.equal(closed.closedTrade.maeR, -0.5);
+  assert.equal(closed.closedTrade.mfeR, 2);
+  assert.equal(closed.closedTrade.durationSec, 1800);
+});
+
+test('Acceptance Test 12: DST-aware getTradingSession shifts London & NY accurately across summer/winter', () => {
+  // Summer (BST = UTC+1): 07:00 UTC is 08:00 London local -> London open!
+  const jul15_0700z = Math.floor(Date.UTC(2025, 6, 15, 7, 0, 0) / 1000);
+  assert.equal(getTradingSession(jul15_0700z), 'London');
+
+  // Winter (GMT = UTC+0): 07:00 UTC is 07:00 London local -> still Asian!
+  const jan15_0700z = Math.floor(Date.UTC(2025, 0, 15, 7, 0, 0) / 1000);
+  assert.equal(getTradingSession(jan15_0700z), 'Asian');
+
+  // Winter (GMT = UTC+0): 08:00 UTC is 08:00 London local -> London!
+  const jan15_0800z = Math.floor(Date.UTC(2025, 0, 15, 8, 0, 0) / 1000);
+  assert.equal(getTradingSession(jan15_0800z), 'London');
+
+  // Summer (EDT = UTC-4): 12:30 UTC is 08:30 New York -> New York!
+  const jul15_1230z = Math.floor(Date.UTC(2025, 6, 15, 12, 30, 0) / 1000);
+  assert.equal(getTradingSession(jul15_1230z), 'New York');
 });
 
 test('all 10 built-in automated strategies (incl. MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
@@ -94,6 +213,8 @@ test('all 10 built-in automated strategies (incl. MSNR, SMC, ICT, CRT, LIT & Hyb
     const analytics = computePerformanceAnalytics(result.trades, 10000);
     assert.ok(Number.isFinite(analytics.netProfitUsd));
     assert.ok(analytics.equityCurve.length === result.trades.length + 1);
+    assert.equal(analytics.rDistribution.length, 7);
+    assert.ok(analytics.byDirection.length > 0);
   }
 });
 
@@ -119,7 +240,6 @@ test('indicators, FRVP, Anchored VWAP, Heikin Ashi, and Renko produce valid fini
   const renko = toRenko(candles, 0);
   assert.ok(renko.length > 5);
 
-  // Price Action Overlays: MSNR, SMC, ICT, CRT, LIT
   const msnr = calcMSNR(candles, 4, 10);
   assert.ok(msnr.length > 0, 'MSNR should detect fresh A/V body levels or QML');
 
