@@ -1095,15 +1095,23 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
       if (!param.time || typeof param.time !== 'number') {
         setHoveredCandle(null);
+        if (store.activePaneId === pane.id || store.syncCrosshair) {
+          setCrosshair({ time: null, price: null, candle: null, sourcePaneId: pane.id });
+        }
         return;
       }
       const list = candlesRef.current;
       const idx = findCandleIndexByTime(list, param.time);
       const match = idx >= 0 ? list[idx] : null;
       setHoveredCandle(match);
-      if (store.syncCrosshair) {
+      if (store.syncCrosshair || store.activePaneId === pane.id) {
         const price = param.point && mainSeriesRef.current ? mainSeriesRef.current.coordinateToPrice(param.point.y) : null;
-        setCrosshair({ time: param.time, price, candle: match, sourcePaneId: pane.id });
+        setCrosshair({
+          time: store.syncCrosshair ? param.time : null,
+          price: store.syncCrosshair ? price : null,
+          candle: match,
+          sourcePaneId: pane.id,
+        });
       }
     });
 

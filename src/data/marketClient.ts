@@ -89,7 +89,14 @@ const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
 const MAX_WINDOW_CACHE = 40;
 const MAX_DAY_CHUNK_CACHE = 45;
 
-let staticHostingMode = false;
+const isKnownStaticHost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname.endsWith('.github.io') ||
+    (typeof import.meta !== 'undefined' &&
+      typeof import.meta.env?.BASE_URL === 'string' &&
+      import.meta.env.BASE_URL !== '/'));
+
+let staticHostingMode = isKnownStaticHost;
 
 const datasetRegistry = new Map<SymbolId, DatasetInfo>();
 const latestCloseCache = new Map<SymbolId, { price: number; prevClose: number; time: number }>();

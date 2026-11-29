@@ -1100,19 +1100,26 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           panes,
           selectedDrawingId: null,
           viewingRunId: null,
+          crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
           replayPlaying: false,
           replayTimestamp: clampedTs,
           replayStepEvent: null,
           replayJumpSeq: state.replayJumpSeq + 1,
         };
       }
-      return { panes, selectedDrawingId: null, viewingRunId: null };
+      return {
+        panes,
+        selectedDrawingId: null,
+        viewingRunId: null,
+        crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
+      };
     }),
 
   setPaneTimeframe: (paneId, timeframe) =>
     set((state) => ({
       panes: state.panes.map((p) => (p.id === paneId ? { ...p, timeframe } : p)),
       replayStepEvent: null,
+      crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
     })),
 
   setPaneChartType: (paneId, chartType) =>

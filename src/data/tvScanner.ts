@@ -167,7 +167,8 @@ export async function fetchTvScannerQuotes(
     try {
       const res = await fetch('https://scanner.tradingview.com/global/scan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // Simple-request Content-Type avoids a CORS preflight (TV scanner rejects content-type in Access-Control-Allow-Headers).
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         body: JSON.stringify({
           symbols: { tickers },
           columns: SCANNER_COLUMNS,
