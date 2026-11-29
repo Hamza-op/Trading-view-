@@ -34,7 +34,7 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
     defaultCommissionPerLot: 3.5,
     defaultSlippagePips: 0.5,
     sessionProfile: 'fx',
-    basePrice: 3668.5,
+    basePrice: 3654.19,
   },
   BTCUSD: {
     id: 'BTCUSD',
@@ -54,7 +54,7 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
     defaultCommissionPerLot: 5.0,
     defaultSlippagePips: 2.0,
     sessionProfile: '24/7',
-    basePrice: 59328.3,
+    basePrice: 59840.0,
   },
   USTEC: {
     id: 'USTEC',
@@ -74,7 +74,7 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
     defaultCommissionPerLot: 2.5,
     defaultSlippagePips: 0.5,
     sessionProfile: 'ny_index',
-    basePrice: 26726.39,
+    basePrice: 26704.85,
   },
   DE30: {
     id: 'DE30',
@@ -94,7 +94,7 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
     defaultCommissionPerLot: 2.0,
     defaultSlippagePips: 0.5,
     sessionProfile: 'eu_index',
-    basePrice: 25441.24,
+    basePrice: 25489.9,
   },
   EURUSD: {
     id: 'EURUSD',
@@ -114,7 +114,7 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
     defaultCommissionPerLot: 3.5,
     defaultSlippagePips: 0.2,
     sessionProfile: 'fx',
-    basePrice: 1.09385,
+    basePrice: 1.09378,
   },
   USDJPY: {
     id: 'USDJPY',
@@ -134,7 +134,7 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
     defaultCommissionPerLot: 3.5,
     defaultSlippagePips: 0.2,
     sessionProfile: 'fx',
-    basePrice: 159.515,
+    basePrice: 159.555,
     supportsInvert: true,
     invertedTicker: 'JPY/USD',
     invertedName: 'Japanese Yen / US Dollar (Inverted)',

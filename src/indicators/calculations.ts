@@ -61,7 +61,7 @@ export function calcVWAP(candles: Candle[], resetDaily = true): TimeValue[] {
       prevDay = dayKey;
     }
     const typical = (c.high + c.low + c.close) / 3;
-    const vol = Math.max(1, c.volume);
+    const vol = c.volume > 0 ? c.volume : Math.max(1e-7, c.high - c.low);
     cumPV += typical * vol;
     cumV += vol;
     out.push({ time: c.time, value: cumPV / cumV });
@@ -118,8 +118,8 @@ export function calcSupertrend(
   candles: Candle[],
   period = 10,
   multiplier = 3,
-  upColor = '#26A69A',
-  downColor = '#EF5350'
+  upColor = '#089981',
+  downColor = '#F23645'
 ): TimeValue[] {
   const atr = calcATR(candles, period);
   const out: TimeValue[] = [];
@@ -339,8 +339,8 @@ export function calcMACD(
   fastLen = 12,
   slowLen = 26,
   signalLen = 9,
-  histUp = '#26A69A',
-  histDown = '#EF5350'
+  histUp = '#089981',
+  histDown = '#F23645'
 ) {
   const closes = candles.map((c) => c.close);
   const fastEma = calcEMA(closes, fastLen);
@@ -544,8 +544,8 @@ export function calcMarketStructure(
 
     for (let j = i - swingLength; j <= i + swingLength; j++) {
       if (j === i) continue;
-      if (candles[j].high >= c.high) isSwingHigh = false;
-      if (candles[j].low <= c.low) isSwingLow = false;
+      if (j < i ? candles[j].high > c.high : candles[j].high >= c.high) isSwingHigh = false;
+      if (j < i ? candles[j].low < c.low : candles[j].low <= c.low) isSwingLow = false;
     }
 
     if (isSwingHigh) {

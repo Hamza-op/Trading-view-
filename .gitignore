@@ -9,4 +9,5 @@ coverage/
 data/*.db
 data/*.db-*
 data/raw/
-
+.playwright-cli/
+.aistudio/

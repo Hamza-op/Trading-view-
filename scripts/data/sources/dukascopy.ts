@@ -1,5 +1,5 @@
-import { RawBar1m } from '../db';
-import type { SyncProgressEvent } from './binance';
+import type { RawBar1m } from '../db.ts';
+import type { SyncProgressEvent } from './binance.ts';
 
 export interface DukascopySyncOptions {
   appSymbol: string;
@@ -60,8 +60,9 @@ function parseJsonpArray(text: string): unknown[] {
   return parsed;
 }
 
-async function fetchFreeservBatch(
+async function fetchFreeservSide(
   dukaInstrument: string,
+  offerSide: 'B' | 'A',
   cursorMs: number,
   signal?: AbortSignal
 ): Promise<RawBar1m[]> {
@@ -69,7 +70,7 @@ async function fetchFreeservBatch(
     `https://freeserv.dukascopy.com/2.0/index.php` +
     `?path=chart/json3` +
     `&instrument=${encodeURIComponent(dukaInstrument)}` +
-    `&offer_side=B` +
+    `&offer_side=${offerSide}` +
     `&interval=1MIN` +
     `&splits=true` +
     `&stocks=true` +
@@ -160,6 +161,32 @@ async function fetchFreeservBatch(
   }
 
   throw lastError ?? new Error(`Failed to fetch Dukascopy data for ${dukaInstrument}`);
+}
+
+async function fetchFreeservBatch(
+  dukaInstrument: string,
+  cursorMs: number,
+  signal?: AbortSignal
+): Promise<RawBar1m[]> {
+  const [bidBars, askBars] = await Promise.all([
+    fetchFreeservSide(dukaInstrument, 'B', cursorMs, signal),
+    fetchFreeservSide(dukaInstrument, 'A', cursorMs, signal).catch(() => [] as RawBar1m[]),
+  ]);
+  if (askBars.length === 0) return bidBars;
+
+  const askByTs = new Map<number, RawBar1m>();
+  for (let i = 0; i < askBars.length; i++) {
+    askByTs.set(askBars[i].ts, askBars[i]);
+  }
+  return bidBars.map((b) => {
+    const a = askByTs.get(b.ts);
+    if (!a) return b;
+    const o = (b.o + a.o) / 2;
+    const c = (b.c + a.c) / 2;
+    const h = Math.max(o, c, (b.h + a.h) / 2);
+    const l = Math.min(o, c, (b.l + a.l) / 2);
+    return { ts: b.ts, o, h, l, c, v: b.v > 0 ? b.v : a.v };
+  });
 }
 
 export async function syncDukascopySymbol(opts: DukascopySyncOptions): Promise<{

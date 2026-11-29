@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { INSTRUMENTS, pipsToPrice } from './data/instruments';
+import { startLiveFeedClient } from './data/liveFeedClient';
 import { useTradingStore } from './store/useTradingStore';
 import { ChartViewport } from './chart/ChartViewport';
 import { TopToolbar } from './components/TopToolbar';
@@ -15,6 +16,7 @@ import { Modals } from './components/Modals';
 import { DataManagerModal } from './components/DataManagerModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { DrawingSettingsModal } from './components/DrawingSettingsModal';
 
 export default function App() {
   const layoutMode = useTradingStore((s) => s.layoutMode);
@@ -69,10 +71,16 @@ export default function App() {
     [captureActiveChart, panes, activePaneId, showToast]
   );
 
-  // Hydrate IndexedDB & fetch real SQLite dataset metadata + responsive sidebar on mobile
+  // Hydrate IndexedDB, connect live market feed stream, & handle responsive sidebar on mobile
   useEffect(() => {
     void hydrateFromIndexedDB();
-    if (typeof window === 'undefined') return;
+    const stopLiveFeed = startLiveFeedClient(
+      (ticks) => useTradingStore.getState().applyLiveTicks(ticks),
+      (connected) => useTradingStore.getState().setWsConnected(connected)
+    );
+    if (typeof window === 'undefined') {
+      return () => stopLiveFeed();
+    }
     const mq = window.matchMedia('(max-width: 767px)');
     const handleViewport = (matches: boolean) => {
       if (matches) {
@@ -82,7 +90,10 @@ export default function App() {
     handleViewport(mq.matches);
     const onChange = (e: MediaQueryListEvent) => handleViewport(e.matches);
     mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    return () => {
+      stopLiveFeed();
+      mq.removeEventListener('change', onChange);
+    };
   }, [hydrateFromIndexedDB]);
 
   // Global Keyboard Shortcuts (forward-only replay, no ArrowLeft step backward)
@@ -103,6 +114,11 @@ export default function App() {
         if (st.confirmDialog) {
           e.preventDefault();
           st.closeConfirm();
+          return;
+        }
+        if (st.editingDrawingSettingsId) {
+          e.preventDefault();
+          st.setEditingDrawingSettingsId(null);
           return;
         }
         if (st.activeModal) {
@@ -163,21 +179,33 @@ export default function App() {
         return;
       }
 
-      // Drawing hotkeys: Alt+H, Alt+T, Alt+F
-      if (e.altKey && e.key.toLowerCase() === 'h') {
+      // Clone selected drawing (Ctrl+D / Cmd+D)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && st.selectedDrawingId) {
         e.preventDefault();
-        st.setActiveTool('horizontal_line');
+        st.duplicateDrawing(st.selectedDrawingId);
         return;
       }
-      if (e.altKey && e.key.toLowerCase() === 't') {
-        e.preventDefault();
-        st.setActiveTool('trend_line');
-        return;
-      }
-      if (e.altKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        st.setActiveTool('fib_retracement');
-        return;
+
+      // TradingView Drawing Hotkeys: Alt+T/H/J/V/C/F/R/P/L/S
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        const altToolMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
+          t: 'trend_line',
+          h: 'horizontal_line',
+          j: 'horizontal_ray',
+          v: 'vertical_line',
+          c: 'cross_line',
+          f: 'fib_retracement',
+          r: 'rectangle',
+          p: 'parallel_channel',
+          l: 'long_position',
+          s: 'short_position',
+        };
+        if (altToolMap[k]) {
+          e.preventDefault();
+          st.setActiveTool(altToolMap[k]);
+          return;
+        }
       }
       // Go-to-Date shortcut (Alt+G)
       if (e.altKey && e.key.toLowerCase() === 'g') {
@@ -275,7 +303,7 @@ export default function App() {
       : 'grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2';
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#2A2E39] text-[#D1D4DC] gap-[4px]">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#2E2E2E] text-[#DBDBDB] gap-[4px]">
       {/* Top Toolbar */}
       <TopToolbar onSnapshot={handleSnapshot} />
 
@@ -286,7 +314,7 @@ export default function App() {
 
         {/* Center Column: Charts Grid + Collapsible Bottom Drawer */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0 relative gap-[4px]">
-          <div className={`flex-1 min-h-0 grid gap-[3px] bg-[#2A2E39] ${gridClass}`}>
+          <div className={`flex-1 min-h-0 grid gap-[3px] bg-[#2E2E2E] ${gridClass}`}>
             {visiblePanes.map((pane, idx) => (
               <div
                 key={pane.id}
@@ -321,6 +349,7 @@ export default function App() {
       <OrderPanel onCaptureScreenshot={captureActiveChart} />
       <Modals />
       <DataManagerModal />
+      <DrawingSettingsModal />
       <ShortcutsModal />
       <ConfirmDialog />
 
@@ -328,7 +357,7 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-12 left-16 z-50 bg-[#1E222D] border border-[#2962FF]/70 text-[#D1D4DC] px-3 py-2 rounded shadow-2xl text-xs font-medium pointer-events-none"
+          className="fixed top-12 left-1/2 -translate-x-1/2 sm:top-auto sm:translate-x-0 sm:bottom-12 sm:left-16 z-50 max-w-[90vw] bg-[#1E1E1E] border border-[#2E2E2E] text-[#DBDBDB] px-3.5 py-2 rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-[13px] pointer-events-none"
         >
           {toastMessage}
         </div>

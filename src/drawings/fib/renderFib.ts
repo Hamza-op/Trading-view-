@@ -14,13 +14,15 @@ export function renderFibDrawing(
   const p0 = pts[0];
   const p1 = pts[1];
   const p2 = pts[2];
+  const plotW = mapper.plotWidth ?? mapper.width;
+  const plotH = mapper.plotHeight ?? mapper.height;
 
   ctx.save();
 
   if (tool === 'fib_retracement') {
     const levels = (style.fibLevels ?? DEFAULT_FIB_LEVELS).filter((l) => l.visible);
-    const xLeft = Math.min(p0.x, p1.x);
-    const xRight = style.extendRight ? mapper.width : Math.max(p0.x, p1.x);
+    const xLeft = style.extendLeft ? 0 : Math.min(p0.x, p1.x);
+    const xRight = style.extendRight ? plotW : Math.max(p0.x, p1.x);
     const startPrice = style.reverseFib ? drawing.points[0].price : drawing.points[1].price;
     const endPrice = style.reverseFib ? drawing.points[1].price : drawing.points[0].price;
     const yStart = mapper.priceToY(startPrice) ?? p1.y;
@@ -39,6 +41,8 @@ export function renderFibDrawing(
     const sorted = [...levels].sort((a, b) => a.level - b.level);
     ctx.setLineDash([]);
 
+    const labelX = Math.max(6, xLeft + 5);
+
     for (let i = 0; i < sorted.length; i++) {
       const lv = sorted[i];
       const y = yStart + (yEnd - yStart) * lv.level;
@@ -47,7 +51,7 @@ export function renderFibDrawing(
       if (i > 0) {
         const prevY = yStart + (yEnd - yStart) * sorted[i - 1].level;
         ctx.fillStyle = hexToRgba(lv.color, Math.min(0.22, style.fillOpacity));
-        ctx.fillRect(xLeft, Math.min(prevY, y), xRight - xLeft, Math.abs(y - prevY));
+        ctx.fillRect(xLeft, Math.min(prevY, y), Math.max(0, xRight - xLeft), Math.abs(y - prevY));
       }
 
       ctx.strokeStyle = lv.color;
@@ -60,10 +64,11 @@ export function renderFibDrawing(
 
       ctx.setLineDash([]);
       ctx.fillStyle = lv.color;
-      ctx.font = '500 10px "JetBrains Mono", monospace';
+      ctx.font = '600 10px "JetBrains Mono", monospace';
       ctx.textAlign = 'left';
-      const priceText = style.showPrices !== false ? ` (${formatPrice(priceAtLv, mapper.symbol, mapper.invertJpyUsd)})` : '';
-      ctx.fillText(`${lv.level}${priceText}`, xLeft + 4, y - 3);
+      const priceText =
+        style.showPrices !== false ? ` (${formatPrice(priceAtLv, mapper.symbol, mapper.invertJpyUsd)})` : '';
+      ctx.fillText(`${lv.level}${priceText}`, labelX, y - 3);
     }
   } else if (tool === 'fib_extension') {
     const anchorC = p2 ?? p1;
@@ -81,8 +86,8 @@ export function renderFibDrawing(
     ctx.lineTo(anchorC.x, anchorC.y);
     ctx.stroke();
 
-    const xLeft = anchorC.x;
-    const xRight = Math.max(anchorC.x + 180, p1.x + 160);
+    const xLeft = style.extendLeft ? 0 : anchorC.x;
+    const xRight = style.extendRight ? plotW : Math.max(anchorC.x + 180, p1.x + 160);
     ctx.setLineDash([]);
 
     for (const lv of extLevels) {
@@ -91,17 +96,18 @@ export function renderFibDrawing(
       if (y == null) continue;
       ctx.strokeStyle = lv === 1.618 || lv === 1 ? '#2962FF' : '#787B86';
       ctx.lineWidth = style.lineWidth;
+      applyLineStyle(ctx, style.lineStyle);
       ctx.beginPath();
       ctx.moveTo(xLeft, y);
       ctx.lineTo(xRight, y);
       ctx.stroke();
-      ctx.fillStyle = '#D1D4DC';
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#DBDBDB';
       ctx.font = '500 10px "JetBrains Mono", monospace';
-      ctx.fillText(
-        `${lv} (${formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd)})`,
-        xLeft + 4,
-        y - 3
-      );
+      ctx.textAlign = 'left';
+      const priceText =
+        style.showPrices !== false ? ` (${formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd)})` : '';
+      ctx.fillText(`${lv}${priceText}`, Math.max(6, xLeft + 4), y - 3);
     }
   } else if (tool === 'fib_channel') {
     const offsetY = p2 ? p2.y - p0.y : -60;
@@ -114,7 +120,7 @@ export function renderFibDrawing(
       ctx.moveTo(p0.x, p0.y + dy);
       ctx.lineTo(p1.x, p1.y + dy);
       ctx.stroke();
-      ctx.fillStyle = '#D1D4DC';
+      ctx.fillStyle = '#DBDBDB';
       ctx.font = '500 10px "JetBrains Mono", monospace';
       ctx.fillText(`${r}`, p1.x + 4, p1.y + dy + 3);
     }
@@ -123,14 +129,14 @@ export function renderFibDrawing(
     const fibSeq = [0, 1, 2, 3, 5, 8, 13, 21, 34];
     for (const f of fibSeq) {
       const x = p0.x + f * dx;
-      if (x > mapper.width) break;
+      if (x > plotW) break;
       ctx.strokeStyle = f === 0 || f === 1 ? '#2962FF' : 'rgba(120, 123, 134, 0.7)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, mapper.height);
+      ctx.lineTo(x, plotH);
       ctx.stroke();
-      ctx.fillStyle = '#D1D4DC';
+      ctx.fillStyle = '#DBDBDB';
       ctx.font = '500 10px "JetBrains Mono", monospace';
       ctx.fillText(String(f), x + 3, 18);
     }
@@ -141,7 +147,7 @@ export function renderFibDrawing(
     ctx.strokeStyle = 'rgba(120, 123, 134, 0.4)';
     ctx.strokeRect(Math.min(p0.x, p1.x), Math.min(p0.y, p1.y), Math.abs(dx), Math.abs(dy));
     for (const r of ratios) {
-      ctx.strokeStyle = r === 0.618 ? '#2962FF' : '#26A69A';
+      ctx.strokeStyle = r === 0.618 ? '#2962FF' : '#089981';
       ctx.beginPath();
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p0.x + dx * 2, p0.y + dy * r * 2);
@@ -197,7 +203,7 @@ export function renderFibDrawing(
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p0.x + dx * 3, p0.y + dy * a.m * 3);
       ctx.stroke();
-      ctx.fillStyle = '#D1D4DC';
+      ctx.fillStyle = '#DBDBDB';
       ctx.font = '500 10px "JetBrains Mono", monospace';
       ctx.fillText(a.label, p0.x + dx * 1.15, p0.y + dy * a.m * 1.15);
     }

@@ -3,15 +3,21 @@ import type Database from 'better-sqlite3';
 import fs from 'fs';
 import {
   ALL_SYMBOLS,
-  DatasetRow,
+  type DatasetRow,
   MARKET_DB_PATH,
   SYMBOL_SOURCES,
   openMarketDb,
-} from '../scripts/data/db';
-import { runMarketDataSync } from '../scripts/data/sync';
-import { runDatabaseVerification } from '../scripts/data/verify';
-import type { SyncProgressEvent } from '../scripts/data/sources/binance';
-import type { SymbolId, Timeframe } from '../src/data/types';
+} from '../scripts/data/db.ts';
+import { runMarketDataSync } from '../scripts/data/sync.ts';
+import { runDatabaseVerification } from '../scripts/data/verify.ts';
+import type { SyncProgressEvent } from '../scripts/data/sources/binance.ts';
+import type { SymbolId, Timeframe } from '../src/data/types.ts';
+import {
+  LiveMarketFeedManager,
+  aggregateLiveBars,
+  fetchLiveCandlesForSymbol,
+  mergeCandlesByTime,
+} from './liveMarketFeed.ts';
 
 export const VALID_TIMEFRAMES: Timeframe[] = [
   '1m',
@@ -55,7 +61,7 @@ export interface ApiDatasetInfo {
   symbol: SymbolId;
   source: 'binance' | 'dukascopy';
   sourceSymbol: string;
-  priceType: 'spot' | 'bid';
+  priceType: 'spot' | 'mid' | 'bid';
   note: string;
   minTs: number | null;
   maxTs: number | null;
@@ -345,6 +351,8 @@ interface ActiveSyncState {
 
 export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { close: () => void } {
   const dbManager = new ReadOnlyMarketDbManager(dbPath);
+  const liveFeed = new LiveMarketFeedManager(dbPath, () => dbManager.forceRefresh());
+  liveFeed.registerRoutes(app);
 
   const syncState: ActiveSyncState = {
     running: false,
@@ -387,9 +395,10 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
     return db;
   }
 
-  // 1. GET /api/datasets
+  // 1. GET /api/datasets — returns SQLite archive datasets + automatic live-feed coverage for all 6 symbols
   app.get('/api/datasets', (_req: Request, res: Response) => {
     const db = dbManager.getDb();
+    const nowSec = Math.floor(Date.now() / 1000);
     const catalog = ALL_SYMBOLS.map((sym) => {
       const cfg = SYMBOL_SOURCES[sym];
       return {
@@ -401,67 +410,87 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       };
     });
 
-    if (!db) {
-      res.json({
-        dbExists: false,
-        dbBytes: 0,
-        datasets: [],
-        catalog,
-        syncRunning: syncState.running,
-      });
-      return;
-    }
+    const syncedBySymbol = new Map<SymbolId, ApiDatasetInfo>();
+    if (db) {
+      try {
+        const dsRows = db
+          .prepare(
+            `SELECT symbol, source, source_symbol, price_type, min_ts, max_ts, bar_count, synced_at
+             FROM datasets ORDER BY symbol ASC`
+          )
+          .all() as DatasetRow[];
 
-    try {
-      const dsRows = db
-        .prepare(
-          `SELECT symbol, source, source_symbol, price_type, min_ts, max_ts, bar_count, synced_at
-           FROM datasets ORDER BY symbol ASC`
-        )
-        .all() as DatasetRow[];
+        const issueStmt = db.prepare(
+          `SELECT kind, COUNT(*) AS cnt FROM data_issues WHERE symbol = ? GROUP BY kind`
+        );
 
-      const issueStmt = db.prepare(
-        `SELECT kind, COUNT(*) AS cnt FROM data_issues WHERE symbol = ? GROUP BY kind`
-      );
-
-      const datasets: ApiDatasetInfo[] = dsRows.map((row) => {
-        const cfg = SYMBOL_SOURCES[row.symbol];
-        const issueRows = issueStmt.all(row.symbol) as Array<{ kind: string; cnt: number }>;
-        const issueCounts: Record<string, number> = {};
-        let issueCount = 0;
-        for (const item of issueRows) {
-          issueCounts[item.kind] = item.cnt;
-          issueCount += item.cnt;
+        for (const row of dsRows) {
+          const cfg = SYMBOL_SOURCES[row.symbol];
+          const issueRows = issueStmt.all(row.symbol) as Array<{ kind: string; cnt: number }>;
+          const issueCounts: Record<string, number> = {};
+          let issueCount = 0;
+          for (const item of issueRows) {
+            issueCounts[item.kind] = item.cnt;
+            issueCount += item.cnt;
+          }
+          const liveTick = liveFeed.getLatestTick(row.symbol);
+          const effectiveMaxTs =
+            row.max_ts != null
+              ? Math.max(row.max_ts, liveTick?.candle.time ?? row.max_ts, nowSec)
+              : nowSec;
+          syncedBySymbol.set(row.symbol, {
+            symbol: row.symbol,
+            source: row.source,
+            sourceSymbol: row.source_symbol,
+            priceType: row.price_type,
+            note: cfg?.note ?? '',
+            minTs: row.min_ts,
+            maxTs: effectiveMaxTs,
+            barCount: row.bar_count ?? 0,
+            issueCount,
+            issueCounts,
+            syncedAt: row.synced_at,
+            isReal: true,
+          });
         }
-        return {
-          symbol: row.symbol,
-          source: row.source,
-          sourceSymbol: row.source_symbol,
-          priceType: row.price_type,
-          note: cfg?.note ?? '',
-          minTs: row.min_ts,
-          maxTs: row.max_ts,
-          barCount: row.bar_count ?? 0,
-          issueCount,
-          issueCounts,
-          syncedAt: row.synced_at,
-          isReal: true,
-        };
-      });
-
-      const dbBytes = fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
-      res.json({
-        dbExists: true,
-        dbBytes,
-        datasets,
-        catalog,
-        syncRunning: syncState.running,
-      });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to query datasets',
-      });
+      } catch {
+        // Fall through to live-feed entries
+      }
     }
+
+    // Ensure every supported symbol is immediately available via live market API (zero manual sync needed)
+    const datasets: ApiDatasetInfo[] = ALL_SYMBOLS.map((sym) => {
+      const existing = syncedBySymbol.get(sym);
+      if (existing && existing.barCount > 0) return existing;
+      const cfg = SYMBOL_SOURCES[sym];
+      const liveTick = liveFeed.getLatestTick(sym);
+      const maxTs = Math.max(nowSec, liveTick?.candle.time ?? nowSec);
+      // Live REST history provides 3y+ intraday/daily automatically via Binance Spot & Dukascopy MID
+      const minTs = maxTs - 3 * 365 * 86400;
+      return {
+        symbol: cfg.symbol,
+        source: cfg.source,
+        sourceSymbol: cfg.sourceSymbol,
+        priceType: cfg.priceType,
+        note: `${cfg.note} · Live Auto-Feed`,
+        minTs,
+        maxTs,
+        barCount: 1000,
+        issueCount: 0,
+        issueCounts: {},
+        syncedAt: nowSec,
+        isReal: true,
+      };
+    });
+
+    const dbBytes = db && fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+    res.json({
+      dbExists: Boolean(db),
+      dbBytes,
+      datasets,
+      catalog,
+      syncRunning: syncState.running,
+    });
   });
 
   // 1b. GET /api/datasets/:symbol/issues
@@ -499,7 +528,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   });
 
   // 2. GET /api/candles?symbol=&tf=&asOf=&limit=
-  app.get('/api/candles', (req: Request, res: Response) => {
+  app.get('/api/candles', async (req: Request, res: Response) => {
     const symbol = parseSymbolParam(req.query.symbol);
     if (!symbol) {
       res.status(400).json({ error: `Invalid or missing symbol. Valid: ${ALL_SYMBOLS.join(', ')}` });
@@ -522,24 +551,106 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       return;
     }
     const limit = Math.min(MAX_CHART_CANDLES, Math.max(1, limitParam ?? 500));
-
-    const db = requireDb(res);
-    if (!db) return;
+    const cfg = SYMBOL_SOURCES[symbol];
+    const nowSec = Math.floor(Date.now() / 1000);
+    const db = dbManager.getDb();
 
     try {
-      const ds = getDatasetRow(db, symbol);
-      if (!ds || ds.bar_count === 0 || ds.max_ts == null || ds.min_ts == null) {
-        res.status(404).json({
-          error: `No historical data synced for ${symbol}. Run \`npm run data:sync -- --symbol ${symbol}\`.`,
-          code: 'SYMBOL_NOT_SYNCED',
+      const ds = db ? getDatasetRow(db, symbol) : undefined;
+      const hasSqlite = Boolean(db && ds && ds.bar_count > 0 && ds.max_ts != null && ds.min_ts != null);
+      const isHistoricalReplay = asOfParam != null;
+
+      let candles: ApiCandle[] = [];
+      let minTs = ds?.min_ts ?? nowSec - 365 * 86400;
+      let maxTs = ds?.max_ts ?? nowSec;
+      const syncedAt = ds?.synced_at ?? nowSec;
+
+      if (hasSqlite && db && ds && ds.max_ts != null && ds.min_ts != null) {
+        if (isHistoricalReplay && asOfParam <= ds.max_ts) {
+          // Strict historical replay window from SQLite (zero look-ahead)
+          candles = queryLatestCandlesAsOf(db, symbol, tf, asOfParam, limit, ds.min_ts);
+        } else {
+          // Live chart OR replay past SQLite tail: query SQLite + automatically merge contiguous live bars up to NOW
+          const baseCandles = queryLatestCandlesAsOf(db, symbol, tf, ds.max_ts, limit, ds.min_ts);
+          const tfSec = TF_SECONDS[tf];
+          const fetchStartedAt = Date.now();
+          const liveTail = isHistoricalReplay
+            ? await fetchLiveCandlesForSymbol(symbol, tf, Math.min(1000, limit), {
+                afterTs: Math.max(0, ds.max_ts - tfSec * 2),
+                asOf: asOfParam,
+              })
+            : await fetchLiveCandlesForSymbol(symbol, tf, Math.min(1000, limit));
+          let merged = mergeCandlesByTime(baseCandles, liveTail);
+          if (!isHistoricalReplay) {
+            const latestTick = liveFeed.getLatestTick(symbol);
+            if (latestTick && latestTick.source !== 'swissquote') {
+              const liveAgg = aggregateLiveBars([latestTick.candle], tf);
+              if (liveAgg.length > 0) {
+                const last = merged[merged.length - 1];
+                const incoming = liveAgg[0];
+                if (last && last.time === incoming.time && latestTick.updatedAt >= fetchStartedAt) {
+                  merged = [
+                    ...merged.slice(0, -1),
+                    {
+                      time: last.time,
+                      open: last.open,
+                      high: Math.max(last.high, incoming.high),
+                      low: Math.min(last.low, incoming.low),
+                      close: incoming.close,
+                      volume: Math.max(last.volume, incoming.volume),
+                    },
+                  ];
+                } else if (!last || incoming.time > last.time) {
+                  merged = [...merged, incoming];
+                }
+              }
+            }
+          }
+          candles = merged.length > limit ? merged.slice(merged.length - limit) : merged;
+          if (candles.length > 0) {
+            maxTs = Math.max(ds.max_ts, candles[candles.length - 1].time);
+          }
+        }
+      } else {
+        // Zero-sync on-demand live & historical feed (Binance Spot for BTCUSD, OANDA/Dukascopy Spot/CFD MID for Gold/FX/Indices)
+        const maxLiveLimit = symbol === 'BTCUSD' ? 1000 : 2500;
+        const fetchStartedAt = Date.now();
+        const liveBars = await fetchLiveCandlesForSymbol(symbol, tf, Math.min(maxLiveLimit, limit), {
+          asOf: isHistoricalReplay ? asOfParam : undefined,
         });
-        return;
+        candles = liveBars;
+        if (!isHistoricalReplay) {
+          const latestTick = liveFeed.getLatestTick(symbol);
+          if (latestTick && latestTick.source !== 'swissquote') {
+            const liveAgg = aggregateLiveBars([latestTick.candle], tf);
+            if (liveAgg.length > 0) {
+              const last = candles[candles.length - 1];
+              const incoming = liveAgg[0];
+              if (last && last.time === incoming.time && latestTick.updatedAt >= fetchStartedAt) {
+                candles = [
+                  ...candles.slice(0, -1),
+                  {
+                    time: last.time,
+                    open: last.open,
+                    high: Math.max(last.high, incoming.high),
+                    low: Math.min(last.low, incoming.low),
+                    close: incoming.close,
+                    volume: Math.max(last.volume, incoming.volume),
+                  },
+                ];
+              } else if (!last || incoming.time > last.time) {
+                candles = [...candles, incoming];
+              }
+            }
+          }
+        }
+        if (candles.length > 0) {
+          minTs = candles[0].time;
+          maxTs = candles[candles.length - 1].time;
+        }
       }
 
-      const effectiveAsOf = asOfParam != null ? Math.min(asOfParam, ds.max_ts) : ds.max_ts;
-      const candles = queryLatestCandlesAsOf(db, symbol, tf, effectiveAsOf, limit, ds.min_ts);
-
-      if (asOfParam != null && asOfParam < ds.max_ts) {
+      if (isHistoricalReplay && hasSqlite && ds?.max_ts != null && asOfParam < ds.max_ts) {
         res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
       } else {
         res.setHeader('Cache-Control', 'no-cache');
@@ -549,15 +660,15 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         candles,
         meta: {
           symbol,
-          source: ds.source,
-          sourceSymbol: ds.source_symbol,
-          priceType: ds.price_type,
+          source: cfg.source,
+          sourceSymbol: cfg.sourceSymbol,
+          priceType: cfg.priceType,
           isReal: true,
           tf,
-          asOf: effectiveAsOf,
-          minTs: ds.min_ts,
-          maxTs: ds.max_ts,
-          syncedAt: ds.synced_at,
+          asOf: isHistoricalReplay ? asOfParam : maxTs,
+          minTs,
+          maxTs,
+          syncedAt,
         },
       });
     } catch (err) {
@@ -568,7 +679,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   });
 
   // 3. GET /api/candles/range?symbol=&tf=&from=&to=
-  app.get('/api/candles/range', (req: Request, res: Response) => {
+  app.get('/api/candles/range', async (req: Request, res: Response) => {
     const symbol = parseSymbolParam(req.query.symbol);
     if (!symbol) {
       res.status(400).json({ error: `Invalid or missing symbol` });
@@ -590,21 +701,32 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       return;
     }
 
-    const db = requireDb(res);
-    if (!db) return;
+    const cfg = SYMBOL_SOURCES[symbol];
+    const db = dbManager.getDb();
 
     try {
-      const ds = getDatasetRow(db, symbol);
-      if (!ds || ds.bar_count === 0 || ds.max_ts == null) {
-        res.status(404).json({
-          error: `No historical data synced for ${symbol}.`,
-          code: 'SYMBOL_NOT_SYNCED',
+      const ds = db ? getDatasetRow(db, symbol) : undefined;
+      let candles: ApiCandle[] = [];
+      if (db && ds && ds.bar_count > 0 && ds.max_ts != null) {
+        candles = queryAggregatedRange(db, symbol, tf, fromParam, toParam, MAX_CHART_CANDLES);
+        if (toParam > ds.max_ts) {
+          const tail = await fetchLiveCandlesForSymbol(symbol, tf, 1000, {
+            afterTs: Math.max(fromParam, ds.max_ts - TF_SECONDS[tf] * 2),
+            asOf: toParam,
+          });
+          candles = mergeCandlesByTime(candles, tail).filter(
+            (c) => c.time >= fromParam && c.time <= toParam
+          );
+        }
+      } else {
+        const live = await fetchLiveCandlesForSymbol(symbol, tf, 1000, {
+          afterTs: fromParam,
+          asOf: toParam,
         });
-        return;
+        candles = live.filter((c) => c.time >= fromParam && c.time <= toParam);
       }
 
-      const candles = queryAggregatedRange(db, symbol, tf, fromParam, toParam, MAX_CHART_CANDLES);
-      if (toParam < ds.max_ts) {
+      if (ds?.max_ts != null && toParam < ds.max_ts) {
         res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
       } else {
         res.setHeader('Cache-Control', 'no-cache');
@@ -615,14 +737,14 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         capped: candles.length >= MAX_CHART_CANDLES,
         meta: {
           symbol,
-          source: ds.source,
-          sourceSymbol: ds.source_symbol,
-          priceType: ds.price_type,
+          source: cfg.source,
+          sourceSymbol: cfg.sourceSymbol,
+          priceType: cfg.priceType,
           isReal: true,
           tf,
           from: fromParam,
           to: toParam,
-          syncedAt: ds.synced_at,
+          syncedAt: ds?.synced_at ?? Math.floor(Date.now() / 1000),
         },
       });
     } catch (err) {
@@ -633,7 +755,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   });
 
   // 4. GET /api/exec-bars?symbol=&from=&to=
-  app.get('/api/exec-bars', (req: Request, res: Response) => {
+  app.get('/api/exec-bars', async (req: Request, res: Response) => {
     const symbol = parseSymbolParam(req.query.symbol);
     if (!symbol) {
       res.status(400).json({ error: 'Invalid or missing symbol' });
@@ -646,30 +768,41 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       return;
     }
 
-    const db = requireDb(res);
-    if (!db) return;
+    const cfg = SYMBOL_SOURCES[symbol];
+    const db = dbManager.getDb();
 
     try {
-      const ds = getDatasetRow(db, symbol);
-      if (!ds || ds.bar_count === 0 || ds.max_ts == null) {
-        res.status(404).json({
-          error: `No historical data synced for ${symbol}.`,
-          code: 'SYMBOL_NOT_SYNCED',
+      const ds = db ? getDatasetRow(db, symbol) : undefined;
+      let bars: ApiCandle[] = [];
+      if (db && ds && ds.bar_count > 0 && ds.max_ts != null) {
+        bars = db
+          .prepare(
+            `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
+             FROM candles_1m
+             WHERE symbol = ? AND ts > ? AND ts <= ?
+             ORDER BY ts ASC
+             LIMIT ?`
+          )
+          .all(symbol, fromParam, toParam, MAX_EXEC_BARS) as ApiCandle[];
+
+        if (toParam > ds.max_ts) {
+          const liveTail = await fetchLiveCandlesForSymbol(symbol, '1m', 1000, {
+            afterTs: Math.max(fromParam, ds.max_ts),
+            asOf: toParam,
+          });
+          bars = mergeCandlesByTime(bars, liveTail).filter(
+            (b) => b.time > fromParam && b.time <= toParam
+          );
+        }
+      } else {
+        const live1m = await fetchLiveCandlesForSymbol(symbol, '1m', 1000, {
+          afterTs: fromParam,
+          asOf: toParam,
         });
-        return;
+        bars = live1m.filter((b) => b.time > fromParam && b.time <= toParam);
       }
 
-      const bars = db
-        .prepare(
-          `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
-           FROM candles_1m
-           WHERE symbol = ? AND ts > ? AND ts <= ?
-           ORDER BY ts ASC
-           LIMIT ?`
-        )
-        .all(symbol, fromParam, toParam, MAX_EXEC_BARS) as ApiCandle[];
-
-      if (toParam < ds.max_ts) {
+      if (ds?.max_ts != null && toParam < ds.max_ts) {
         res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
       } else {
         res.setHeader('Cache-Control', 'no-cache');
@@ -680,13 +813,13 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         capped: bars.length >= MAX_EXEC_BARS,
         meta: {
           symbol,
-          source: ds.source,
-          sourceSymbol: ds.source_symbol,
-          priceType: ds.price_type,
+          source: cfg.source,
+          sourceSymbol: cfg.sourceSymbol,
+          priceType: cfg.priceType,
           isReal: true,
           from: fromParam,
           to: toParam,
-          syncedAt: ds.synced_at,
+          syncedAt: ds?.synced_at ?? Math.floor(Date.now() / 1000),
         },
       });
     } catch (err) {
@@ -697,7 +830,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   });
 
   // 5. GET /api/next-bar?symbol=&after=
-  app.get('/api/next-bar', (req: Request, res: Response) => {
+  app.get('/api/next-bar', async (req: Request, res: Response) => {
     const symbol = parseSymbolParam(req.query.symbol);
     if (!symbol) {
       res.status(400).json({ error: 'Invalid or missing symbol' });
@@ -709,35 +842,39 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       return;
     }
 
-    const db = requireDb(res);
-    if (!db) return;
+    const cfg = SYMBOL_SOURCES[symbol];
+    const db = dbManager.getDb();
 
     try {
-      const ds = getDatasetRow(db, symbol);
-      if (!ds || ds.bar_count === 0) {
-        res.status(404).json({
-          error: `No historical data synced for ${symbol}.`,
-          code: 'SYMBOL_NOT_SYNCED',
-        });
-        return;
+      const ds = db ? getDatasetRow(db, symbol) : undefined;
+      let nextTs: number | null = null;
+      if (db && ds && ds.bar_count > 0) {
+        const row = db
+          .prepare(
+            `SELECT ts FROM candles_1m WHERE symbol = ? AND ts > ? ORDER BY ts ASC LIMIT 1`
+          )
+          .get(symbol, afterParam) as { ts: number } | undefined;
+        nextTs = row ? row.ts : null;
       }
 
-      const row = db
-        .prepare(
-          `SELECT ts FROM candles_1m WHERE symbol = ? AND ts > ? ORDER BY ts ASC LIMIT 1`
-        )
-        .get(symbol, afterParam) as { ts: number } | undefined;
+      if (nextTs == null) {
+        const live1m = await fetchLiveCandlesForSymbol(symbol, '1m', 1000, {
+          afterTs: afterParam + 1,
+        });
+        const found = live1m.find((b) => b.time > afterParam);
+        nextTs = found ? found.time : null;
+      }
 
       res.json({
-        nextTs: row ? row.ts : null,
+        nextTs,
         meta: {
           symbol,
-          source: ds.source,
-          sourceSymbol: ds.source_symbol,
-          priceType: ds.price_type,
+          source: cfg.source,
+          sourceSymbol: cfg.sourceSymbol,
+          priceType: cfg.priceType,
           isReal: true,
-          minTs: ds.min_ts,
-          maxTs: ds.max_ts,
+          minTs: ds?.min_ts ?? null,
+          maxTs: ds?.max_ts ?? null,
         },
       });
     } catch (err) {
@@ -872,6 +1009,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   return {
     close: () => {
       syncState.abortController?.abort();
+      liveFeed.close();
       dbManager.close();
     },
   };

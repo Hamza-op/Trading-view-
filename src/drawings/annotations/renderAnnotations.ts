@@ -1,6 +1,6 @@
 import { DrawingObject } from '../../data/types';
 import { formatPrice } from '../../data/instruments';
-import { CanvasMapper, ScreenPoint, hexToRgba } from '../math';
+import { CanvasMapper, ScreenPoint } from '../math';
 
 export function renderAnnotationDrawing(
   ctx: CanvasRenderingContext2D,
@@ -22,7 +22,7 @@ export function renderAnnotationDrawing(
   const label = drawing.text || 'Note';
 
   if (tool === 'text' || tool === 'anchored_text') {
-    ctx.fillStyle = style.textColor || '#D1D4DC';
+    ctx.fillStyle = style.textColor || '#DBDBDB';
     ctx.textAlign = 'left';
     ctx.fillText(label, p0.x, p0.y);
   } else if (tool === 'price_label') {
@@ -57,7 +57,8 @@ export function renderAnnotationDrawing(
     ctx.closePath();
     ctx.fill();
   } else if (tool === 'signpost') {
-    const tw = ctx.measureText(label).width + 18;
+    const tw = ctx.measureText(label).width + 20;
+    const bh = Math.max(24, fontSize + 12);
     ctx.strokeStyle = style.strokeColor;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -65,12 +66,15 @@ export function renderAnnotationDrawing(
     ctx.lineTo(p0.x, p0.y - 28);
     ctx.stroke();
 
-    ctx.fillStyle = '#1E222D';
-    ctx.fillRect(p0.x - tw / 2, p0.y - 50, tw, 24);
-    ctx.strokeRect(p0.x - tw / 2, p0.y - 50, tw, 24);
-    ctx.fillStyle = '#D1D4DC';
+    ctx.fillStyle = '#1E1E1E';
+    ctx.beginPath();
+    ctx.roundRect(p0.x - tw / 2, p0.y - 28 - bh, tw, bh, 4);
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = style.textColor || '#F2F2F2';
     ctx.textAlign = 'center';
-    ctx.fillText(label, p0.x, p0.y - 34);
+    ctx.fillText(label, p0.x, p0.y - 28 - bh / 2 + fontSize * 0.35);
   } else if (tool === 'note' || tool === 'price_note' || tool === 'callout') {
     const boxPos = p1 ?? { x: p0.x + 28, y: p0.y - 28 };
     const textContent =
@@ -78,7 +82,7 @@ export function renderAnnotationDrawing(
         ? `${formatPrice(drawing.points[0].price, mapper.symbol, mapper.invertJpyUsd)} · ${label}`
         : label;
     const tw = ctx.measureText(textContent).width + 18;
-    const bh = 24;
+    const bh = Math.max(24, fontSize + 12);
 
     // Leader line
     ctx.strokeStyle = style.strokeColor;
@@ -93,17 +97,18 @@ export function renderAnnotationDrawing(
     ctx.arc(p0.x, p0.y, 3.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Box
-    ctx.fillStyle = hexToRgba(style.fillColor, 0.25);
-    ctx.fillRect(boxPos.x, boxPos.y - bh / 2, tw, bh);
-    ctx.fillStyle = 'rgba(30, 34, 45, 0.92)';
-    ctx.fillRect(boxPos.x, boxPos.y - bh / 2, tw, bh);
+    // Rounded callout card
+    ctx.fillStyle = 'rgba(30, 34, 45, 0.95)';
+    ctx.beginPath();
+    ctx.roundRect(boxPos.x, boxPos.y - bh / 2, tw, bh, 4);
+    ctx.fill();
     ctx.strokeStyle = style.strokeColor;
-    ctx.strokeRect(boxPos.x, boxPos.y - bh / 2, tw, bh);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
-    ctx.fillStyle = style.textColor || '#D1D4DC';
+    ctx.fillStyle = style.textColor || '#F2F2F2';
     ctx.textAlign = 'left';
-    ctx.fillText(textContent, boxPos.x + 9, boxPos.y + 4);
+    ctx.fillText(textContent, boxPos.x + 9, boxPos.y + fontSize * 0.35);
   }
 
   ctx.restore();

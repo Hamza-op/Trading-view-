@@ -37,6 +37,7 @@ export const RightSidebar: React.FC = () => {
   const blindRevealed = useTradingStore((s) => s.blindRevealed);
   const customDatasets = useTradingStore((s) => s.customDatasets);
   const serverDatasets = useTradingStore((s) => s.serverDatasets);
+  const datasetsLoading = useTradingStore((s) => s.datasetsLoading);
   const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
   const activePrices = useTradingStore((s) => s.activePrices);
   const marketDataRevision = useTradingStore((s) => s.marketDataRevision);
@@ -177,20 +178,15 @@ export const RightSidebar: React.FC = () => {
 
   if (!open) return null;
 
-  const daySpan = Math.max(1e-6, activeRow.dayHigh - activeRow.dayLow);
-  const rangePct =
-    activeRow.price != null
-      ? Math.max(0, Math.min(100, ((activeRow.price - activeRow.dayLow) / daySpan) * 100))
-      : 50;
   const isActiveUp = activeRow.change >= 0;
 
   return (
     <aside
       aria-label="Right Sidebar"
-      className="fixed md:static right-0 top-[42px] bottom-0 md:top-auto md:bottom-auto w-[280px] lg:w-[296px] shrink-0 bg-[#131722] flex flex-col select-none z-30 md:z-20 shadow-2xl md:shadow-none border-l border-[#2A2E39] md:border-l-0"
+      className="fixed md:static right-0 top-[42px] bottom-0 md:top-auto md:bottom-auto w-[280px] lg:w-[296px] shrink-0 bg-[#0F0F0F] flex flex-col select-none z-30 md:z-20 shadow-2xl md:shadow-none border-l border-[#2E2E2E] md:border-l-0"
     >
       {/* Mobile Tab Strip */}
-      <div className="flex md:hidden items-center border-b border-[#2A2E39] shrink-0 px-1">
+      <div className="flex md:hidden items-center border-b border-[#2E2E2E] shrink-0 px-1">
         {(
           [
             ['watchlist', 'Watchlist', List],
@@ -204,8 +200,8 @@ export const RightSidebar: React.FC = () => {
             onClick={() => setRightSidebarTab(id)}
             className={`flex-1 flex items-center justify-center gap-1 py-2 text-xs font-medium border-b-2 transition-colors ${
               tab === id
-                ? 'border-[#2962FF] text-[#F0F3FA]'
-                : 'border-transparent text-[#A1A7B5] hover:text-[#D1D4DC]'
+                ? 'border-[#2962FF] text-[#F2F2F2]'
+                : 'border-transparent text-[#9598A1] hover:text-[#DBDBDB]'
             }`}
           >
             <Icon className="w-3.5 h-3.5" />
@@ -216,7 +212,7 @@ export const RightSidebar: React.FC = () => {
           type="button"
           onClick={() => setRightSidebarOpen(false)}
           aria-label="Close sidebar"
-          className="p-1.5 text-[#A1A7B5] hover:text-[#D1D4DC]"
+          className="p-1.5 text-[#9598A1] hover:text-[#DBDBDB]"
         >
           <X className="w-4 h-4" />
         </button>
@@ -224,13 +220,13 @@ export const RightSidebar: React.FC = () => {
 
       {/* TAB 1: WATCHLIST + SYMBOL DETAILS */}
       {tab === 'watchlist' && (
-        <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#2A2E39] gap-[4px]">
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#2E2E2E] gap-[4px]">
           {/* Top Half: Watchlist */}
-          <div className="flex-[1.15] min-h-0 flex flex-col bg-[#131722]">
-            <div className="h-9 px-3 flex items-center justify-between border-b border-[#2A2E39]/70 shrink-0">
-              <div className="flex items-center gap-1 text-[13px] font-semibold text-[#F0F3FA]">
+          <div className="flex-[1.15] min-h-0 flex flex-col bg-[#0F0F0F]">
+            <div className="h-[38px] px-3 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-1 text-[14px] font-medium text-[#F2F2F2]">
                 <span>Watchlist</span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#A1A7B5]" />
+                <ChevronDown className="w-4 h-4 text-[#9598A1]" strokeWidth={1.5} />
               </div>
               <div className="flex items-center gap-0.5">
                 <button
@@ -242,29 +238,29 @@ export const RightSidebar: React.FC = () => {
                     }
                     setActiveModal('symbol_search');
                   }}
-                  title="Search / Switch Symbol (Ctrl+K)"
+                  title="Add / switch symbol (Ctrl+K)"
                   aria-label="Add symbol"
-                  className="w-7 h-7 rounded hover:bg-[#2A2E39] flex items-center justify-center text-[#D1D4DC] hover:text-white transition-colors"
+                  className="w-7 h-7 rounded hover:bg-[#2E2E2E] flex items-center justify-center text-[#DBDBDB] hover:text-[#F2F2F2] transition-colors"
                 >
-                  <Plus className="w-4 h-4" strokeWidth={1.75} />
+                  <Plus className="w-[18px] h-[18px]" strokeWidth={1.5} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveModal('data_manager')}
-                  title="Real SQLite Market Data Manager"
+                  title="Market data"
                   aria-label="Market Database"
-                  className="w-7 h-7 rounded hover:bg-[#2A2E39] flex items-center justify-center text-[#D1D4DC] hover:text-white transition-colors"
+                  className="w-7 h-7 rounded hover:bg-[#2E2E2E] flex items-center justify-center text-[#DBDBDB] hover:text-[#F2F2F2] transition-colors"
                 >
-                  <Database className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <Database className="w-4 h-4" strokeWidth={1.5} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveModal('settings')}
-                  title="Watchlist & Chart Settings"
+                  title="Settings"
                   aria-label="Watchlist settings"
-                  className="w-7 h-7 rounded hover:bg-[#2A2E39] flex items-center justify-center text-[#D1D4DC] hover:text-white transition-colors"
+                  className="w-7 h-7 rounded hover:bg-[#2E2E2E] flex items-center justify-center text-[#DBDBDB] hover:text-[#F2F2F2] transition-colors"
                 >
-                  <Settings className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <Settings className="w-4 h-4" strokeWidth={1.5} />
                 </button>
               </div>
             </div>
@@ -272,18 +268,18 @@ export const RightSidebar: React.FC = () => {
             {isBlindHidden ? (
               <div
                 data-testid="watchlist-blind-mask"
-                className="flex-1 flex flex-col items-center justify-center text-center px-5 py-6 text-[#A1A7B5]"
+                className="flex-1 flex flex-col items-center justify-center text-center px-5 py-6 text-[#9598A1]"
               >
-                <EyeOff className="w-5 h-5 text-[#F59E0B] mb-2" />
-                <div className="text-[12px] font-semibold text-[#F59E0B]">Watchlist Hidden</div>
-                <div className="text-[11px] mt-1 leading-relaxed">
-                  Blind Mode masks all instruments and prices until you click Reveal.
+                <EyeOff className="w-5 h-5 text-[#F7A600] mb-2" strokeWidth={1.5} />
+                <div className="text-[13px] font-medium text-[#F7A600]">Watchlist hidden</div>
+                <div className="text-[12px] mt-1 leading-relaxed">
+                  Blind Mode masks instruments and prices until you click Reveal.
                 </div>
               </div>
             ) : (
               <>
                 {/* 4-Column Header */}
-                <div className="grid grid-cols-[1fr_68px_50px_52px] gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#A1A7B5] border-b border-[#2A2E39]/70 shrink-0">
+                <div className="grid grid-cols-[minmax(88px,1fr)_64px_50px_48px] gap-1 px-2.5 py-1.5 text-[12px] text-[#9598A1] border-b border-[#2E2E2E] shrink-0">
                   <span>Symbol</span>
                   <span className="text-right">Last</span>
                   <span className="text-right">Chg</span>
@@ -301,132 +297,134 @@ export const RightSidebar: React.FC = () => {
                           onClick={() =>
                             setSectionCollapsed((prev) => ({ ...prev, [section]: !prev[section] }))
                           }
-                      className="w-full flex items-center gap-1 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#A1A7B5] hover:text-[#D1D4DC] hover:bg-[#1E222D]/60 transition-colors"
-                    >
-                      {isCollapsed ? (
-                        <ChevronRight className="w-3 h-3" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" />
-                      )}
-                      <span>{section}</span>
-                    </button>
+                          className="w-full flex items-center gap-1 px-2.5 h-[28px] text-[12px] text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#1E1E1E] transition-colors"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          )}
+                          <span>{section}</span>
+                        </button>
 
-                    {!isCollapsed &&
-                      rows.map(({ inst, hasData, status, price, change, changePct }) => {
-                        const isSelected = !isBlindHidden && activePane.symbol === inst.id;
-                        const isUp = change >= 0;
-                        const chgText = `${isUp ? '+' : ''}${change.toFixed(
-                          inst.decimals > 2 ? Math.min(4, inst.decimals) : 2
-                        )}`;
-                        return (
-                          <button
-                            key={inst.id}
-                            type="button"
-                            onClick={() => {
-                              if (isBlindHidden) {
-                                showToast('Blind Mode active — click Reveal to switch symbols');
-                                return;
-                              }
-                              setPaneSymbol(activePane.id, inst.id);
-                            }}
-                            className={`w-full grid grid-cols-[1fr_68px_50px_52px] items-center gap-1 px-2.5 h-[30px] text-left transition-colors ${
-                              isSelected
-                                ? 'bg-[#2962FF]/18 text-white'
-                                : 'hover:bg-[#1E222D] text-[#D1D4DC]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <SymbolBadge symbol={inst.id} size="xs" />
-                              <span className="text-[12px] font-semibold truncate">{inst.ticker}</span>
-                            </div>
-                            {hasData && price != null ? (
-                              <>
-                                <span className="text-right font-mono text-[11px] tabular-nums text-[#F0F3FA]">
-                                  {formatPrice(price, inst.id)}
-                                </span>
-                                <span
-                                  className={`text-right font-mono text-[11px] tabular-nums ${
-                                    isUp ? 'text-[#26A69A]' : 'text-[#EF5350]'
-                                  }`}
-                                >
-                                  {chgText}
-                                </span>
-                                <span
-                                  className={`text-right font-mono text-[11px] tabular-nums ${
-                                    isUp ? 'text-[#26A69A]' : 'text-[#EF5350]'
-                                  }`}
-                                >
-                                  {isUp ? '+' : ''}
-                                  {changePct.toFixed(2)}%
-                                </span>
-                              </>
-                            ) : status === 'real' ? (
-                              <span className="col-span-3 text-right font-mono text-[10px] text-[#26A69A]">
-                                Synced · click to load
-                              </span>
-                            ) : (
-                              <span className="col-span-3 text-right font-mono text-[10px] text-[#A1A7B5]">
-                                Not synced
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                  </div>
-                );
-              })}
-            </div>
+                        {!isCollapsed &&
+                          rows.map(({ inst, hasData, status, price, change, changePct }) => {
+                            const isSelected = !isBlindHidden && activePane.symbol === inst.id;
+                            const isUp = change >= 0;
+                            const chgText = `${isUp ? '+' : ''}${change.toFixed(
+                              inst.decimals > 2 ? Math.min(4, inst.decimals) : 2
+                            )}`;
+                            return (
+                              <button
+                                key={inst.id}
+                                type="button"
+                                onClick={() => {
+                                  if (isBlindHidden) {
+                                    showToast('Blind Mode active — click Reveal to switch symbols');
+                                    return;
+                                  }
+                                  setPaneSymbol(activePane.id, inst.id);
+                                }}
+                                className={`w-full grid grid-cols-[minmax(88px,1fr)_64px_50px_48px] items-center gap-1 px-2.5 h-[32px] text-left transition-colors ${
+                                  isSelected
+                                    ? 'bg-[#142E61] text-[#F2F2F2]'
+                                    : 'hover:bg-[#2E2E2E]/70 text-[#DBDBDB]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <SymbolBadge symbol={inst.id} size="xs" />
+                                  <span className="text-[12.5px] font-medium truncate">
+                                    {inst.ticker.replace('/', '')}
+                                  </span>
+                                </div>
+                                {hasData && price != null ? (
+                                  <>
+                                    <span className="text-right text-[12.5px] tabular-nums text-[#DBDBDB]">
+                                      {formatPrice(price, inst.id)}
+                                    </span>
+                                    <span
+                                      className={`text-right text-[12px] tabular-nums ${
+                                        isUp ? 'text-[#089981]' : 'text-[#F23645]'
+                                      }`}
+                                    >
+                                      {chgText}
+                                    </span>
+                                    <span
+                                      className={`text-right text-[12px] tabular-nums ${
+                                        isUp ? 'text-[#089981]' : 'text-[#F23645]'
+                                      }`}
+                                    >
+                                      {isUp ? '+' : ''}
+                                      {changePct.toFixed(2)}%
+                                    </span>
+                                  </>
+                                ) : status === 'real' ? (
+                                  <span className="col-span-3 text-right text-[12px] text-[#9598A1]">
+                                    —
+                                  </span>
+                                ) : datasetsLoading ? (
+                                  <span className="col-span-3 text-right text-[12px] text-[#787B86]">
+                                    —
+                                  </span>
+                                ) : (
+                                  <span className="col-span-3 text-right text-[12px] text-[#9598A1]">
+                                    Not synced
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    );
+                  })}
+                </div>
               </>
             )}
           </div>
 
-          {/* Bottom Half: Symbol Details Card */}
-          <div className="flex-[0.95] min-h-0 overflow-y-auto bg-[#131722] p-3 flex flex-col gap-3">
+          {/* Bottom Half: TradingView Symbol Details Widget */}
+          <div className="flex-[0.95] min-h-0 overflow-y-auto bg-[#0F0F0F] px-3.5 py-3 flex flex-col gap-3">
             {isBlindHidden ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center gap-2 p-3">
-                <EyeOff className="w-6 h-6 text-[#F59E0B]" />
-                <div className="text-xs font-semibold text-[#F59E0B]">Instrument: Hidden</div>
-                <p className="text-[11px] text-[#A1A7B5]">
-                  Blind Mode masks symbol identity and date metadata until you click Reveal on the Replay bar.
+                <EyeOff className="w-5 h-5 text-[#F7A600]" strokeWidth={1.5} />
+                <div className="text-[13px] font-medium text-[#F7A600]">Symbol hidden</div>
+                <p className="text-[12px] text-[#9598A1]">
+                  Blind Mode masks symbol identity and date metadata until you click Reveal.
                 </p>
               </div>
             ) : (
               <>
                 {/* Header Row */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <SymbolBadge symbol={activePane.symbol} size="md" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[14px] font-bold text-[#F0F3FA] truncate">
-                          {getDisplayTicker(activePane.symbol, activePane.invertJpyUsd)}
-                        </span>
-                        <span className="text-[10px] font-medium text-[#A1A7B5]">{activeSpec.exchange}</span>
-                      </div>
-                      <div className="text-[11px] text-[#A1A7B5] truncate">
-                        {activeSpec.displayName} · {activeSpec.assetClass}
-                      </div>
+                <div className="flex items-start gap-2.5">
+                  <SymbolBadge symbol={activePane.symbol} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-[16px] font-semibold text-[#F2F2F2] truncate leading-tight">
+                        {getDisplayTicker(activePane.symbol, activePane.invertJpyUsd).replace('/', '')}
+                      </span>
+                      <span className="text-[12px] text-[#9598A1]">{activeSpec.exchange}</span>
+                    </div>
+                    <div className="text-[12px] text-[#9598A1] truncate mt-0.5">
+                      {activeSpec.displayName}
                     </div>
                   </div>
                 </div>
 
-                <ProvenanceBadge symbol={activePane.symbol} />
-
-                {/* Hero Price + Change */}
+                {/* Hero Price + Change + Status */}
                 <div>
                   {activeRow.price != null ? (
                     <>
                       <div className="flex items-baseline gap-1.5 flex-wrap">
-                        <span className="text-[24px] font-bold font-mono tabular-nums text-[#F0F3FA] leading-none tracking-tight">
+                        <span className="text-[28px] font-semibold tabular-nums text-[#F2F2F2] leading-none">
                           {formatPrice(activeRow.price, activePane.symbol, activePane.invertJpyUsd)}
                         </span>
-                        <span className="text-[11px] font-medium text-[#A1A7B5]">
+                        <span className="text-[12px] text-[#9598A1]">
                           {activePane.symbol === 'USDJPY' && !activePane.invertJpyUsd ? 'JPY' : 'USD'}
                         </span>
                       </div>
                       <div
-                        className={`flex items-center gap-2 mt-1 font-mono text-[12px] font-medium tabular-nums ${
-                          isActiveUp ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                        className={`flex items-center gap-2 mt-1.5 text-[14px] font-medium tabular-nums ${
+                          isActiveUp ? 'text-[#089981]' : 'text-[#F23645]'
                         }`}
                       >
                         <span>
@@ -434,59 +432,58 @@ export const RightSidebar: React.FC = () => {
                           {activeRow.change.toFixed(activeSpec.decimals > 2 ? 4 : 2)}
                         </span>
                         <span>
-                          ({isActiveUp ? '+' : ''}
-                          {activeRow.changePct.toFixed(2)}%)
+                          {isActiveUp ? '+' : ''}
+                          {activeRow.changePct.toFixed(2)}%
                         </span>
+                      </div>
+                      <div className="mt-1.5">
+                        <ProvenanceBadge symbol={activePane.symbol} />
                       </div>
                     </>
                   ) : (
-                    <div className="text-xs text-[#A1A7B5] py-1">
-                      No local dataset loaded. Open Data Manager to sync or import CSV.
+                    <div className="text-[13px] text-[#9598A1] py-1">
+                      {datasetsLoading
+                        ? 'Connecting to live market feed…'
+                        : 'No local dataset loaded. Open Data Manager to sync or import CSV.'}
                     </div>
                   )}
                 </div>
 
-                {/* Session Range Visual Bar */}
-                {activeRow.price != null && (
-                  <div className="space-y-1.5 pt-1 border-t border-[#2A2E39]/70">
-                    <div className="text-[11px] font-semibold text-[#D1D4DC]">Recent Range</div>
-                    <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[#D1D4DC]">
-                      <span>{formatPrice(activeRow.dayLow, activePane.symbol, activePane.invertJpyUsd)}</span>
-                      <span>{formatPrice(activeRow.dayHigh, activePane.symbol, activePane.invertJpyUsd)}</span>
+                {/* Key Stats (TradingView clean 2-column table) */}
+                <div className="pt-2.5 border-t border-[#2E2E2E] space-y-2">
+                  <div className="text-[13px] font-semibold text-[#F2F2F2]">Key stats</div>
+                  <div className="divide-y divide-[#2E2E2E]/60 text-[13px]">
+                    {activeRow.price != null && (
+                      <div className="flex items-center justify-between py-1.5">
+                        <span className="text-[#9598A1]">Day&apos;s range</span>
+                        <span className="tabular-nums text-[#DBDBDB]">
+                          {formatPrice(activeRow.dayLow, activePane.symbol, activePane.invertJpyUsd)} —{' '}
+                          {formatPrice(activeRow.dayHigh, activePane.symbol, activePane.invertJpyUsd)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#9598A1]">Contract size</span>
+                      <span className="tabular-nums text-[#DBDBDB]">
+                        {activeSpec.contractSize.toLocaleString()}
+                      </span>
                     </div>
-                    <div className="relative h-1.5 rounded-full bg-[#2A2E39]">
-                      <div
-                        style={{ width: `${rangePct}%` }}
-                        className="h-full rounded-full bg-[#2962FF]/70"
-                      />
-                      <span
-                        style={{ left: `calc(${rangePct}% - 4px)` }}
-                        className="absolute top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#F0F3FA] border border-[#131722]"
-                      />
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#9598A1]">Pip size</span>
+                      <span className="tabular-nums text-[#DBDBDB]">{activeSpec.pipSize}</span>
                     </div>
-                  </div>
-                )}
-
-                {/* Key Contract Specs */}
-                <div className="space-y-1.5 pt-1 border-t border-[#2A2E39]/70">
-                  <div className="text-[11px] font-semibold text-[#D1D4DC]">Key Specs</div>
-                  <div className="grid grid-cols-2 gap-y-1.5 gap-x-2 text-[11px]">
-                    <span className="text-[#A1A7B5]">Contract size</span>
-                    <span className="text-right font-mono tabular-nums text-[#D1D4DC]">
-                      {activeSpec.contractSize.toLocaleString()}
-                    </span>
-                    <span className="text-[#A1A7B5]">Pip size</span>
-                    <span className="text-right font-mono tabular-nums text-[#D1D4DC]">
-                      {activeSpec.pipSize}
-                    </span>
-                    <span className="text-[#A1A7B5]">Spread</span>
-                    <span className="text-right font-mono tabular-nums text-[#D1D4DC]">
-                      {frictions[activePane.symbol].spreadPips} pips
-                    </span>
-                    <span className="text-[#A1A7B5]">Commission</span>
-                    <span className="text-right font-mono tabular-nums text-[#D1D4DC]">
-                      ${frictions[activePane.symbol].commissionPerLot}/lot RT
-                    </span>
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#9598A1]">Spread</span>
+                      <span className="tabular-nums text-[#DBDBDB]">
+                        {frictions[activePane.symbol].spreadPips} pips
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#9598A1]">Commission</span>
+                      <span className="tabular-nums text-[#DBDBDB]">
+                        ${frictions[activePane.symbol].commissionPerLot}/lot
+                      </span>
+                    </div>
                   </div>
                 </div>
               </>
@@ -498,10 +495,10 @@ export const RightSidebar: React.FC = () => {
       {/* TAB 2: OBJECT TREE */}
       {tab === 'object_tree' && (
         <div className="flex-1 flex flex-col min-h-0">
-          <div className="h-9 px-3 flex items-center justify-between border-b border-[#2A2E39]/70 shrink-0">
-            <span className="text-[13px] font-semibold text-[#F0F3FA]">Object Tree</span>
+          <div className="h-9 px-3 flex items-center justify-between border-b border-[#2E2E2E]/70 shrink-0">
+            <span className="text-[13px] font-semibold text-[#F2F2F2]">Object Tree</span>
             <div className="flex items-center gap-2">
-              <span className="text-[11px] text-[#A1A7B5] font-mono">
+              <span className="text-[11px] text-[#9598A1] font-mono">
                 {indicators.length + symbolDrawings.length} items
               </span>
               {symbolDrawings.length > 0 && (
@@ -516,7 +513,7 @@ export const RightSidebar: React.FC = () => {
                       onConfirm: () => removeAllDrawings(activePane.symbol),
                     })
                   }
-                  className="text-[10px] text-[#EF5350] hover:underline"
+                  className="text-[10px] text-[#F23645] hover:underline"
                 >
                   Clear
                 </button>
@@ -526,31 +523,31 @@ export const RightSidebar: React.FC = () => {
           <div className="flex-1 overflow-y-auto p-2 space-y-3 text-xs">
             {/* Indicators Layer Group */}
             <div>
-              <div className="px-1.5 py-1 text-[11px] font-semibold text-[#A1A7B5] flex items-center justify-between">
+              <div className="px-1.5 py-1 text-[11px] font-semibold text-[#9598A1] flex items-center justify-between">
                 <span>Indicators ({indicators.length})</span>
               </div>
               {indicators.length === 0 ? (
-                <div className="px-2 py-2 text-[11px] text-[#A1A7B5]">No active indicators</div>
+                <div className="px-2 py-2 text-[11px] text-[#9598A1]">No active indicators</div>
               ) : (
                 <div className="space-y-0.5">
                   {indicators.map((ind) => (
                     <div
                       key={ind.id}
-                      className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-[#1E222D] group"
+                      className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-[#1E1E1E] group"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: Object.values(ind.colors)[0] || '#2962FF' }}
                         />
-                        <span className="truncate text-[#D1D4DC]">{ind.name}</span>
+                        <span className="truncate text-[#DBDBDB]">{ind.name}</span>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => toggleIndicatorVisibility(ind.id)}
                           aria-label={`Toggle ${ind.name} visibility`}
-                          className="p-1 text-[#A1A7B5] hover:text-[#D1D4DC]"
+                          className="p-1 text-[#9598A1] hover:text-[#DBDBDB]"
                         >
                           {ind.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                         </button>
@@ -558,7 +555,7 @@ export const RightSidebar: React.FC = () => {
                           type="button"
                           onClick={() => removeIndicator(ind.id)}
                           aria-label={`Remove ${ind.name}`}
-                          className="p-1 text-[#A1A7B5] hover:text-[#EF5350]"
+                          className="p-1 text-[#9598A1] hover:text-[#F23645]"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -569,16 +566,16 @@ export const RightSidebar: React.FC = () => {
               )}
             </div>
 
-            <div className="border-t border-[#2A2E39]" />
+            <div className="border-t border-[#2E2E2E]" />
 
             {/* Drawings Layer Hierarchy */}
             <div>
-              <div className="px-1.5 py-1 text-[11px] font-semibold text-[#A1A7B5]">
+              <div className="px-1.5 py-1 text-[11px] font-semibold text-[#9598A1]">
                 Drawings ({symbolDrawings.length})
               </div>
 
               {symbolDrawings.length === 0 ? (
-                <div className="px-2 py-3 text-[11px] text-[#A1A7B5]">
+                <div className="px-2 py-3 text-[11px] text-[#9598A1]">
                   Select any tool on the left toolbar and draw on the chart. Drawings are scoped to the active replay session.
                 </div>
               ) : (
@@ -591,12 +588,12 @@ export const RightSidebar: React.FC = () => {
                         onClick={() =>
                           setFoldersCollapsed((prev) => ({ ...prev, [folderName]: !prev[folderName] }))
                         }
-                        className="w-full flex items-center gap-1.5 px-1.5 py-1 text-[11px] font-medium text-[#D1D4DC] hover:bg-[#1E222D] rounded"
+                        className="w-full flex items-center gap-1.5 px-1.5 py-1 text-[11px] font-medium text-[#DBDBDB] hover:bg-[#1E1E1E] rounded"
                       >
                         {collapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                        <Folder className="w-3.5 h-3.5 text-[#A1A7B5]" />
+                        <Folder className="w-3.5 h-3.5 text-[#9598A1]" />
                         <span className="truncate">{folderName}</span>
-                        <span className="ml-auto text-[10px] text-[#A1A7B5]">{list.length}</span>
+                        <span className="ml-auto text-[10px] text-[#9598A1]">{list.length}</span>
                       </button>
 
                       {!collapsed && (
@@ -607,7 +604,7 @@ export const RightSidebar: React.FC = () => {
                               <div
                                 key={drw.id}
                                 className={`flex items-center justify-between px-1.5 py-1 rounded ${
-                                  selected ? 'bg-[#2962FF]/20 text-white' : 'hover:bg-[#1E222D] text-[#D1D4DC]'
+                                  selected ? 'bg-[#2962FF]/20 text-white' : 'hover:bg-[#1E1E1E] text-[#DBDBDB]'
                                 }`}
                               >
                                 {renamingId === drw.id ? (
@@ -626,7 +623,7 @@ export const RightSidebar: React.FC = () => {
                                         setRenamingId(null);
                                       }
                                     }}
-                                    className="flex-1 bg-[#131722] border border-[#2962FF] rounded px-1 py-0.5 text-[11px]"
+                                    className="flex-1 bg-[#0F0F0F] border border-[#2962FF] rounded px-1 py-0.5 text-[11px]"
                                   />
                                 ) : (
                                   <button
@@ -647,7 +644,7 @@ export const RightSidebar: React.FC = () => {
                                     type="button"
                                     onClick={() => reorderDrawing(drw.id, 'up')}
                                     aria-label={`Move ${drw.name} up`}
-                                    className="p-0.5 text-[#A1A7B5] hover:text-[#D1D4DC]"
+                                    className="p-0.5 text-[#9598A1] hover:text-[#DBDBDB]"
                                   >
                                     <ArrowUp className="w-3 h-3" />
                                   </button>
@@ -655,7 +652,7 @@ export const RightSidebar: React.FC = () => {
                                     type="button"
                                     onClick={() => reorderDrawing(drw.id, 'down')}
                                     aria-label={`Move ${drw.name} down`}
-                                    className="p-0.5 text-[#A1A7B5] hover:text-[#D1D4DC]"
+                                    className="p-0.5 text-[#9598A1] hover:text-[#DBDBDB]"
                                   >
                                     <ArrowDown className="w-3 h-3" />
                                   </button>
@@ -666,7 +663,7 @@ export const RightSidebar: React.FC = () => {
                                       setRenameDraft(drw.name);
                                     }}
                                     aria-label={`Rename ${drw.name}`}
-                                    className="p-0.5 text-[#A1A7B5] hover:text-[#D1D4DC]"
+                                    className="p-0.5 text-[#9598A1] hover:text-[#DBDBDB]"
                                   >
                                     <Pencil className="w-3 h-3" />
                                   </button>
@@ -674,7 +671,7 @@ export const RightSidebar: React.FC = () => {
                                     type="button"
                                     onClick={() => updateDrawing(drw.id, { locked: !drw.locked })}
                                     aria-label={`Lock ${drw.name}`}
-                                    className="p-0.5 text-[#A1A7B5] hover:text-[#D1D4DC]"
+                                    className="p-0.5 text-[#9598A1] hover:text-[#DBDBDB]"
                                   >
                                     {drw.locked ? <Lock className="w-3 h-3 text-[#2962FF]" /> : <Unlock className="w-3 h-3" />}
                                   </button>
@@ -682,7 +679,7 @@ export const RightSidebar: React.FC = () => {
                                     type="button"
                                     onClick={() => updateDrawing(drw.id, { visible: !drw.visible })}
                                     aria-label={`Toggle ${drw.name} visibility`}
-                                    className="p-0.5 text-[#A1A7B5] hover:text-[#D1D4DC]"
+                                    className="p-0.5 text-[#9598A1] hover:text-[#DBDBDB]"
                                   >
                                     {drw.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                                   </button>
@@ -690,7 +687,7 @@ export const RightSidebar: React.FC = () => {
                                     type="button"
                                     onClick={() => deleteDrawing(drw.id)}
                                     aria-label={`Delete ${drw.name}`}
-                                    className="p-0.5 text-[#A1A7B5] hover:text-[#EF5350]"
+                                    className="p-0.5 text-[#9598A1] hover:text-[#F23645]"
                                   >
                                     <Trash2 className="w-3 h-3" />
                                   </button>
@@ -712,74 +709,74 @@ export const RightSidebar: React.FC = () => {
       {/* TAB 3: DATA WINDOW */}
       {tab === 'data_window' && (
         <div className="flex-1 flex flex-col min-h-0">
-          <div className="h-9 px-3 flex items-center justify-between border-b border-[#2A2E39]/70 shrink-0">
-            <span className="text-[13px] font-semibold text-[#F0F3FA]">Data Window</span>
-            <span className="text-[11px] font-mono text-[#A1A7B5]">
+          <div className="h-9 px-3 flex items-center justify-between border-b border-[#2E2E2E]/70 shrink-0">
+            <span className="text-[13px] font-semibold text-[#F2F2F2]">Data Window</span>
+            <span className="text-[11px] font-mono text-[#9598A1]">
               {isBlindHidden ? 'HIDDEN' : activeSpec.ticker} · {activePane.timeframe}
             </span>
           </div>
           <div className="flex-1 overflow-y-auto p-3 text-xs space-y-3">
             <div>
-              <div className="text-[11px] font-semibold text-[#A1A7B5] mb-1.5">
+              <div className="text-[11px] font-semibold text-[#9598A1] mb-1.5">
                 Crosshair OHLCV Readout
               </div>
               {crosshair.candle ? (
                 <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
                   {!isBlindHidden && (
                     <div className="flex justify-between">
-                      <span className="text-[#A1A7B5]">Time</span>
-                      <span className="text-[#D1D4DC]">
+                      <span className="text-[#9598A1]">Time</span>
+                      <span className="text-[#DBDBDB]">
                         {formatTimestampInTz(crosshair.candle.time, timezone)}
                       </span>
                     </div>
                   )}
                   <div className="flex justify-between">
-                    <span className="text-[#A1A7B5]">Open</span>
-                    <span className="text-[#D1D4DC]">
+                    <span className="text-[#9598A1]">Open</span>
+                    <span className="text-[#DBDBDB]">
                       {formatPrice(crosshair.candle.open, activePane.symbol, activePane.invertJpyUsd)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#A1A7B5]">High</span>
-                    <span className="text-[#26A69A]">
+                    <span className="text-[#9598A1]">High</span>
+                    <span className="text-[#089981]">
                       {formatPrice(crosshair.candle.high, activePane.symbol, activePane.invertJpyUsd)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#A1A7B5]">Low</span>
-                    <span className="text-[#EF5350]">
+                    <span className="text-[#9598A1]">Low</span>
+                    <span className="text-[#F23645]">
                       {formatPrice(crosshair.candle.low, activePane.symbol, activePane.invertJpyUsd)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#A1A7B5]">Close</span>
-                    <span className="text-[#D1D4DC]">
+                    <span className="text-[#9598A1]">Close</span>
+                    <span className="text-[#DBDBDB]">
                       {formatPrice(crosshair.candle.close, activePane.symbol, activePane.invertJpyUsd)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#A1A7B5]">Volume</span>
-                    <span className="text-[#D1D4DC]">
+                    <span className="text-[#9598A1]">Volume</span>
+                    <span className="text-[#DBDBDB]">
                       {crosshair.candle.volume.toLocaleString()}
                     </span>
                   </div>
                 </div>
               ) : (
-                <div className="text-[11px] text-[#A1A7B5]">
+                <div className="text-[11px] text-[#9598A1]">
                   Hover over any candle on the chart to inspect exact OHLCV values.
                 </div>
               )}
             </div>
 
-            <div className="border-t border-[#2A2E39] pt-2">
-              <div className="text-[11px] font-semibold text-[#A1A7B5] mb-1.5">Active Indicators</div>
+            <div className="border-t border-[#2E2E2E] pt-2">
+              <div className="text-[11px] font-semibold text-[#9598A1] mb-1.5">Active Indicators</div>
               <div className="space-y-1 text-[11px]">
                 {indicators
                   .filter((i) => i.visible)
                   .map((i) => (
                     <div key={i.id} className="flex justify-between">
-                      <span className="text-[#A1A7B5]">{i.name}</span>
-                      <span className="font-mono text-[#D1D4DC]">
+                      <span className="text-[#9598A1]">{i.name}</span>
+                      <span className="font-mono text-[#DBDBDB]">
                         {Object.values(i.params).join(', ')}
                       </span>
                     </div>

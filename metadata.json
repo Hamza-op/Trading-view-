@@ -1,6 +1,6 @@
 {
-  "name": "QuantReplay",
-  "description": "Institutional chart backtesting, Bar Replay, multi-timeframe analysis, and automated strategy testing platform.",
+  "name": "Remix QuantBacktest Pro",
+  "description": "A high-performance, dark-themed charting platform for manual and automated strategy backtesting with advanced multi-asset data analysis tools.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

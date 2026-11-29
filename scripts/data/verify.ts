@@ -1,11 +1,11 @@
 import fs from 'fs';
 import {
   ALL_SYMBOLS,
-  DatasetRow,
+  type DatasetRow,
   MARKET_DB_PATH,
   SYMBOL_SOURCES,
   openMarketDb,
-} from './db';
+} from './db.ts';
 
 export interface VerifySymbolReport {
   symbol: string;

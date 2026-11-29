@@ -1,38 +1,22 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Brush,
   ChevronRight,
-  Crosshair,
   Eye,
   EyeOff,
-  GitFork,
   Link2,
   Lock,
   Magnet,
   Pencil,
   Ruler,
-  SlidersHorizontal,
   Star,
-  Target,
   Trash2,
-  TrendingUp,
-  Type,
   Unlock,
   ZoomIn,
 } from 'lucide-react';
 import { DrawingCategory, DrawingToolId } from '../data/types';
-import { DRAWING_GROUPS } from '../drawings/catalog';
+import { ALL_DRAWING_TOOLS, DRAWING_GROUPS } from '../drawings/catalog';
 import { useTradingStore } from '../store/useTradingStore';
-
-const CATEGORY_ICONS: Record<DrawingCategory, React.ReactNode> = {
-  cursors: <Crosshair className="w-4 h-4" />,
-  trend: <TrendingUp className="w-4 h-4" />,
-  fib: <SlidersHorizontal className="w-4 h-4" />,
-  patterns: <GitFork className="w-4 h-4" />,
-  forecasting: <Target className="w-4 h-4" />,
-  shapes: <Brush className="w-4 h-4" />,
-  annotations: <Type className="w-4 h-4" />,
-};
+import { DrawingToolIcon } from './DrawingToolIcon';
 
 export const LeftDrawingToolbar: React.FC = () => {
   const activeTool = useTradingStore((s) => s.activeTool);
@@ -57,7 +41,6 @@ export const LeftDrawingToolbar: React.FC = () => {
   const removeAllDrawings = useTradingStore((s) => s.removeAllDrawings);
   const removeAllIndicators = useTradingStore((s) => s.removeAllIndicators);
 
-  // Track last used tool per category so clicking main icon activates it immediately
   const [lastToolByCat, setLastToolByCat] = useState<Record<DrawingCategory, DrawingToolId>>({
     cursors: 'crosshair',
     trend: 'trend_line',
@@ -67,6 +50,15 @@ export const LeftDrawingToolbar: React.FC = () => {
     shapes: 'rectangle',
     annotations: 'text',
   });
+
+  useEffect(() => {
+    const def = ALL_DRAWING_TOOLS[activeTool];
+    if (def && def.id !== 'measure' && def.id !== 'zoom_in') {
+      setLastToolByCat((prev) =>
+        prev[def.category] === def.id ? prev : { ...prev, [def.category]: def.id }
+      );
+    }
+  }, [activeTool]);
 
   const [openFlyout, setOpenFlyout] = useState<DrawingCategory | 'visibility' | 'trash' | null>(null);
   const [flyoutTop, setFlyoutTop] = useState(50);
@@ -90,17 +82,24 @@ export const LeftDrawingToolbar: React.FC = () => {
 
   const openMenuAt = (key: DrawingCategory | 'visibility' | 'trash', e: React.MouseEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setFlyoutTop(Math.min(window.innerHeight - 300, Math.max(46, rect.top)));
+    setFlyoutTop(Math.min(window.innerHeight - 320, Math.max(46, rect.top)));
     setOpenFlyout((prev) => (prev === key ? null : key));
   };
 
   const anyHidden = hideDrawings || hideIndicators || hidePositions;
 
+  const toolBtn = (active: boolean) =>
+    `w-[38px] h-[38px] rounded flex items-center justify-center shrink-0 transition-colors ${
+      active
+        ? 'text-[#2962FF] bg-[#2E2E2E]/75'
+        : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
+    }`;
+
   return (
     <aside
       ref={barRef}
       aria-label="Drawing Tools"
-      className="w-[42px] sm:w-[48px] shrink-0 bg-[#131722] flex flex-col items-center py-1.5 gap-1 select-none z-20 overflow-y-auto no-scrollbar"
+      className="w-[46px] sm:w-[52px] shrink-0 bg-[#0F0F0F] flex flex-col items-center py-1.5 gap-0.5 select-none z-20 overflow-y-auto no-scrollbar"
     >
       {/* Categories 1–7 */}
       {DRAWING_GROUPS.map((group) => {
@@ -109,85 +108,74 @@ export const LeftDrawingToolbar: React.FC = () => {
         const currentDef = group.tools.find((t) => t.id === currentToolId) ?? group.tools[0];
 
         return (
-          <div key={group.category} className="relative group/cat w-full flex items-center justify-center px-1">
+          <div key={group.category} className="relative group/cat w-full flex items-center justify-center">
             <button
               type="button"
               onClick={() => setActiveTool(currentDef.id)}
-              title={`${group.label}: ${currentDef.label}`}
+              title={`${currentDef.label}${currentDef.shortcut ? ` (${currentDef.shortcut})` : ''}`}
               aria-label={group.label}
-              className={`w-9 h-9 rounded-md flex items-center justify-center transition-colors ${
-                isGroupActive
-                  ? 'text-[#2962FF] bg-[#2962FF]/15'
-                  : 'text-[#D1D4DC] hover:bg-[#2A2E39] hover:text-white'
-              }`}
+              className={toolBtn(isGroupActive)}
             >
-              {CATEGORY_ICONS[group.category]}
+              <DrawingToolIcon tool={currentDef.id} className="w-[19px] h-[19px]" />
             </button>
             <button
               type="button"
               onClick={(e) => openMenuAt(group.category, e)}
               aria-label={`Open ${group.label} menu`}
-              className="absolute right-0.5 top-1/2 -translate-y-1/2 w-2.5 h-6 flex items-center justify-center text-[#787B86] opacity-70 group-hover/cat:opacity-100 hover:text-[#F0F3FA] transition-opacity"
+              className={`absolute right-0 top-1/2 -translate-y-1/2 w-3 h-9 flex items-center justify-center rounded-l text-[#9598A1] hover:bg-[#2E2E2E] hover:text-[#F2F2F2] transition-opacity ${
+                openFlyout === group.category ? 'opacity-100 bg-[#2E2E2E]' : 'opacity-0 group-hover/cat:opacity-100'
+              }`}
             >
-              <ChevronRight className="w-2.5 h-2.5" />
+              <ChevronRight className="w-2.5 h-2.5" strokeWidth={2} />
             </button>
           </div>
         );
       })}
 
-      <div className="w-6 h-px bg-[#2A2E39] my-1 shrink-0" />
+      <div className="w-6 h-px bg-[#2E2E2E] my-1.5 shrink-0" />
 
-      {/* Category 8: Utilities */}
-      {/* Measure (Ruler) */}
+      {/* Measure */}
       <button
         type="button"
-        onClick={() => setActiveTool('measure')}
-        title="Measure / Ruler (Shift+Click)"
+        onClick={() => setActiveTool(activeTool === 'measure' ? 'crosshair' : 'measure')}
+        title="Measure (Shift+Click)"
         aria-label="Measure Ruler"
-        className={`w-8 h-8 rounded flex items-center justify-center shrink-0 transition-colors ${
-          activeTool === 'measure'
-            ? 'bg-[#2962FF]/20 text-[#2962FF]'
-            : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-        }`}
+        className={toolBtn(activeTool === 'measure')}
       >
-        <Ruler className="w-4 h-4" />
+        <Ruler className="w-[19px] h-[19px]" strokeWidth={1.5} />
       </button>
 
       {/* Zoom In */}
       <button
         type="button"
-        onClick={() => setActiveTool('zoom_in')}
+        onClick={() => setActiveTool(activeTool === 'zoom_in' ? 'crosshair' : 'zoom_in')}
         title="Zoom In"
         aria-label="Zoom In"
-        className={`w-8 h-8 rounded flex items-center justify-center shrink-0 transition-colors ${
-          activeTool === 'zoom_in'
-            ? 'bg-[#2962FF]/20 text-[#2962FF]'
-            : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-        }`}
+        className={toolBtn(activeTool === 'zoom_in')}
       >
-        <ZoomIn className="w-4 h-4" />
+        <ZoomIn className="w-[19px] h-[19px]" strokeWidth={1.5} />
       </button>
 
-      <div className="w-6 h-px bg-[#2A2E39] my-1 shrink-0" />
+      <div className="w-6 h-px bg-[#2E2E2E] my-1.5 shrink-0" />
 
-      {/* Magnet Mode (Off / Weak / Strong) */}
+      {/* Magnet Mode */}
       <button
         type="button"
         onClick={cycleMagnetMode}
-        title={`Magnet Mode: ${magnetMode.toUpperCase()} (Click to cycle Off / Weak / Strong)`}
+        title={`Magnet Mode: ${magnetMode.toUpperCase()} (Hold Ctrl/Cmd while drawing)`}
         aria-label={`Magnet Mode ${magnetMode}`}
-        className={`relative w-8 h-8 rounded flex items-center justify-center shrink-0 transition-colors ${
-          magnetMode !== 'off'
-            ? 'bg-[#2962FF]/20 text-[#2962FF]'
-            : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-        }`}
+        className={`relative ${toolBtn(magnetMode !== 'off')}`}
       >
-        <Magnet className="w-4 h-4" />
+        <Magnet className="w-[19px] h-[19px]" strokeWidth={1.5} />
         {magnetMode === 'strong' && (
-          <span className="absolute bottom-0.5 right-0.5 text-[8px] font-bold text-[#2962FF]">S</span>
+          <span className="absolute bottom-1 right-1 text-[8px] font-semibold text-[#2962FF] leading-none">
+            S
+          </span>
         )}
         {magnetMode === 'weak' && (
-          <span className="absolute bottom-0.5 right-0.5 text-[8px] font-bold text-[#2962FF]">W</span>
+          <span className="absolute bottom-1 right-1 text-[8px] font-semibold text-[#2962FF] leading-none">
+            W
+          </span>
         )}
       </button>
 
@@ -197,13 +185,9 @@ export const LeftDrawingToolbar: React.FC = () => {
         onClick={toggleStayInDrawingMode}
         title="Stay in Drawing Mode"
         aria-label="Stay in Drawing Mode"
-        className={`w-8 h-8 rounded flex items-center justify-center shrink-0 transition-colors ${
-          stayInDrawingMode
-            ? 'bg-[#2962FF]/20 text-[#2962FF]'
-            : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-        }`}
+        className={toolBtn(stayInDrawingMode)}
       >
-        <Pencil className="w-4 h-4" />
+        <Pencil className="w-[18px] h-[18px]" strokeWidth={1.5} />
       </button>
 
       {/* Lock All Drawings */}
@@ -212,108 +196,117 @@ export const LeftDrawingToolbar: React.FC = () => {
         onClick={toggleLockAllDrawings}
         title="Lock All Drawing Tools"
         aria-label="Lock All Drawings"
-        className={`w-8 h-8 rounded flex items-center justify-center shrink-0 transition-colors ${
-          lockAllDrawings
-            ? 'bg-[#2962FF]/20 text-[#2962FF]'
-            : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-        }`}
+        className={toolBtn(lockAllDrawings)}
       >
-        {lockAllDrawings ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+        {lockAllDrawings ? (
+          <Lock className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        ) : (
+          <Unlock className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        )}
       </button>
 
       {/* Visibility Menu */}
       <button
         type="button"
         onClick={(e) => openMenuAt('visibility', e)}
-        title="Hide Drawings / Indicators / Positions"
+        title="Hide drawings, indicators, or positions"
         aria-label="Visibility Options"
-        className={`w-8 h-8 rounded flex items-center justify-center shrink-0 transition-colors ${
-          anyHidden ? 'bg-[#2962FF]/20 text-[#2962FF]' : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-        }`}
+        className={toolBtn(anyHidden || openFlyout === 'visibility')}
       >
-        {anyHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        {anyHidden ? (
+          <EyeOff className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        ) : (
+          <Eye className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        )}
       </button>
 
-      {/* Sync Drawings Across Layouts */}
+      {/* Sync Drawings */}
       <button
         type="button"
         onClick={() => toggleSyncFlag('syncDrawings')}
-        title="Sync Drawings Across Layouts"
+        title="Sync drawings across layouts"
         aria-label="Sync Drawings"
-        className={`w-8 h-8 rounded flex items-center justify-center shrink-0 transition-colors ${
-          syncDrawings ? 'bg-[#2962FF]/20 text-[#2962FF]' : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-        }`}
+        className={toolBtn(syncDrawings)}
       >
-        <Link2 className="w-4 h-4" />
+        <Link2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
       </button>
 
       {/* Trash Menu */}
       <button
         type="button"
         onClick={(e) => openMenuAt('trash', e)}
-        title="Remove Drawings / Indicators"
+        title="Remove objects"
         aria-label="Remove Objects Menu"
-        className="w-8 h-8 rounded flex items-center justify-center shrink-0 text-[#D1D4DC] hover:bg-[#2A2E39] hover:text-[#EF5350] transition-colors"
+        className={`w-[38px] h-[38px] rounded flex items-center justify-center shrink-0 transition-colors ${
+          openFlyout === 'trash'
+            ? 'bg-[#2E2E2E] text-[#F2F2F2]'
+            : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
+        }`}
       >
-        <Trash2 className="w-4 h-4" />
+        <Trash2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
       </button>
 
       {/* Favorites Floating Bar Toggle */}
-      <div className="mt-auto pt-2">
+      <div className="mt-auto pt-1.5 border-t border-[#2E2E2E] w-full flex justify-center">
         <button
           type="button"
           onClick={() => setShowFavoritesBar(!showFavoritesBar)}
-          title="Toggle Floating Favorites Drawing Toolbar"
+          title="Favorites drawing toolbar"
           aria-label="Toggle Favorites Toolbar"
-          className={`w-8 h-8 rounded flex items-center justify-center transition-colors ${
-            showFavoritesBar ? 'text-[#FBC02D] bg-[#FBC02D]/10' : 'text-[#787B86] hover:bg-[#2A2E39]'
+          className={`w-[38px] h-[38px] rounded flex items-center justify-center transition-colors ${
+            showFavoritesBar ? 'text-[#F7A600] hover:bg-[#2E2E2E]' : 'text-[#9598A1] hover:bg-[#2E2E2E] hover:text-[#DBDBDB]'
           }`}
         >
-          <Star className={`w-4 h-4 ${showFavoritesBar ? 'fill-[#FBC02D]' : ''}`} />
+          <Star className={`w-[18px] h-[18px] ${showFavoritesBar ? 'fill-[#F7A600]' : ''}`} strokeWidth={1.5} />
         </button>
       </div>
 
-      {/* Flyout Submenu Portal-style Fixed Panel */}
+      {/* Drawing Group Flyout */}
       {openFlyout && openFlyout !== 'visibility' && openFlyout !== 'trash' && (
         <div
-          style={{ top: flyoutTop, left: 48 }}
-          className="fixed w-60 max-h-[380px] overflow-y-auto bg-[#1E222D] border border-[#2A2E39] rounded shadow-2xl py-1 z-50"
+          style={{ top: flyoutTop, left: 54 }}
+          className="tv-menu fixed w-64 max-h-[420px] overflow-y-auto z-50"
         >
           {(() => {
             const grp = DRAWING_GROUPS.find((g) => g.category === openFlyout);
             if (!grp) return null;
             return (
               <>
-                <div className="px-3 py-1.5 text-[11px] font-semibold text-[#787B86] border-b border-[#2A2E39]">
-                  {grp.label}
-                </div>
+                <div className="px-4 py-1.5 text-[11px] text-[#787B86]">{grp.label}</div>
                 {grp.tools.map((tool) => {
                   const isFav = favoriteTools.includes(tool.id);
                   const isActive = activeTool === tool.id;
                   return (
                     <div
                       key={tool.id}
-                      className={`flex items-center justify-between px-3 py-1.5 text-xs hover:bg-[#2A2E39] ${
-                        isActive ? 'bg-[#2962FF]/15 text-[#2962FF] font-semibold' : 'text-[#D1D4DC]'
+                      className={`tv-menu-item group !h-[34px] !px-3.5 text-[13px] ${
+                        isActive ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => selectToolFromFlyout(grp.category, tool.id)}
-                        className="flex-1 text-left flex items-center justify-between gap-2"
+                        className="flex-1 text-left flex items-center justify-between gap-2 min-w-0 h-full"
                       >
-                        <span className="truncate">{tool.label}</span>
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <DrawingToolIcon tool={tool.id} className="w-[17px] h-[17px] shrink-0" />
+                          <span className="truncate">{tool.label}</span>
+                        </span>
                         {tool.shortcut && (
-                          <span className="text-[10px] font-mono text-[#787B86]">{tool.shortcut}</span>
+                          <span className="text-[11px] text-[#787B86] shrink-0">{tool.shortcut}</span>
                         )}
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleFavoriteTool(tool.id)}
                         aria-label={`Favorite ${tool.label}`}
-                        className="ml-2 p-0.5 text-[#787B86] hover:text-[#FBC02D]"
+                        className={`p-0.5 shrink-0 ${
+                          isFav
+                            ? 'text-[#F7A600]'
+                            : 'text-[#787B86] opacity-0 group-hover:opacity-100 hover:text-[#DBDBDB]'
+                        }`}
                       >
-                        <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-[#FBC02D] text-[#FBC02D]' : ''}`} />
+                        <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-[#F7A600]' : ''}`} strokeWidth={1.5} />
                       </button>
                     </div>
                   );
@@ -326,20 +319,17 @@ export const LeftDrawingToolbar: React.FC = () => {
 
       {/* Visibility Flyout */}
       {openFlyout === 'visibility' && (
-        <div
-          style={{ top: flyoutTop, left: 48 }}
-          className="fixed w-52 bg-[#1E222D] border border-[#2A2E39] rounded shadow-2xl py-1 z-50 text-xs"
-        >
+        <div style={{ top: flyoutTop, left: 54 }} className="tv-menu fixed w-56 z-50 text-[13px]">
           <button
             type="button"
             onClick={() => {
               setVisibilityFlags({ hideDrawings: !hideDrawings });
               setOpenFlyout(null);
             }}
-            className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
+            className="tv-menu-item justify-between"
           >
-            <span>Hide Drawings</span>
-            <span className="text-[10px] font-mono text-[#787B86]">{hideDrawings ? 'ON' : 'OFF'}</span>
+            <span>Hide drawings</span>
+            <span className="text-[11px] text-[#787B86]">{hideDrawings ? 'On' : 'Off'}</span>
           </button>
           <button
             type="button"
@@ -347,10 +337,10 @@ export const LeftDrawingToolbar: React.FC = () => {
               setVisibilityFlags({ hideIndicators: !hideIndicators });
               setOpenFlyout(null);
             }}
-            className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
+            className="tv-menu-item justify-between"
           >
-            <span>Hide Indicators</span>
-            <span className="text-[10px] font-mono text-[#787B86]">{hideIndicators ? 'ON' : 'OFF'}</span>
+            <span>Hide indicators</span>
+            <span className="text-[11px] text-[#787B86]">{hideIndicators ? 'On' : 'Off'}</span>
           </button>
           <button
             type="button"
@@ -358,12 +348,12 @@ export const LeftDrawingToolbar: React.FC = () => {
               setVisibilityFlags({ hidePositions: !hidePositions });
               setOpenFlyout(null);
             }}
-            className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
+            className="tv-menu-item justify-between"
           >
-            <span>Hide Positions & Orders</span>
-            <span className="text-[10px] font-mono text-[#787B86]">{hidePositions ? 'ON' : 'OFF'}</span>
+            <span>Hide positions &amp; orders</span>
+            <span className="text-[11px] text-[#787B86]">{hidePositions ? 'On' : 'Off'}</span>
           </button>
-          <div className="border-t border-[#2A2E39] my-1" />
+          <div className="h-px bg-[#2E2E2E] my-1" />
           <button
             type="button"
             onClick={() => {
@@ -371,19 +361,16 @@ export const LeftDrawingToolbar: React.FC = () => {
               setVisibilityFlags({ hideDrawings: hideAll, hideIndicators: hideAll, hidePositions: hideAll });
               setOpenFlyout(null);
             }}
-            className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#2962FF] font-medium"
+            className="tv-menu-item text-[#2962FF]"
           >
-            {anyHidden ? 'Show All Layers' : 'Hide All'}
+            {anyHidden ? 'Show all layers' : 'Hide all'}
           </button>
         </div>
       )}
 
       {/* Trash Flyout */}
       {openFlyout === 'trash' && (
-        <div
-          style={{ top: flyoutTop, left: 48 }}
-          className="fixed w-48 bg-[#1E222D] border border-[#2A2E39] rounded shadow-2xl py-1 z-50 text-xs"
-        >
+        <div style={{ top: flyoutTop, left: 54 }} className="tv-menu fixed w-52 z-50 text-[13px]">
           <button
             type="button"
             onClick={() => {
@@ -396,9 +383,9 @@ export const LeftDrawingToolbar: React.FC = () => {
                 onConfirm: () => removeAllDrawings(),
               });
             }}
-            className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
+            className="tv-menu-item"
           >
-            Remove All Drawings
+            Remove drawings
           </button>
           <button
             type="button"
@@ -412,11 +399,11 @@ export const LeftDrawingToolbar: React.FC = () => {
                 onConfirm: () => removeAllIndicators(),
               });
             }}
-            className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
+            className="tv-menu-item"
           >
-            Remove All Indicators
+            Remove indicators
           </button>
-          <div className="border-t border-[#2A2E39] my-1" />
+          <div className="h-px bg-[#2E2E2E] my-1" />
           <button
             type="button"
             onClick={() => {
@@ -432,9 +419,9 @@ export const LeftDrawingToolbar: React.FC = () => {
                 },
               });
             }}
-            className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#EF5350] font-medium"
+            className="tv-menu-item text-[#F23645]"
           >
-            Remove All Objects
+            Remove drawings &amp; indicators
           </button>
         </div>
       )}

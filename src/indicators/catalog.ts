@@ -60,7 +60,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'SMA basis with upper and lower standard deviation volatility bands.',
     defaultParams: { length: 20, mult: 2 },
-    defaultColors: { basis: '#2962FF', upper: '#26A69A', lower: '#EF5350' },
+    defaultColors: { basis: '#2962FF', upper: '#089981', lower: '#F23645' },
   },
   {
     type: 'supertrend',
@@ -70,7 +70,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'ATR-based dynamic trend trailing stop overlay.',
     defaultParams: { period: 10, multiplier: 3 },
-    defaultColors: { up: '#26A69A', down: '#EF5350' },
+    defaultColors: { up: '#089981', down: '#F23645' },
   },
   {
     type: 'ichimoku',
@@ -80,7 +80,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Tenkan-sen, Kijun-sen, Senkou Span A/B cloud equilibrium indicator.',
     defaultParams: { conversion: 9, base: 26, spanB: 52 },
-    defaultColors: { tenkan: '#2962FF', kijun: '#EF5350', spanA: '#26A69A', spanB: '#FF9800' },
+    defaultColors: { tenkan: '#2962FF', kijun: '#F23645', spanA: '#089981', spanB: '#FF9800' },
   },
   {
     type: 'psar',
@@ -100,7 +100,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Prior-day High/Low/Close floor pivots (P, R1, R2, S1, S2).',
     defaultParams: { mode: 'standard' }, // 'standard' | 'fibonacci'
-    defaultColors: { pivot: '#FBC02D', resistance: '#EF5350', support: '#26A69A' },
+    defaultColors: { pivot: '#FBC02D', resistance: '#F23645', support: '#089981' },
   },
   {
     type: 'sessions',
@@ -110,7 +110,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Highlights Asian, London, and New York institutional killzones on chart.',
     defaultParams: { showAsian: true, showLondon: true, showNewYork: true },
-    defaultColors: { asian: '#AB47BC', london: '#2962FF', ny: '#26A69A' },
+    defaultColors: { asian: '#AB47BC', london: '#2962FF', ny: '#089981' },
   },
   {
     type: 'market_structure',
@@ -120,7 +120,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Detects swing highs/lows, Break of Structure (BOS), and Change of Character (CHoCH).',
     defaultParams: { swingLength: 5 },
-    defaultColors: { bull: '#26A69A', bear: '#EF5350' },
+    defaultColors: { bull: '#089981', bear: '#F23645' },
   },
   {
     type: 'msnr',
@@ -130,7 +130,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Plots Malaysian SNR candle-body A/V turning levels, Quasimodo (QML) shoulders, and RBS/SBR flips.',
     defaultParams: { swingLength: 4, maxLevels: 10 },
-    defaultColors: { support: '#26A69A', resistance: '#EF5350', qml: '#FBC02D', swap: '#29B6F6' },
+    defaultColors: { support: '#089981', resistance: '#F23645', qml: '#FBC02D', swap: '#29B6F6' },
   },
   {
     type: 'smc_zones',
@@ -140,7 +140,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Highlights unmitigated institutional Order Blocks, Fair Value Gaps (CE 50%), and 50% Dealing Range.',
     defaultParams: { lookback: 80, showDealingRange: true },
-    defaultColors: { bull: '#26A69A', bear: '#EF5350', fvgBull: '#2962FF', fvgBear: '#FF9800' },
+    defaultColors: { bull: '#089981', bear: '#F23645', fvgBull: '#2962FF', fvgBear: '#FF9800' },
   },
   {
     type: 'ict_concepts',
@@ -160,7 +160,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Marks high-impact reference Candle Ranges (CRH/50%/CRL) and Turtle Soup manipulation sweeps.',
     defaultParams: { minRangeMult: 1.45 },
-    defaultColors: { range: '#29B6F6', bullSweep: '#26A69A', bearSweep: '#EF5350' },
+    defaultColors: { range: '#29B6F6', bullSweep: '#089981', bearSweep: '#F23645' },
   },
   {
     type: 'lit_inducement',
@@ -170,7 +170,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'overlay',
     description: 'Identifies internal Inducement (IDM) trap liquidity sweeps leading into valid Extreme POI zones.',
     defaultParams: { swingLength: 3 },
-    defaultColors: { idm: '#FBC02D', bullPoi: '#26A69A', bearPoi: '#EF5350' },
+    defaultColors: { idm: '#FBC02D', bullPoi: '#089981', bearPoi: '#F23645' },
   },
   {
     type: 'volume',
@@ -200,7 +200,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'subpane',
     description: 'Moving Average Convergence Divergence line, signal, and histogram.',
     defaultParams: { fast: 12, slow: 26, signal: 9 },
-    defaultColors: { macd: '#2962FF', signal: '#FF9800', histUp: '#26A69A', histDown: '#EF5350' },
+    defaultColors: { macd: '#2962FF', signal: '#FF9800', histUp: '#089981', histDown: '#F23645' },
   },
   {
     type: 'stoch',
@@ -230,7 +230,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'subpane',
     description: 'Measures true price volatility across N bars for stops and sizing.',
     defaultParams: { length: 14 },
-    defaultColors: { line: '#EF5350' },
+    defaultColors: { line: '#F23645' },
   },
   {
     type: 'adx',
@@ -240,7 +240,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     pane: 'subpane',
     description: 'Trend strength gauge (ADX) with +DI and -DI directional lines.',
     defaultParams: { length: 14 },
-    defaultColors: { adx: '#FBC02D', diPlus: '#26A69A', diMinus: '#EF5350' },
+    defaultColors: { adx: '#FBC02D', diPlus: '#089981', diMinus: '#F23645' },
   },
 ];
 

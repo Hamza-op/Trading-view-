@@ -52,26 +52,28 @@ export const RightToolRail: React.FC = () => {
   };
 
   const railBtn = (active: boolean) =>
-    `relative w-9 h-9 rounded-md flex items-center justify-center transition-colors shrink-0 ${
+    `relative w-9 h-9 rounded flex items-center justify-center transition-colors shrink-0 ${
       active
-        ? 'text-[#2962FF] bg-[#2962FF]/15'
-        : 'text-[#D1D4DC] hover:bg-[#2A2E39] hover:text-white'
+        ? 'text-[#2962FF] bg-[#2E2E2E]'
+        : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
     }`;
+
+  const iconProps = { className: 'w-[19px] h-[19px]', strokeWidth: 1.5 } as const;
 
   return (
     <aside
       aria-label="Right Tool Rail"
-      className="hidden md:flex w-[44px] shrink-0 bg-[#131722] flex-col items-center py-1.5 gap-1 select-none z-20"
+      className="hidden md:flex w-[45px] shrink-0 bg-[#0F0F0F] flex-col items-center py-1.5 gap-1 select-none z-20"
     >
       {/* Primary Right-Sidebar Panels */}
       <button
         type="button"
         onClick={() => toggleRightTab('watchlist')}
-        title="Watchlist, details, and specs"
+        title="Watchlist and details"
         aria-label="Watchlist and details"
         className={railBtn(rightSidebarOpen && rightSidebarTab === 'watchlist')}
       >
-        <List className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <List {...iconProps} />
       </button>
 
       <button
@@ -81,7 +83,7 @@ export const RightToolRail: React.FC = () => {
         aria-label="Object tree"
         className={railBtn(rightSidebarOpen && rightSidebarTab === 'object_tree')}
       >
-        <Layers className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <Layers {...iconProps} />
       </button>
 
       <button
@@ -91,32 +93,32 @@ export const RightToolRail: React.FC = () => {
         aria-label="Data window"
         className={railBtn(rightSidebarOpen && rightSidebarTab === 'data_window')}
       >
-        <FileSpreadsheet className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <FileSpreadsheet {...iconProps} />
       </button>
 
-      <div className="w-6 h-px bg-[#2A2E39] my-1 shrink-0" />
+      <div className="w-6 h-px bg-[#2E2E2E] my-1 shrink-0" />
 
       {/* Trading & Strategy Tools */}
       <button
         type="button"
         onClick={() => setOrderPanelOpen(!orderPanelOpen)}
-        title="Order panel (Risk Calculator & Checklist)"
+        title="Order panel"
         aria-label="Order panel"
         className={railBtn(orderPanelOpen)}
       >
-        <ArrowUpDown className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <ArrowUpDown {...iconProps} />
       </button>
 
       <button
         type="button"
         onClick={() => toggleBottomTab('positions')}
-        title="Trading panel (Positions & Orders)"
+        title="Trading panel"
         aria-label="Trading panel"
         className={railBtn(bottomDrawerOpen && bottomDrawerTab === 'positions')}
       >
-        <TrendingUp className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <TrendingUp {...iconProps} />
         {positionsCount > 0 && (
-          <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#2962FF] text-white text-[9px] font-mono font-bold flex items-center justify-center leading-none">
+          <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#2962FF] text-white text-[9px] font-medium tabular-nums flex items-center justify-center leading-none">
             {positionsCount}
           </span>
         )}
@@ -125,11 +127,11 @@ export const RightToolRail: React.FC = () => {
       <button
         type="button"
         onClick={() => toggleBottomTab('strategy')}
-        title="Strategy Tester (Web Worker)"
+        title="Strategy Tester"
         aria-label="Strategy Tester"
         className={railBtn(bottomDrawerOpen && bottomDrawerTab === 'strategy')}
       >
-        <Code2 className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <Code2 {...iconProps} />
       </button>
 
       <button
@@ -139,7 +141,7 @@ export const RightToolRail: React.FC = () => {
         aria-label="Trade Journal"
         className={railBtn(bottomDrawerOpen && bottomDrawerTab === 'journal')}
       >
-        <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <BookOpen {...iconProps} />
       </button>
 
       <button
@@ -149,15 +151,13 @@ export const RightToolRail: React.FC = () => {
         aria-label="Performance Summary"
         className={railBtn(bottomDrawerOpen && bottomDrawerTab === 'analytics')}
       >
-        <BarChart3 className="w-[18px] h-[18px]" strokeWidth={1.65} />
-        {savedRunsCount > 0 && (
-          <span className="sr-only">{savedRunsCount} saved runs</span>
-        )}
+        <BarChart3 {...iconProps} />
+        {savedRunsCount > 0 && <span className="sr-only">{savedRunsCount} saved runs</span>}
       </button>
 
-      <div className="w-6 h-px bg-[#2A2E39] my-1 shrink-0" />
+      <div className="w-6 h-px bg-[#2E2E2E] my-1 shrink-0" />
 
-      {/* Indicators & Real SQLite Market Data Manager */}
+      {/* Indicators & Market Data */}
       <button
         type="button"
         onClick={() => setActiveModal('indicators')}
@@ -165,24 +165,21 @@ export const RightToolRail: React.FC = () => {
         aria-label="Indicators library"
         className={railBtn(false)}
       >
-        <Activity className="w-[18px] h-[18px]" strokeWidth={1.65} />
+        <Activity {...iconProps} />
       </button>
 
       <button
         type="button"
         onClick={() => setActiveModal('data_manager')}
-        title={`Real SQLite Market Data Manager (${syncedRealCount} synced)`}
+        title={`Market data (${syncedRealCount} synced)`}
         aria-label="Market Data Manager"
         className={railBtn(false)}
       >
-        <Database
-          className={`w-[18px] h-[18px] ${syncedRealCount > 0 ? 'text-[#26A69A]' : ''}`}
-          strokeWidth={1.65}
-        />
+        <Database {...iconProps} />
       </button>
 
       {/* Bottom Settings Trigger */}
-      <div className="mt-auto pt-2 border-t border-[#2A2E39] w-full flex flex-col items-center">
+      <div className="mt-auto pt-1.5 border-t border-[#2E2E2E] w-full flex flex-col items-center">
         <button
           type="button"
           onClick={() => setActiveModal('settings')}
@@ -190,7 +187,7 @@ export const RightToolRail: React.FC = () => {
           aria-label="Chart settings"
           className={railBtn(false)}
         >
-          <Settings className="w-[18px] h-[18px]" strokeWidth={1.65} />
+          <Settings {...iconProps} />
         </button>
       </div>
     </aside>

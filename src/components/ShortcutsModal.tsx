@@ -27,9 +27,18 @@ const SHORTCUT_GROUPS = [
     items: [
       { keys: ['Alt', 'T'], desc: 'Trend Line' },
       { keys: ['Alt', 'H'], desc: 'Horizontal Line' },
+      { keys: ['Alt', 'J'], desc: 'Horizontal Ray' },
       { keys: ['Alt', 'V'], desc: 'Vertical Line' },
+      { keys: ['Alt', 'C'], desc: 'Cross Line' },
       { keys: ['Alt', 'F'], desc: 'Fib Retracement' },
       { keys: ['Alt', 'R'], desc: 'Rectangle' },
+      { keys: ['Alt', 'P'], desc: 'Parallel Channel' },
+      { keys: ['Alt', 'L'], desc: 'Long Position' },
+      { keys: ['Alt', 'S'], desc: 'Short Position' },
+      { keys: ['Shift', 'Click'], desc: 'Measure Ruler (Click-Move-Click)' },
+      { keys: ['Shift', 'Drag'], desc: 'Snap 0°/45°/90° or 1:1 Square' },
+      { keys: ['Ctrl / ⌘', 'Drag'], desc: 'Clone Drawing or Temp Magnet' },
+      { keys: ['Ctrl / ⌘', 'D'], desc: 'Clone Selected Drawing' },
       { keys: ['Ctrl / ⌘', 'Z'], desc: 'Undo drawing' },
       { keys: ['Ctrl / ⌘', 'Y'], desc: 'Redo drawing' },
       { keys: ['Del'], desc: 'Delete selected drawing' },
@@ -54,13 +63,13 @@ export const ShortcutsModal: React.FC = () => {
       onClick={() => setActiveModal(null)}
     >
       <div
-        className="w-full max-w-[560px] bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl overflow-hidden"
+        className="w-full max-w-[560px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
           <div className="flex items-center gap-2">
             <Keyboard className="w-4 h-4 text-[#2962FF]" />
-            <h2 id="shortcuts-modal-title" className="text-sm font-semibold text-[#F0F3FA]">
+            <h2 id="shortcuts-modal-title" className="text-sm font-semibold text-[#F2F2F2]">
               Keyboard Shortcuts
             </h2>
           </div>
@@ -68,7 +77,7 @@ export const ShortcutsModal: React.FC = () => {
             type="button"
             onClick={() => setActiveModal(null)}
             aria-label="Close shortcuts"
-            className="p-1 rounded text-[#A1A7B5] hover:text-white hover:bg-[#2A2E39]"
+            className="p-1 rounded text-[#9598A1] hover:text-white hover:bg-[#2E2E2E]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -77,21 +86,21 @@ export const ShortcutsModal: React.FC = () => {
         <div className="p-4 max-h-[70vh] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
           {SHORTCUT_GROUPS.map((group) => (
             <div key={group.title} className="space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#A1A7B5]">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9598A1]">
                 {group.title}
               </div>
               <div className="space-y-1.5">
                 {group.items.map((item) => (
                   <div
                     key={item.desc}
-                    className="flex items-center justify-between gap-2 text-xs text-[#D1D4DC] py-1 border-b border-[#2A2E39]/50"
+                    className="flex items-center justify-between gap-2 text-xs text-[#DBDBDB] py-1 border-b border-[#2E2E2E]/50"
                   >
                     <span>{item.desc}</span>
                     <div className="flex items-center gap-1 shrink-0">
                       {item.keys.map((k) => (
                         <kbd
                           key={k}
-                          className="px-1.5 py-0.5 rounded bg-[#131722] border border-[#363A45] text-[10px] font-mono text-[#F0F3FA]"
+                          className="px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#3D3D3D] text-[10px] font-mono text-[#F2F2F2]"
                         >
                           {k}
                         </kbd>

@@ -17,7 +17,6 @@ import { ReplayStepSize } from '../data/types';
 import { formatTimestampInTz } from '../chart/transforms';
 import { getDatasetTimeBounds } from '../data/historicalGenerator';
 import { useTradingStore } from '../store/useTradingStore';
-import { ProvenanceBadge } from './ProvenanceBadge';
 
 const SPEEDS = [0.5, 1, 2, 5, 10, 25];
 
@@ -62,6 +61,7 @@ export const ReplayBar: React.FC = () => {
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
   const bottomDrawerOpen = useTradingStore((s) => s.bottomDrawerOpen);
   const bottomDrawerHeight = useTradingStore((s) => s.bottomDrawerHeight);
+  const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const customDatasets = useTradingStore((s) => s.customDatasets);
@@ -79,6 +79,7 @@ export const ReplayBar: React.FC = () => {
   const jumpReplayToNextSession = useTradingStore((s) => s.jumpReplayToNextSession);
   const jumpReplayToRandomDate = useTradingStore((s) => s.jumpReplayToRandomDate);
   const startReplayAtTimestamp = useTradingStore((s) => s.startReplayAtTimestamp);
+  const openGoToDate = useTradingStore((s) => s.openGoToDate);
   const saveRunAndReset = useTradingStore((s) => s.saveRunAndReset);
   const requestConfirm = useTradingStore((s) => s.requestConfirm);
   const toggleReplayMode = useTradingStore((s) => s.toggleReplayMode);
@@ -105,22 +106,37 @@ export const ReplayBar: React.FC = () => {
     }
   }, [isBlindHidden, showDatePicker, setShowDatePicker]);
 
-  // Playback interval engine (forward-only, guarded against overlapping async steps)
+  // Self-scheduling playback loop (forward-only, zero overlap, accurate pacing at 0.5x–25x)
   useEffect(() => {
     if (!replayActive || !replayPlaying) return;
     let cancelled = false;
-    let inFlight = false;
-    const ms = Math.max(50, Math.round(1000 / replaySpeed));
-    const timer = setInterval(() => {
-      if (cancelled || inFlight) return;
-      inFlight = true;
-      void stepReplayForward().finally(() => {
-        inFlight = false;
-      });
-    }, ms);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const intervalMs = Math.max(40, Math.round(1000 / replaySpeed));
+
+    const runTick = async () => {
+      if (cancelled) return;
+      const t0 = performance.now();
+      try {
+        await stepReplayForward();
+      } catch {
+        // Guard against unexpected errors freezing the loop
+      }
+      if (cancelled) return;
+      if (!useTradingStore.getState().replayPlaying) return;
+      const elapsed = performance.now() - t0;
+      const delay = Math.max(16, intervalMs - elapsed);
+      timer = setTimeout(() => {
+        void runTick();
+      }, delay);
+    };
+
+    timer = setTimeout(() => {
+      void runTick();
+    }, Math.min(intervalMs, 120));
+
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer != null) clearTimeout(timer);
     };
   }, [replayActive, replayPlaying, replaySpeed, stepReplayForward]);
 
@@ -156,24 +172,37 @@ export const ReplayBar: React.FC = () => {
     });
   };
 
-  const bottomOffset = bottomDrawerOpen ? bottomDrawerHeight + 68 : 64;
+  const bottomOffset = bottomDrawerOpen ? bottomDrawerHeight + 48 : 52;
 
   return (
     <div
       data-testid="replay-bar"
       style={{ bottom: bottomOffset }}
-      className="fixed left-1/2 -translate-x-1/2 z-30 select-none max-w-[96vw]"
+      className={`fixed left-1/2 -translate-x-1/2 ${
+        rightSidebarOpen ? 'lg:left-[calc(50%-150px)]' : ''
+      } z-[35] select-none max-w-[96vw]`}
     >
+      {/* Non-blocking Scissor Mode Hint */}
+      {replayPickingBar && !showDatePicker && !mobileMenuOpen && (
+        <div
+          data-testid="replay-picking-hint"
+          className="mb-1.5 mx-auto w-fit px-2.5 py-1 rounded bg-[#0F0F0F]/95 border border-[#2962FF]/50 text-[11px] text-[#DBDBDB] shadow-lg flex items-center gap-1.5"
+        >
+          <Scissors className="w-3 h-3 text-[#2962FF] shrink-0" />
+          <span>Click any candle to cut · pan &amp; zoom freely</span>
+        </div>
+      )}
+
       {/* Jump-to-Date Popover (disabled while Blind Mode is hidden) */}
       {showDatePicker && !isBlindHidden && (
         <form
           data-testid="replay-date-picker"
           onSubmit={handleJumpDate}
-          className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 w-[296px] max-w-[92vw] bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl p-2.5 flex flex-col gap-2 z-50 text-xs"
+          className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 w-[296px] max-w-[92vw] bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl p-2.5 flex flex-col gap-2 z-50 text-xs"
         >
-          <div className="flex items-center justify-between text-[11px] text-[#A1A7B5] font-medium">
+          <div className="flex items-center justify-between text-[11px] text-[#9598A1] font-medium">
             <span>Jump to UTC Date</span>
-            <span className="font-mono text-[#D1D4DC]">
+            <span className="font-mono text-[#DBDBDB]">
               {toUtcDatetimeLocal(bounds.minTime).slice(0, 10)} → {toUtcDatetimeLocal(bounds.maxTime).slice(0, 10)}
             </span>
           </div>
@@ -183,7 +212,7 @@ export const ReplayBar: React.FC = () => {
                 key={preset.label}
                 type="button"
                 onClick={() => handleQuickJump(preset.daysBack)}
-                className="py-1 rounded bg-[#131722] hover:bg-[#2962FF] border border-[#2A2E39] hover:border-[#2962FF] text-[10px] font-mono font-medium text-[#D1D4DC] hover:text-white transition-colors"
+                className="py-1 rounded bg-[#0F0F0F] hover:bg-[#2962FF] border border-[#2E2E2E] hover:border-[#2962FF] text-[10px] font-mono font-medium text-[#DBDBDB] hover:text-white transition-colors"
               >
                 {preset.label}
               </button>
@@ -196,7 +225,7 @@ export const ReplayBar: React.FC = () => {
               max={toUtcDatetimeLocal(bounds.maxTime)}
               value={dateInput}
               onChange={(e) => setDateInput(e.target.value)}
-              className="flex-1 bg-[#131722] border border-[#2A2E39] rounded px-2 py-1 text-xs font-mono text-[#D1D4DC]"
+              className="flex-1 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 text-xs font-mono text-[#DBDBDB]"
             />
             <button
               type="submit"
@@ -212,7 +241,7 @@ export const ReplayBar: React.FC = () => {
       {mobileMenuOpen && (
         <div
           data-testid="replay-mobile-menu"
-          className="sm:hidden absolute bottom-full mb-2 right-0 w-56 bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl p-1.5 flex flex-col gap-1 z-50 text-xs"
+          className="sm:hidden absolute bottom-full mb-2 right-0 w-56 bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl p-1.5 flex flex-col gap-1 z-50 text-xs"
         >
           <button
             type="button"
@@ -220,7 +249,7 @@ export const ReplayBar: React.FC = () => {
               setReplayPickingBar(!replayPickingBar);
               setMobileMenuOpen(false);
             }}
-            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2E2E2E] text-[#DBDBDB] text-left"
           >
             <Scissors className="w-4 h-4 text-[#2962FF]" />
             <span>{replayPickingBar ? 'Cancel Select Bar' : 'Select Start Bar'}</span>
@@ -229,13 +258,13 @@ export const ReplayBar: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setShowDatePicker(!showDatePicker);
                 setMobileMenuOpen(false);
+                openGoToDate();
               }}
-              className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+              className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2E2E2E] text-[#DBDBDB] text-left"
             >
               <Calendar className="w-4 h-4 text-[#2962FF]" />
-              <span>Jump to Date</span>
+              <span>Go to Date</span>
             </button>
           )}
           <button
@@ -244,7 +273,7 @@ export const ReplayBar: React.FC = () => {
               void jumpReplayToRandomDate(true);
               setMobileMenuOpen(false);
             }}
-            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2E2E2E] text-[#DBDBDB] text-left"
           >
             <Shuffle className="w-4 h-4 text-[#F59E0B]" />
             <span>Random Blind Start</span>
@@ -255,7 +284,7 @@ export const ReplayBar: React.FC = () => {
               toggleBlindMode();
               setMobileMenuOpen(false);
             }}
-            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2E2E2E] text-[#DBDBDB] text-left"
           >
             {blindMode ? <EyeOff className="w-4 h-4 text-[#F59E0B]" /> : <Eye className="w-4 h-4" />}
             <span>{blindMode ? 'Disable Blind Mode' : 'Enable Blind Mode'}</span>
@@ -279,16 +308,16 @@ export const ReplayBar: React.FC = () => {
               void jumpReplayToNextSession();
               setMobileMenuOpen(false);
             }}
-            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-left"
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2E2E2E] text-[#DBDBDB] text-left"
           >
             <FastForward className="w-4 h-4" />
             <span>Next Session</span>
           </button>
-          <div className="border-t border-[#2A2E39] my-0.5" />
+          <div className="border-t border-[#2E2E2E] my-0.5" />
           <button
             type="button"
             onClick={handleConfirmReset}
-            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#EF5350]/15 text-[#EF5350] text-left"
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#F23645]/15 text-[#F23645] text-left"
           >
             <RotateCcw className="w-4 h-4" />
             <span>Save Run &amp; Reset</span>
@@ -297,35 +326,28 @@ export const ReplayBar: React.FC = () => {
       )}
 
       {/* Main Floating Bar */}
-      <div className="flex flex-nowrap items-center gap-1 bg-[#1E222D] border border-[#2962FF]/60 rounded-md shadow-2xl px-1.5 sm:px-2 py-1 sm:py-1.5 text-xs overflow-x-auto no-scrollbar whitespace-nowrap">
-        {/* Compact Provenance Pill (hidden on xs) */}
-        <div className="hidden lg:flex items-center mr-0.5 shrink-0">
-          <ProvenanceBadge symbol={activePane.symbol} compact />
-        </div>
-
+      <div className="flex flex-nowrap items-center gap-1 bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.55)] px-2 py-1.5 text-[13px] overflow-x-auto no-scrollbar whitespace-nowrap">
         {/* Desktop Secondary Left Controls */}
         <button
           type="button"
           onClick={() => setReplayPickingBar(!replayPickingBar)}
           title="Click any candle on chart to start replay"
-          className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded font-medium transition-colors shrink-0 ${
-            replayPickingBar ? 'bg-[#2962FF] text-white' : 'hover:bg-[#2A2E39] text-[#D1D4DC]'
+          className={`hidden sm:flex items-center gap-1.5 px-2 h-8 rounded transition-colors shrink-0 ${
+            replayPickingBar ? 'text-[#2962FF] bg-[#2E2E2E]' : 'hover:bg-[#2E2E2E] text-[#DBDBDB]'
           }`}
         >
-          <Scissors className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Select Bar</span>
+          <Scissors className="w-4 h-4" strokeWidth={1.5} />
+          <span className="hidden md:inline">Select bar</span>
         </button>
 
         {!isBlindHidden && (
           <button
             type="button"
-            onClick={() => setShowDatePicker(!showDatePicker)}
-            title="Jump to UTC Date"
-            className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded transition-colors shrink-0 ${
-              showDatePicker ? 'bg-[#2962FF] text-white' : 'hover:bg-[#2A2E39] text-[#D1D4DC]'
-            }`}
+            onClick={openGoToDate}
+            title="Go to Past Date (Alt+G)"
+            className="hidden sm:flex items-center gap-1.5 px-2 h-8 rounded hover:bg-[#2E2E2E] text-[#DBDBDB] transition-colors shrink-0"
           >
-            <Calendar className="w-3.5 h-3.5" />
+            <Calendar className="w-4 h-4" strokeWidth={1.5} />
             <span className="hidden lg:inline">Date</span>
           </button>
         )}
@@ -336,13 +358,13 @@ export const ReplayBar: React.FC = () => {
           data-testid="replay-blind-toggle"
           onClick={toggleBlindMode}
           title="Blind Mode: hides symbol, dates, and year until revealed"
-          className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded font-medium transition-colors shrink-0 ${
+          className={`hidden sm:flex items-center gap-1.5 px-2 h-8 rounded transition-colors shrink-0 ${
             blindMode
-              ? 'bg-[#F59E0B]/20 text-[#F59E0B] border border-[#F59E0B]/40'
-              : 'hover:bg-[#2A2E39] text-[#D1D4DC]'
+              ? 'text-[#F7A600] bg-[#2E2E2E]'
+              : 'hover:bg-[#2E2E2E] text-[#DBDBDB]'
           }`}
         >
-          {blindMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          {blindMode ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
           <span className="hidden md:inline">Blind</span>
         </button>
 
@@ -353,12 +375,12 @@ export const ReplayBar: React.FC = () => {
           onClick={() => void jumpReplayToRandomDate(true)}
           title="Start Random Blind Session (avoids previously replayed windows)"
           aria-label="Random Blind Date"
-          className="hidden sm:inline-flex p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC] shrink-0"
+          className="hidden sm:inline-flex w-8 h-8 items-center justify-center rounded hover:bg-[#2E2E2E] text-[#DBDBDB] shrink-0"
         >
-          <Shuffle className="w-3.5 h-3.5" />
+          <Shuffle className="w-4 h-4" strokeWidth={1.5} />
         </button>
 
-        <div className="hidden sm:block w-px h-5 bg-[#2A2E39] mx-0.5 shrink-0" />
+        <div className="hidden sm:block w-px h-5 bg-[#2E2E2E] mx-0.5 shrink-0" />
 
         {/* Play / Pause (Forward-only: NO Step Backward!) */}
         <button
@@ -367,9 +389,9 @@ export const ReplayBar: React.FC = () => {
           onClick={() => setReplayPlaying(!replayPlaying)}
           title="Play / Pause (Space)"
           aria-label={replayPlaying ? 'Pause Replay' : 'Play Replay'}
-          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white flex items-center justify-center shrink-0"
+          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white flex items-center justify-center shrink-0"
         >
-          {replayPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+          {replayPlaying ? <Pause className="w-4 h-4" strokeWidth={1.75} /> : <Play className="w-4 h-4" strokeWidth={1.75} />}
         </button>
 
         {/* Step Forward */}
@@ -379,9 +401,9 @@ export const ReplayBar: React.FC = () => {
           onClick={() => void stepReplayForward()}
           title="Step Forward (Right Arrow)"
           aria-label="Step Forward"
-          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC] flex items-center justify-center shrink-0"
+          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded hover:bg-[#2E2E2E] text-[#DBDBDB] flex items-center justify-center shrink-0"
         >
-          <SkipForward className="w-4 h-4" />
+          <SkipForward className="w-4 h-4" strokeWidth={1.6} />
         </button>
 
         {/* Step Size Selector */}
@@ -391,7 +413,7 @@ export const ReplayBar: React.FC = () => {
           value={replayStepSize}
           onChange={(e) => setReplayStepSize(e.target.value as ReplayStepSize)}
           title="Step granularity per tick"
-          className="min-h-[36px] sm:min-h-0 bg-[#131722] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] font-mono text-[#D1D4DC] shrink-0"
+          className="min-h-[36px] sm:min-h-0 sm:h-8 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 text-[12px] text-[#DBDBDB] shrink-0"
         >
           {STEP_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
@@ -405,7 +427,7 @@ export const ReplayBar: React.FC = () => {
           aria-label="Replay Speed"
           value={replaySpeed}
           onChange={(e) => setReplaySpeed(Number(e.target.value))}
-          className="min-h-[36px] sm:min-h-0 bg-[#131722] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] font-mono text-[#D1D4DC] shrink-0"
+          className="min-h-[36px] sm:min-h-0 sm:h-8 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 text-[12px] text-[#DBDBDB] shrink-0"
         >
           {SPEEDS.map((sp) => (
             <option key={sp} value={sp}>
@@ -420,20 +442,20 @@ export const ReplayBar: React.FC = () => {
           onClick={() => void jumpReplayToNextSession()}
           title="Jump to Next Trading Session (DST-aware)"
           aria-label="Next Session"
-          className="hidden sm:flex items-center gap-1 px-2 py-1 rounded hover:bg-[#2A2E39] text-[#D1D4DC] shrink-0"
+          className="hidden sm:flex items-center gap-1.5 px-2 h-8 rounded hover:bg-[#2E2E2E] text-[#DBDBDB] shrink-0"
         >
-          <FastForward className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">Next Session</span>
+          <FastForward className="w-4 h-4" strokeWidth={1.5} />
+          <span className="hidden xl:inline">Next session</span>
         </button>
 
-        <div className="hidden sm:block w-px h-5 bg-[#2A2E39] mx-0.5 shrink-0" />
+        <div className="hidden sm:block w-px h-5 bg-[#2E2E2E] mx-0.5 shrink-0" />
 
         {/* Current Replay Timestamp OR Blind Bar Counter + Reveal */}
         {isBlindHidden ? (
           <div className="flex items-center gap-1.5 px-1.5 shrink-0">
             <span
               data-testid="replay-blind-counter"
-              className="text-[11px] font-mono text-[#F59E0B] tabular-nums"
+              className="text-[12px] text-[#F7A600] tabular-nums"
             >
               bar {replayBarCount}
               {replayTimestamp != null ? ` · ${formatTimeOnlyUtc(replayTimestamp)} UTC` : ''}
@@ -442,7 +464,7 @@ export const ReplayBar: React.FC = () => {
               type="button"
               data-testid="replay-reveal-btn"
               onClick={revealBlindSession}
-              className="px-2 py-0.5 rounded bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 border border-[#F59E0B]/50 text-[#F59E0B] text-[11px] font-semibold"
+              className="px-2 h-7 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#F7A600] text-[12px] font-medium"
             >
               Reveal
             </button>
@@ -451,7 +473,7 @@ export const ReplayBar: React.FC = () => {
           replayTimestamp != null && (
             <span
               data-testid="replay-timestamp"
-              className="hidden sm:inline px-2 text-[11px] font-mono text-[#FBC02D] tabular-nums shrink-0"
+              className="hidden sm:inline px-2 text-[12px] text-[#9598A1] tabular-nums shrink-0"
             >
               {formatTimestampInTz(replayTimestamp, timezone)}
             </span>
@@ -465,9 +487,9 @@ export const ReplayBar: React.FC = () => {
           onClick={handleConfirmReset}
           title="Save Run & Reset Replay Session"
           aria-label="Save Run and Reset Replay Session"
-          className="hidden sm:inline-flex p-1.5 rounded hover:bg-[#2A2E39] text-[#D1D4DC] shrink-0"
+          className="hidden sm:inline-flex w-8 h-8 items-center justify-center rounded hover:bg-[#2E2E2E] text-[#DBDBDB] shrink-0"
         >
-          <RotateCcw className="w-3.5 h-3.5" />
+          <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
         </button>
 
         {/* Mobile Secondary Overflow Menu Trigger */}
@@ -476,7 +498,7 @@ export const ReplayBar: React.FC = () => {
           data-testid="replay-mobile-more-btn"
           onClick={() => setMobileMenuOpen((v) => !v)}
           aria-label="More Replay Options"
-          className="sm:hidden min-w-[40px] min-h-[40px] p-2 rounded hover:bg-[#2A2E39] text-[#D1D4DC] flex items-center justify-center shrink-0"
+          className="sm:hidden min-w-[40px] min-h-[40px] p-2 rounded hover:bg-[#2E2E2E] text-[#DBDBDB] flex items-center justify-center shrink-0"
         >
           <MoreHorizontal className="w-4 h-4" />
         </button>
@@ -487,9 +509,9 @@ export const ReplayBar: React.FC = () => {
           onClick={toggleReplayMode}
           title="Exit Bar Replay"
           aria-label="Exit Bar Replay"
-          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded hover:bg-[#2A2E39] text-[#EF5350] flex items-center justify-center shrink-0"
+          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#F2F2F2] flex items-center justify-center shrink-0"
         >
-          <X className="w-4 h-4" />
+          <X className="w-4 h-4" strokeWidth={1.6} />
         </button>
       </div>
     </div>

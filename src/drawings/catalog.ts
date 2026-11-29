@@ -19,9 +19,9 @@ export interface DrawingToolDef {
 
 export const DEFAULT_FIB_LEVELS: FibLevelConfig[] = [
   { level: 0, color: '#787B86', visible: true },
-  { level: 0.236, color: '#EF5350', visible: true },
+  { level: 0.236, color: '#F23645', visible: true },
   { level: 0.382, color: '#FF9800', visible: true },
-  { level: 0.5, color: '#26A69A', visible: true },
+  { level: 0.5, color: '#089981', visible: true },
   { level: 0.618, color: '#2962FF', visible: true },
   { level: 0.705, color: '#AB47BC', visible: true },
   { level: 0.786, color: '#26C6DA', visible: true },
@@ -55,10 +55,10 @@ export const DRAWING_GROUPS: Array<{
       { id: 'extended_line', label: 'Extended Line', category: 'trend', requiredPoints: 2 },
       { id: 'trend_angle', label: 'Trend Angle', category: 'trend', requiredPoints: 2 },
       { id: 'horizontal_line', label: 'Horizontal Line', category: 'trend', requiredPoints: 1, shortcut: 'Alt+H' },
-      { id: 'horizontal_ray', label: 'Horizontal Ray', category: 'trend', requiredPoints: 1 },
-      { id: 'vertical_line', label: 'Vertical Line', category: 'trend', requiredPoints: 1 },
-      { id: 'cross_line', label: 'Cross Line', category: 'trend', requiredPoints: 1 },
-      { id: 'parallel_channel', label: 'Parallel Channel', category: 'trend', requiredPoints: 3 },
+      { id: 'horizontal_ray', label: 'Horizontal Ray', category: 'trend', requiredPoints: 1, shortcut: 'Alt+J' },
+      { id: 'vertical_line', label: 'Vertical Line', category: 'trend', requiredPoints: 1, shortcut: 'Alt+V' },
+      { id: 'cross_line', label: 'Cross Line', category: 'trend', requiredPoints: 1, shortcut: 'Alt+C' },
+      { id: 'parallel_channel', label: 'Parallel Channel', category: 'trend', requiredPoints: 3, shortcut: 'Alt+P' },
       { id: 'flat_channel', label: 'Flat Top/Bottom', category: 'trend', requiredPoints: 3 },
       { id: 'disjoint_channel', label: 'Disjoint Channel', category: 'trend', requiredPoints: 3 },
       { id: 'pitchfork', label: 'Pitchfork', category: 'trend', requiredPoints: 3 },
@@ -97,8 +97,8 @@ export const DRAWING_GROUPS: Array<{
     category: 'forecasting',
     label: 'Forecasting, Measurement & Volume',
     tools: [
-      { id: 'long_position', label: 'Long Position', category: 'forecasting', requiredPoints: 1 },
-      { id: 'short_position', label: 'Short Position', category: 'forecasting', requiredPoints: 1 },
+      { id: 'long_position', label: 'Long Position', category: 'forecasting', requiredPoints: 1, shortcut: 'Alt+L' },
+      { id: 'short_position', label: 'Short Position', category: 'forecasting', requiredPoints: 1, shortcut: 'Alt+S' },
       { id: 'bars_pattern', label: 'Bars Pattern', category: 'forecasting', requiredPoints: 2 },
       { id: 'ghost_feed', label: 'Ghost Feed', category: 'forecasting', requiredPoints: 2 },
       { id: 'price_range', label: 'Price Range', category: 'forecasting', requiredPoints: 2 },
@@ -112,7 +112,7 @@ export const DRAWING_GROUPS: Array<{
     category: 'shapes',
     label: 'Geometric Shapes & Brushes',
     tools: [
-      { id: 'rectangle', label: 'Rectangle (OB / FVG)', category: 'shapes', requiredPoints: 2 },
+      { id: 'rectangle', label: 'Rectangle (OB / FVG)', category: 'shapes', requiredPoints: 2, shortcut: 'Alt+R' },
       { id: 'rotated_rectangle', label: 'Rotated Rectangle', category: 'shapes', requiredPoints: 3 },
       { id: 'brush', label: 'Brush', category: 'shapes', requiredPoints: -1 },
       { id: 'highlighter', label: 'Highlighter', category: 'shapes', requiredPoints: -1 },
@@ -170,8 +170,8 @@ export const DEFAULT_DRAWING_TEMPLATES: DrawingTemplate[] = [
     name: 'Bullish FVG',
     tool: 'rectangle',
     style: {
-      strokeColor: '#26A69A',
-      fillColor: '#26A69A',
+      strokeColor: '#089981',
+      fillColor: '#089981',
       fillOpacity: 0.18,
       lineWidth: 1,
       lineStyle: 'solid',
@@ -184,8 +184,8 @@ export const DEFAULT_DRAWING_TEMPLATES: DrawingTemplate[] = [
     name: 'Bearish Order Block',
     tool: 'rectangle',
     style: {
-      strokeColor: '#EF5350',
-      fillColor: '#EF5350',
+      strokeColor: '#F23645',
+      fillColor: '#F23645',
       fillOpacity: 0.2,
       lineWidth: 1,
       lineStyle: 'solid',
@@ -218,7 +218,7 @@ export const DEFAULT_DRAWING_TEMPLATES: DrawingTemplate[] = [
       showPrices: true,
       fibLevels: [
         { level: 0, color: '#787B86', visible: true },
-        { level: 0.5, color: '#26A69A', visible: true },
+        { level: 0.5, color: '#089981', visible: true },
         { level: 0.618, color: '#FBC02D', visible: true },
         { level: 0.705, color: '#2962FF', visible: true },
         { level: 0.786, color: '#AB47BC', visible: true },
@@ -231,8 +231,8 @@ export const DEFAULT_DRAWING_TEMPLATES: DrawingTemplate[] = [
     name: 'MSNR Fresh A/V Body Line',
     tool: 'horizontal_ray',
     style: {
-      strokeColor: '#26A69A',
-      fillColor: '#26A69A',
+      strokeColor: '#089981',
+      fillColor: '#089981',
       fillOpacity: 0.12,
       lineWidth: 2,
       lineStyle: 'solid',
@@ -330,8 +330,8 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
   }
   if (tool === 'long_position') {
     return {
-      strokeColor: '#26A69A',
-      fillColor: '#26A69A',
+      strokeColor: '#089981',
+      fillColor: '#089981',
       fillOpacity: 0.2,
       lineWidth: 1,
       lineStyle: 'solid',
@@ -340,8 +340,8 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
   }
   if (tool === 'short_position') {
     return {
-      strokeColor: '#EF5350',
-      fillColor: '#EF5350',
+      strokeColor: '#F23645',
+      fillColor: '#F23645',
       fillOpacity: 0.2,
       lineWidth: 1,
       lineStyle: 'solid',
@@ -365,7 +365,7 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
     lineWidth: 2,
     lineStyle: 'solid',
     fontSize: 12,
-    textColor: '#D1D4DC',
+    textColor: '#DBDBDB',
   };
 }
 

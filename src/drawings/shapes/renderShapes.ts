@@ -22,6 +22,7 @@ export function renderShapeDrawing(
   const p0 = pts[0];
   const p1 = pts[1];
   const p2 = pts[2];
+  const plotW = mapper.plotWidth ?? mapper.width;
 
   ctx.save();
   ctx.strokeStyle = style.strokeColor;
@@ -29,8 +30,8 @@ export function renderShapeDrawing(
   applyLineStyle(ctx, style.lineStyle);
 
   if (tool === 'rectangle' && p1) {
-    const x1 = Math.min(p0.x, p1.x);
-    const x2 = style.extendRight ? mapper.width : Math.max(p0.x, p1.x);
+    const x1 = style.extendLeft ? 0 : Math.min(p0.x, p1.x);
+    const x2 = style.extendRight ? plotW : Math.max(p0.x, p1.x);
     const y1 = Math.min(p0.y, p1.y);
     const y2 = Math.max(p0.y, p1.y);
     ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
@@ -51,10 +52,16 @@ export function renderShapeDrawing(
       ctx.restore();
     }
 
-    if (drawing.text) {
+    if (drawing.text && drawing.text.trim()) {
+      ctx.save();
+      ctx.setLineDash([]);
+      const weight = style.bold ? '700' : '600';
+      const italic = style.italic ? 'italic ' : '';
       ctx.fillStyle = style.textColor || style.strokeColor;
-      ctx.font = `600 ${style.fontSize || 11}px "Plus Jakarta Sans", sans-serif`;
-      ctx.fillText(drawing.text, x1 + 6, y1 + 14);
+      ctx.font = `${italic}${weight} ${style.fontSize || 11}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(drawing.text, x1 + 6, y1 + (style.fontSize || 11) + 4);
+      ctx.restore();
     }
   } else if (tool === 'rotated_rectangle' && p1) {
     const dx = p1.x - p0.x;

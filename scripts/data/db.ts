@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import type { SymbolId } from '../../src/data/types';
+import type { SymbolId } from '../../src/data/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,7 +17,7 @@ export interface SymbolSourceConfig {
   symbol: SymbolId;
   source: 'binance' | 'dukascopy';
   sourceSymbol: string;
-  priceType: 'spot' | 'bid';
+  priceType: 'spot' | 'mid' | 'bid';
   note: string;
   is24x7: boolean;
   flagLargeMovePct: number | null;
@@ -29,7 +29,7 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     source: 'binance',
     sourceSymbol: 'BTCUSDT',
     priceType: 'spot',
-    note: 'Binance Spot BTCUSDT (quoted in USDT, not USD)',
+    note: 'Binance Spot BTCUSDT (Spot live & historical)',
     is24x7: true,
     flagLargeMovePct: null,
   },
@@ -37,8 +37,8 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     symbol: 'OANDA:XAUUSD',
     source: 'dukascopy',
     sourceSymbol: 'xauusd',
-    priceType: 'bid',
-    note: 'Dukascopy XAU/USD spot gold (bid)',
+    priceType: 'mid',
+    note: 'Dukascopy XAU/USD Spot Gold (Mid = (Bid+Ask)/2)',
     is24x7: false,
     flagLargeMovePct: 0.05,
   },
@@ -46,8 +46,8 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     symbol: 'EURUSD',
     source: 'dukascopy',
     sourceSymbol: 'eurusd',
-    priceType: 'bid',
-    note: 'Dukascopy EUR/USD (bid)',
+    priceType: 'mid',
+    note: 'Dukascopy EUR/USD Spot FX (Mid = (Bid+Ask)/2)',
     is24x7: false,
     flagLargeMovePct: 0.05,
   },
@@ -55,8 +55,8 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     symbol: 'USDJPY',
     source: 'dukascopy',
     sourceSymbol: 'usdjpy',
-    priceType: 'bid',
-    note: 'Dukascopy USD/JPY (bid)',
+    priceType: 'mid',
+    note: 'Dukascopy USD/JPY Spot FX (Mid = (Bid+Ask)/2)',
     is24x7: false,
     flagLargeMovePct: 0.05,
   },
@@ -64,8 +64,8 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     symbol: 'USTEC',
     source: 'dukascopy',
     sourceSymbol: 'usatechidxusd',
-    priceType: 'bid',
-    note: 'Dukascopy US Tech 100 Index CFD (bid)',
+    priceType: 'mid',
+    note: 'Dukascopy US Tech 100 Spot CFD (Mid = (Bid+Ask)/2)',
     is24x7: false,
     flagLargeMovePct: null,
   },
@@ -73,8 +73,8 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     symbol: 'DE30',
     source: 'dukascopy',
     sourceSymbol: 'deuidxeur',
-    priceType: 'bid',
-    note: 'Dukascopy Germany 40 Index CFD (bid, quoted in EUR)',
+    priceType: 'mid',
+    note: 'Dukascopy Germany 40 Spot CFD (Mid = (Bid+Ask)/2, EUR)',
     is24x7: false,
     flagLargeMovePct: null,
   },
@@ -95,7 +95,7 @@ export interface DatasetRow {
   symbol: SymbolId;
   source: 'binance' | 'dukascopy';
   source_symbol: string;
-  price_type: 'spot' | 'bid';
+  price_type: 'spot' | 'mid' | 'bid';
   min_ts: number | null;
   max_ts: number | null;
   bar_count: number;
@@ -113,7 +113,7 @@ export interface ManifestEntry {
   symbol: SymbolId;
   source: 'binance' | 'dukascopy';
   sourceSymbol: string;
-  priceType: 'spot' | 'bid';
+  priceType: 'spot' | 'mid' | 'bid';
   minTs: number | null;
   maxTs: number | null;
   minIso: string | null;

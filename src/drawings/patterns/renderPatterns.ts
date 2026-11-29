@@ -6,14 +6,14 @@ function drawLabeledNodes(ctx: CanvasRenderingContext2D, pts: ScreenPoint[], lab
   ctx.textAlign = 'center';
   for (let i = 0; i < pts.length && i < labels.length; i++) {
     const p = pts[i];
-    ctx.fillStyle = '#1E222D';
+    ctx.fillStyle = '#1E1E1E';
     ctx.beginPath();
     ctx.arc(p.x, p.y - 14, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#D1D4DC';
+    ctx.fillStyle = '#DBDBDB';
     ctx.fillText(labels[i], p.x, p.y - 10);
   }
 }

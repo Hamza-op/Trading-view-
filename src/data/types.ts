@@ -18,7 +18,7 @@ export interface DatasetInfo {
   symbol: SymbolId;
   source: 'binance' | 'dukascopy';
   sourceSymbol: string;
-  priceType: 'spot' | 'bid';
+  priceType: 'spot' | 'mid' | 'bid';
   note: string;
   minTs: number | null;
   maxTs: number | null;
@@ -33,7 +33,7 @@ export interface DatasetCatalogItem {
   symbol: SymbolId;
   source: 'binance' | 'dukascopy';
   sourceSymbol: string;
-  priceType: 'spot' | 'bid';
+  priceType: 'spot' | 'mid' | 'bid';
   note: string;
 }
 
@@ -124,6 +124,10 @@ export interface MarketTick {
   change: number;
   changePct: number;
   timestamp: number;
+  candle?: Candle;
+  recentBars?: Candle[];
+  isFinal?: boolean;
+  source?: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo';
 }
 
 export type IndicatorType =

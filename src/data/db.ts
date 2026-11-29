@@ -393,6 +393,11 @@ export const persistence = {
   savePreferences: (prefs: PersistedPreferences) => dbSet('preferences', 'user', prefs),
   loadPreferences: () => dbGet<PersistedPreferences>('preferences', 'user'),
 
+  saveWorkspace: (workspace: import('./browserStorage').PersistedWorkspaceSnapshot) =>
+    dbSet('preferences', 'workspace_v1', workspace),
+  loadWorkspace: () =>
+    dbGet<import('./browserStorage').PersistedWorkspaceSnapshot>('preferences', 'workspace_v1'),
+
   saveHistoryChunk,
   loadHistoryChunk,
   pruneHistoryChunks,

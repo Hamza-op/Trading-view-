@@ -1,7 +1,7 @@
-import type { SymbolId } from '../../src/data/types';
+import type { SymbolId } from '../../src/data/types.ts';
 import {
   ALL_SYMBOLS,
-  DatasetRow,
+  type DatasetRow,
   MARKET_DB_PATH,
   SYMBOL_SOURCES,
   ensureDataDirs,
@@ -9,9 +9,9 @@ import {
   insertBarsBatch,
   openMarketDb,
   writeManifest,
-} from './db';
-import { SyncProgressEvent, syncBinanceSymbol } from './sources/binance';
-import { syncDukascopySymbol } from './sources/dukascopy';
+} from './db.ts';
+import { type SyncProgressEvent, syncBinanceSymbol } from './sources/binance.ts';
+import { syncDukascopySymbol } from './sources/dukascopy.ts';
 import fs from 'fs';
 
 export interface RunSyncOptions {

@@ -24,7 +24,7 @@ export interface CandleWindowResponse {
     symbol: SymbolId;
     source: 'binance' | 'dukascopy';
     sourceSymbol: string;
-    priceType: 'spot' | 'bid';
+    priceType: 'spot' | 'mid' | 'bid';
     isReal: true;
     tf: Timeframe;
     asOf: number;
@@ -138,11 +138,10 @@ export async function fetchLatestQuoteForSymbol(symbol: SymbolId): Promise<{
   prevClose: number;
   time: number;
 } | null> {
-  const ds = datasetRegistry.get(symbol);
-  if (!ds || ds.barCount === 0 || ds.maxTs == null) return null;
   try {
     const res = await fetch(
-      `/api/candles?symbol=${encodeURIComponent(symbol)}&tf=1D&asOf=${ds.maxTs}&limit=2`
+      `/api/candles?symbol=${encodeURIComponent(symbol)}&tf=1D&limit=2`,
+      { cache: 'no-store' }
     );
     if (!res.ok) return null;
     const payload = (await res.json()) as CandleWindowResponse;
@@ -167,27 +166,32 @@ export async function fetchChartCandlesWindow(params: {
 }): Promise<CandleWindowResponse> {
   const { symbol, tf, asOf, limit = 1200, signal } = params;
   const ds = datasetRegistry.get(symbol);
-  const effectiveAsOf = asOf != null ? Math.floor(asOf) : ds?.maxTs ?? undefined;
+  const isLiveWindow = asOf == null;
+  const effectiveAsOf = !isLiveWindow ? Math.floor(asOf) : undefined;
   const syncStamp = ds?.syncedAt ?? 0;
-  const cacheKey = `${symbol}:${tf}:${effectiveAsOf ?? 'latest'}:${limit}:${syncStamp}`;
+  const cacheKey = `${symbol}:${tf}:${effectiveAsOf ?? 'live'}:${limit}:${syncStamp}`;
 
-  const cached = lruGet(windowLru, cacheKey);
-  if (cached && ds && ds.minTs != null && ds.maxTs != null) {
-    return {
-      candles: cached,
-      meta: {
-        symbol,
-        source: ds.source,
-        sourceSymbol: ds.sourceSymbol,
-        priceType: ds.priceType,
-        isReal: true,
-        tf,
-        asOf: effectiveAsOf ?? ds.maxTs,
-        minTs: ds.minTs,
-        maxTs: ds.maxTs,
-        syncedAt: syncStamp,
-      },
-    };
+  // Only serve from LRU cache for historical replay windows (asOf != null).
+  // Live windows always fetch fresh up-to-the-second market candles from the server.
+  if (!isLiveWindow) {
+    const cached = lruGet(windowLru, cacheKey);
+    if (cached && ds && ds.minTs != null && ds.maxTs != null) {
+      return {
+        candles: cached,
+        meta: {
+          symbol,
+          source: ds.source,
+          sourceSymbol: ds.sourceSymbol,
+          priceType: ds.priceType,
+          isReal: true,
+          tf,
+          asOf: effectiveAsOf ?? ds.maxTs,
+          minTs: ds.minTs,
+          maxTs: ds.maxTs,
+          syncedAt: syncStamp,
+        },
+      };
+    }
   }
 
   const qs = new URLSearchParams({
@@ -199,7 +203,10 @@ export async function fetchChartCandlesWindow(params: {
     qs.set('asOf', String(effectiveAsOf));
   }
 
-  const res = await fetch(`/api/candles?${qs.toString()}`, { signal });
+  const res = await fetch(`/api/candles?${qs.toString()}`, {
+    signal,
+    cache: isLiveWindow ? 'no-store' : 'default',
+  });
   if (!res.ok) {
     let errMsg = `HTTP ${res.status}`;
     try {
@@ -211,9 +218,11 @@ export async function fetchChartCandlesWindow(params: {
     throw new Error(errMsg);
   }
   const data = (await res.json()) as CandleWindowResponse;
-  lruSet(windowLru, cacheKey, data.candles, MAX_WINDOW_CACHE);
+  if (!isLiveWindow) {
+    lruSet(windowLru, cacheKey, data.candles, MAX_WINDOW_CACHE);
+  }
 
-  if (data.candles.length > 0 && effectiveAsOf === data.meta.maxTs) {
+  if (data.candles.length > 0 && (isLiveWindow || effectiveAsOf === data.meta.maxTs)) {
     const last = data.candles[data.candles.length - 1];
     const prev = data.candles.length > 1 ? data.candles[data.candles.length - 2] : last;
     latestCloseCache.set(symbol, { price: last.close, prevClose: prev.close, time: last.time });

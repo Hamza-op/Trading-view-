@@ -30,13 +30,13 @@ export const ConfirmDialog: React.FC = () => {
       onClick={closeConfirm}
     >
       <div
-        className="w-full max-w-[400px] bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl overflow-hidden"
+        className="w-full max-w-[400px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
           <div className="flex items-center gap-2">
-            {confirmDialog.danger && <AlertTriangle className="w-4 h-4 text-[#EF5350]" />}
-            <h2 id="confirm-dialog-title" className="text-sm font-semibold text-[#F0F3FA]">
+            {confirmDialog.danger && <AlertTriangle className="w-4 h-4 text-[#F23645]" />}
+            <h2 id="confirm-dialog-title" className="text-sm font-semibold text-[#F2F2F2]">
               {confirmDialog.title}
             </h2>
           </div>
@@ -44,21 +44,21 @@ export const ConfirmDialog: React.FC = () => {
             type="button"
             onClick={closeConfirm}
             aria-label="Close confirmation"
-            className="p-1 rounded text-[#A1A7B5] hover:text-white hover:bg-[#2A2E39]"
+            className="p-1 rounded text-[#9598A1] hover:text-white hover:bg-[#2E2E2E]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-4 py-4 text-xs leading-relaxed text-[#D1D4DC]">
+        <div className="px-4 py-4 text-xs leading-relaxed text-[#DBDBDB]">
           {confirmDialog.message}
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#2A2E39] bg-[#131722]/60">
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#2E2E2E] bg-[#0F0F0F]/60">
           <button
             type="button"
             onClick={closeConfirm}
-            className="px-3 py-1.5 rounded text-xs font-medium bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] transition-colors"
+            className="px-3 py-1.5 rounded text-xs font-medium bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] transition-colors"
           >
             {confirmDialog.cancelLabel || 'Cancel'}
           </button>
@@ -72,7 +72,7 @@ export const ConfirmDialog: React.FC = () => {
             }}
             className={`px-3 py-1.5 rounded text-xs font-semibold text-white transition-colors ${
               confirmDialog.danger
-                ? 'bg-[#EF5350] hover:bg-[#D32F2F]'
+                ? 'bg-[#F23645] hover:bg-[#D32F2F]'
                 : 'bg-[#2962FF] hover:bg-[#1E53E5]'
             }`}
           >

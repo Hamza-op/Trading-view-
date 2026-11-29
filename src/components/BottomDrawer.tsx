@@ -71,7 +71,7 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number; 
 }) => {
   if (curve.length < 2) {
     return (
-      <div className="h-32 flex items-center justify-center text-xs text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]">
+      <div className="h-32 flex items-center justify-center text-xs text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]">
         Execute trades or run a strategy to plot your equity curve.
       </div>
     );
@@ -98,10 +98,10 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number; 
   const isProfit = finalEq >= startingBalance;
 
   return (
-    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
+    <div className="border border-[#2E2E2E] rounded bg-[#0F0F0F] p-2">
       <div className="flex items-center justify-between text-[11px] mb-1">
-        <span className="text-[#A1A7B5] font-medium">{title}</span>
-        <span className={`font-mono font-semibold tabular-nums ${isProfit ? 'text-[#26A69A]' : 'text-[#EF5350]'}`}>
+        <span className="text-[#9598A1] font-medium">{title}</span>
+        <span className={`font-mono font-semibold tabular-nums ${isProfit ? 'text-[#089981]' : 'text-[#F23645]'}`}>
           ${finalEq.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </span>
       </div>
@@ -111,7 +111,7 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number; 
           y1={baseY}
           x2={W - pad}
           y2={baseY}
-          stroke="#2A2E39"
+          stroke="#2E2E2E"
           strokeDasharray="4 4"
           strokeWidth="1"
         />
@@ -119,7 +119,7 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number; 
         <path
           d={eqLine}
           fill="none"
-          stroke={isProfit ? '#26A69A' : '#EF5350'}
+          stroke={isProfit ? '#089981' : '#F23645'}
           strokeWidth="2"
         />
       </svg>
@@ -130,7 +130,7 @@ const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number; 
 const DrawdownChartSvg: React.FC<{ curve: EquityPoint[] }> = ({ curve }) => {
   if (curve.length < 2) {
     return (
-      <div className="h-32 flex items-center justify-center text-xs text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]">
+      <div className="h-32 flex items-center justify-center text-xs text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]">
         Drawdown curve appears after closed trades.
       </div>
     );
@@ -149,17 +149,17 @@ const DrawdownChartSvg: React.FC<{ curve: EquityPoint[] }> = ({ curve }) => {
   const ddArea = `M ${xAt(0).toFixed(1)} ${pad} ${ddLine.slice(1)} L ${xAt(curve.length - 1).toFixed(1)} ${pad} Z`;
 
   return (
-    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
+    <div className="border border-[#2E2E2E] rounded bg-[#0F0F0F] p-2">
       <div className="flex items-center justify-between text-[11px] mb-1">
-        <span className="text-[#A1A7B5] font-medium">Drawdown Curve (%)</span>
-        <span className="font-mono font-semibold tabular-nums text-[#EF5350]">
+        <span className="text-[#9598A1] font-medium">Drawdown Curve (%)</span>
+        <span className="font-mono font-semibold tabular-nums text-[#F23645]">
           Max -{maxDd.toFixed(2)}%
         </span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-28 block">
-        <line x1={pad} y1={pad} x2={W - pad} y2={pad} stroke="#2A2E39" strokeWidth="1" />
+        <line x1={pad} y1={pad} x2={W - pad} y2={pad} stroke="#2E2E2E" strokeWidth="1" />
         <path d={ddArea} fill="rgba(239, 83, 80, 0.22)" />
-        <path d={ddLine} fill="none" stroke="#EF5350" strokeWidth="1.8" />
+        <path d={ddLine} fill="none" stroke="#F23645" strokeWidth="1.8" />
       </svg>
     </div>
   );
@@ -171,24 +171,24 @@ const RHistogramSvg: React.FC<{ buckets: RDistributionBucket[] }> = ({ buckets }
 
   if (total === 0) {
     return (
-      <div className="h-32 flex items-center justify-center text-xs text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]">
+      <div className="h-32 flex items-center justify-center text-xs text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]">
         R-multiple histogram appears after closed trades.
       </div>
     );
   }
 
   return (
-    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
+    <div className="border border-[#2E2E2E] rounded bg-[#0F0F0F] p-2">
       <div className="flex items-center justify-between text-[11px] mb-1.5">
-        <span className="text-[#A1A7B5] font-medium">R-Multiple Distribution</span>
-        <span className="font-mono text-[10px] text-[#A1A7B5]">{total} trades</span>
+        <span className="text-[#9598A1] font-medium">R-Multiple Distribution</span>
+        <span className="font-mono text-[10px] text-[#9598A1]">{total} trades</span>
       </div>
       <div className="grid grid-cols-7 gap-1.5 items-end h-24 pt-2">
         {buckets.map((b) => {
           const pct = Math.round((b.count / maxCount) * 100);
           return (
             <div key={b.label} className="flex flex-col items-center h-full justify-end gap-1">
-              <span className="text-[9px] font-mono text-[#D1D4DC] tabular-nums">
+              <span className="text-[9px] font-mono text-[#DBDBDB] tabular-nums">
                 {b.count > 0 ? b.count : ''}
               </span>
               <div className="w-full flex-1 flex items-end">
@@ -196,14 +196,14 @@ const RHistogramSvg: React.FC<{ buckets: RDistributionBucket[] }> = ({ buckets }
                   style={{ height: `${Math.max(b.count > 0 ? 8 : 2, pct)}%` }}
                   className={`w-full rounded-t ${
                     b.count === 0
-                      ? 'bg-[#2A2E39]/50'
+                      ? 'bg-[#2E2E2E]/50'
                       : b.isPositive
-                      ? 'bg-[#26A69A]/85'
-                      : 'bg-[#EF5350]/85'
+                      ? 'bg-[#089981]/85'
+                      : 'bg-[#F23645]/85'
                   }`}
                 />
               </div>
-              <span className="text-[9px] font-mono text-[#A1A7B5] whitespace-nowrap">{b.label}</span>
+              <span className="text-[9px] font-mono text-[#9598A1] whitespace-nowrap">{b.label}</span>
             </div>
           );
         })}
@@ -247,16 +247,16 @@ const RunCompareSvg: React.FC<{ runA: SavedRun; runB: SavedRun }> = ({ runA, run
     .join(' ');
 
   return (
-    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2.5 space-y-2">
+    <div className="border border-[#2E2E2E] rounded bg-[#0F0F0F] p-2.5 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className="font-semibold text-[#D1D4DC]">Overlaid Equity Comparison (% Return)</span>
+        <span className="font-semibold text-[#DBDBDB]">Overlaid Equity Comparison (% Return)</span>
         <div className="flex items-center gap-3 font-mono text-[10px]">
           <span className="flex items-center gap-1 text-[#2962FF]">
             <span className="w-2.5 h-0.5 bg-[#2962FF] inline-block" />
             {runA.name}
           </span>
-          <span className="flex items-center gap-1 text-[#26A69A]">
-            <span className="w-2.5 h-0.5 bg-[#26A69A] inline-block" />
+          <span className="flex items-center gap-1 text-[#089981]">
+            <span className="w-2.5 h-0.5 bg-[#089981] inline-block" />
             {runB.name}
           </span>
         </div>
@@ -267,12 +267,12 @@ const RunCompareSvg: React.FC<{ runA: SavedRun; runB: SavedRun }> = ({ runA, run
           y1={yAt(0)}
           x2={W - pad}
           y2={yAt(0)}
-          stroke="#2A2E39"
+          stroke="#2E2E2E"
           strokeDasharray="4 4"
           strokeWidth="1"
         />
         {pctA.length >= 2 && <path d={pathA} fill="none" stroke="#2962FF" strokeWidth="2" />}
-        {pctB.length >= 2 && <path d={pathB} fill="none" stroke="#26A69A" strokeWidth="2" />}
+        {pctB.length >= 2 && <path d={pathB} fill="none" stroke="#089981" strokeWidth="2" />}
       </svg>
     </div>
   );
@@ -625,8 +625,8 @@ export const BottomDrawer: React.FC = () => {
     <section
       data-testid="bottom-drawer"
       aria-label="Trading and Analytics Drawer"
-      style={{ height: open ? height : 36 }}
-      className="shrink-0 bg-[#131722] flex flex-col select-none z-20"
+      style={{ height: open ? height : 38 }}
+      className="shrink-0 bg-[#0F0F0F] flex flex-col select-none z-20"
     >
       {/* Top Resize Handle */}
       {open && (
@@ -636,72 +636,75 @@ export const BottomDrawer: React.FC = () => {
         />
       )}
 
-      {/* Drawer Tab Header Bar */}
-      <div className="h-[36px] shrink-0 flex items-center justify-between px-2 sm:px-3 border-b border-[#2A2E39]/70">
-        <div className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar">
+      {/* TradingView-style Bottom Panel Tab Bar */}
+      <div className="h-[38px] shrink-0 flex items-center justify-between px-2 sm:px-3 gap-3 border-b border-[#2E2E2E]">
+        <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
           {(
             [
-              [
-                'positions',
-                `Trading Panel (${positions.length + pendingOrders.length})`,
-                `Trade (${positions.length + pendingOrders.length})`,
-                TrendingUp,
-              ],
-              [
-                'journal',
-                `Trade Journal (${closedTrades.length})`,
-                `Journal (${closedTrades.length})`,
-                BookOpen,
-              ],
-              ['analytics', 'Performance', 'Stats', BarChart3],
-              ['runs', `Runs (${savedRuns.length})`, `Runs (${savedRuns.length})`, Archive],
-              ['strategy', 'Strategy Tester', 'Strategy', Code2],
+              ['positions', 'Trading Panel', 'Trade', positions.length + pendingOrders.length],
+              ['journal', 'Trade Journal', 'Journal', closedTrades.length],
+              ['analytics', 'Performance', 'Stats', 0],
+              ['runs', 'Runs', 'Runs', savedRuns.length],
+              ['strategy', 'Strategy Tester', 'Strategy', 0],
             ] as const
-          ).map(([id, fullLabel, shortLabel, Icon]) => (
+          ).map(([id, fullLabel, shortLabel, count]) => (
             <button
               key={id}
               type="button"
               data-testid={`drawer-tab-${id}`}
               onClick={() => setBottomDrawerTab(id)}
-              className={`flex items-center gap-1.5 px-2.5 h-[36px] text-[12px] font-medium border-b-2 whitespace-nowrap transition-colors ${
+              className={`relative flex items-center gap-1.5 px-2.5 h-[38px] text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 open && tab === id
-                  ? 'border-[#2962FF] text-[#F0F3FA]'
-                  : 'border-transparent text-[#A1A7B5] hover:text-[#D1D4DC]'
+                  ? 'text-[#F2F2F2]'
+                  : 'text-[#9598A1] hover:text-[#F2F2F2]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">{fullLabel}</span>
               <span className="sm:hidden">{shortLabel}</span>
+              {count > 0 && (
+                <span className="text-[11px] tabular-nums text-[#9598A1]">{count}</span>
+              )}
+              {open && tab === id && (
+                <span className="absolute bottom-0 left-2.5 right-2.5 h-[2px] bg-[#2962FF]" />
+              )}
             </button>
           ))}
         </div>
 
-        {/* Account Summary Strip + Collapse Toggle */}
-        <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums shrink-0">
-          <div className="hidden md:flex items-center gap-3">
-            <span className="text-[#A1A7B5]">
-              Bal <strong className="text-[#D1D4DC]">${balance.toFixed(2)}</strong>
+        {/* Account Summary + Collapse Toggle */}
+        <div className="flex items-center gap-3 text-[12px] tabular-nums shrink-0">
+          <div className="hidden xl:flex items-center gap-3.5">
+            <span className="text-[#9598A1]">
+              Balance <span className="text-[#DBDBDB] font-medium ml-1">${balance.toFixed(2)}</span>
             </span>
-            <span className="text-[#A1A7B5]">
-              Eq{' '}
-              <strong className={equity >= startingBalance ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
+            <span className="text-[#9598A1]">
+              Equity{' '}
+              <span
+                className={`font-medium ml-1 ${
+                  equity >= startingBalance ? 'text-[#089981]' : 'text-[#F23645]'
+                }`}
+              >
                 ${equity.toFixed(2)}
-              </strong>
+              </span>
             </span>
-            <span className="text-[#A1A7B5]">
+            <span className="text-[#9598A1]">
               Open P&amp;L{' '}
-              <strong className={totalUnrealized >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
+              <span
+                className={`font-medium ml-1 ${
+                  totalUnrealized >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
+                }`}
+              >
                 {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
-              </strong>
+              </span>
             </span>
           </div>
           <button
             type="button"
             onClick={() => setBottomDrawerOpen(!open)}
             aria-label={open ? 'Collapse Bottom Drawer' : 'Expand Bottom Drawer'}
-            className="p-1 rounded hover:bg-[#2A2E39] text-[#A1A7B5] hover:text-[#D1D4DC]"
+            className="w-7 h-7 rounded hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#F2F2F2] flex items-center justify-center transition-colors"
           >
-            {open ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            {open ? <ChevronDown className="w-4 h-4" strokeWidth={1.5} /> : <ChevronUp className="w-4 h-4" strokeWidth={1.5} />}
           </button>
         </div>
       </div>
@@ -712,7 +715,7 @@ export const BottomDrawer: React.FC = () => {
           {/* Inspected Run Banner (applies to Journal & Performance tabs) */}
           {inspectedRun && (tab === 'journal' || tab === 'analytics') && (
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded bg-[#2962FF]/15 border border-[#2962FF]/40 text-[11px]">
-              <span className="text-[#D1D4DC]">
+              <span className="text-[#DBDBDB]">
                 Inspecting archived run: <strong>{inspectedRun.name}</strong> ({inspectedRun.tradeCount} trades)
               </span>
               <button
@@ -729,7 +732,7 @@ export const BottomDrawer: React.FC = () => {
           {tab === 'positions' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-[#D1D4DC]">
+                <span className="font-semibold text-[#DBDBDB]">
                   Open Positions ({positions.length})
                 </span>
                 <div className="flex items-center gap-2">
@@ -745,7 +748,7 @@ export const BottomDrawer: React.FC = () => {
                           onConfirm: () => flattenAllPositions(),
                         })
                       }
-                      className="px-2 py-1 rounded bg-[#EF5350]/15 text-[#EF5350] hover:bg-[#EF5350] hover:text-white text-[11px] font-medium"
+                      className="px-2 py-1 rounded bg-[#F23645]/15 text-[#F23645] hover:bg-[#F23645] hover:text-white text-[11px] font-medium"
                     >
                       Flatten All
                     </button>
@@ -764,7 +767,7 @@ export const BottomDrawer: React.FC = () => {
                         onConfirm: () => saveRunAndReset(),
                       })
                     }
-                    className="px-2 py-1 rounded bg-[#2A2E39] text-[#D1D4DC] hover:bg-[#363A45] text-[11px]"
+                    className="px-2 py-1 rounded bg-[#2E2E2E] text-[#DBDBDB] hover:bg-[#3D3D3D] text-[11px]"
                   >
                     Save Run &amp; Reset
                   </button>
@@ -772,16 +775,16 @@ export const BottomDrawer: React.FC = () => {
               </div>
 
               {positions.length === 0 ? (
-                <div className="py-5 text-center text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]/50">
-                  No open positions. Click <strong className="text-[#D1D4DC]">Trade</strong> in the top bar or press{' '}
-                  <kbd className="font-mono px-1 bg-[#2A2E39] rounded">B</kbd> /{' '}
-                  <kbd className="font-mono px-1 bg-[#2A2E39] rounded">S</kbd> to execute an order.
+                <div className="py-5 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
+                  No open positions. Click <strong className="text-[#DBDBDB]">Trade</strong> in the top bar or press{' '}
+                  <kbd className="font-mono px-1 bg-[#2E2E2E] rounded">B</kbd> /{' '}
+                  <kbd className="font-mono px-1 bg-[#2E2E2E] rounded">S</kbd> to execute an order.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
                     <thead>
-                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                      <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
                         <th className="py-1.5 pr-3">Symbol</th>
                         <th className="py-1.5 pr-3">Side</th>
                         <th className="py-1.5 pr-3 text-right">Lots</th>
@@ -793,18 +796,18 @@ export const BottomDrawer: React.FC = () => {
                         <th className="py-1.5 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#2A2E39]/60">
+                    <tbody className="divide-y divide-[#2E2E2E]/60">
                       {positions.map((pos) => {
                         const px = activePrices[pos.symbol]?.price ?? pos.entryPrice;
                         const { pnlUsd, rMultiple } = getPositionUnrealized(pos, px);
                         return (
-                          <tr key={pos.id} className="hover:bg-[#2A2E39]/30">
-                            <td className="py-1.5 pr-3 font-sans font-semibold text-[#D1D4DC]">
+                          <tr key={pos.id} className="hover:bg-[#2E2E2E]/30">
+                            <td className="py-1.5 pr-3 font-sans font-semibold text-[#DBDBDB]">
                               {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[pos.symbol].ticker}
                             </td>
                             <td
                               className={`py-1.5 pr-3 font-semibold uppercase ${
-                                pos.side === 'buy' ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                                pos.side === 'buy' ? 'text-[#089981]' : 'text-[#F23645]'
                               }`}
                             >
                               {pos.side}
@@ -814,15 +817,15 @@ export const BottomDrawer: React.FC = () => {
                               {formatPrice(pos.entryPrice, pos.symbol)}
                             </td>
                             <td className="py-1.5 pr-3 text-right">{formatPrice(px, pos.symbol)}</td>
-                            <td className="py-1.5 pr-3 text-right text-[#EF5350]">
+                            <td className="py-1.5 pr-3 text-right text-[#F23645]">
                               {pos.stopLoss != null ? formatPrice(pos.stopLoss, pos.symbol) : '—'}
                             </td>
-                            <td className="py-1.5 pr-3 text-right text-[#26A69A]">
+                            <td className="py-1.5 pr-3 text-right text-[#089981]">
                               {pos.takeProfit != null ? formatPrice(pos.takeProfit, pos.symbol) : '—'}
                             </td>
                             <td
                               className={`py-1.5 pr-3 text-right font-semibold ${
-                                pnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                                pnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
                               }`}
                             >
                               {pnlUsd >= 0 ? '+' : ''}${pnlUsd.toFixed(2)} ({rMultiple >= 0 ? '+' : ''}
@@ -832,35 +835,35 @@ export const BottomDrawer: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => movePositionToBreakeven(pos.id)}
-                                className="px-1.5 py-0.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC]"
+                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
                               >
                                 BE
                               </button>
                               <button
                                 type="button"
                                 onClick={() => closePosition(pos.id, 0.25)}
-                                className="px-1.5 py-0.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC]"
+                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
                               >
                                 25%
                               </button>
                               <button
                                 type="button"
                                 onClick={() => closePosition(pos.id, 0.5)}
-                                className="px-1.5 py-0.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC]"
+                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
                               >
                                 50%
                               </button>
                               <button
                                 type="button"
                                 onClick={() => reversePosition(pos.id)}
-                                className="px-1.5 py-0.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC]"
+                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
                               >
                                 Rev
                               </button>
                               <button
                                 type="button"
                                 onClick={() => closePosition(pos.id, 1)}
-                                className="px-1.5 py-0.5 rounded bg-[#EF5350]/20 text-[#EF5350] hover:bg-[#EF5350] hover:text-white"
+                                className="px-1.5 py-0.5 rounded bg-[#F23645]/20 text-[#F23645] hover:bg-[#F23645] hover:text-white"
                               >
                                 Close
                               </button>
@@ -875,12 +878,12 @@ export const BottomDrawer: React.FC = () => {
 
               {pendingOrders.length > 0 && (
                 <div className="pt-2">
-                  <div className="font-semibold text-[#D1D4DC] mb-1.5">
+                  <div className="font-semibold text-[#DBDBDB] mb-1.5">
                     Pending Orders ({pendingOrders.length})
                   </div>
                   <table className="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
                     <thead>
-                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                      <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
                         <th className="py-1">Symbol</th>
                         <th className="py-1">Type</th>
                         <th className="py-1 text-right">Lots</th>
@@ -890,10 +893,10 @@ export const BottomDrawer: React.FC = () => {
                         <th className="py-1 text-right">Cancel</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#2A2E39]/60">
+                    <tbody className="divide-y divide-[#2E2E2E]/60">
                       {pendingOrders.map((o) => (
                         <tr key={o.id}>
-                          <td className="py-1.5 font-sans text-[#D1D4DC]">
+                          <td className="py-1.5 font-sans text-[#DBDBDB]">
                             {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[o.symbol].ticker}
                           </td>
                           <td className="py-1.5 uppercase text-[#FBC02D]">
@@ -901,17 +904,17 @@ export const BottomDrawer: React.FC = () => {
                           </td>
                           <td className="py-1.5 text-right">{o.lots.toFixed(2)}</td>
                           <td className="py-1.5 text-right">{formatPrice(o.entryPrice, o.symbol)}</td>
-                          <td className="py-1.5 text-right text-[#EF5350]">
+                          <td className="py-1.5 text-right text-[#F23645]">
                             {o.stopLoss != null ? formatPrice(o.stopLoss, o.symbol) : '—'}
                           </td>
-                          <td className="py-1.5 text-right text-[#26A69A]">
+                          <td className="py-1.5 text-right text-[#089981]">
                             {o.takeProfit != null ? formatPrice(o.takeProfit, o.symbol) : '—'}
                           </td>
                           <td className="py-1.5 text-right">
                             <button
                               type="button"
                               onClick={() => cancelPendingOrder(o.id)}
-                              className="px-1.5 py-0.5 rounded text-[#EF5350] hover:bg-[#EF5350]/20"
+                              className="px-1.5 py-0.5 rounded text-[#F23645] hover:bg-[#F23645]/20"
                             >
                               Cancel
                             </button>
@@ -929,7 +932,7 @@ export const BottomDrawer: React.FC = () => {
           {tab === 'journal' && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-[#D1D4DC]">
+                <span className="font-semibold text-[#DBDBDB]">
                   Closed Trades &amp; Execution Journal ({filteredJournalTrades.length}/{journalSourceTrades.length})
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -937,7 +940,7 @@ export const BottomDrawer: React.FC = () => {
                     aria-label="Filter by session"
                     value={filterSession}
                     onChange={(e) => setFilterSession(e.target.value)}
-                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                    className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-1 text-[11px] text-[#DBDBDB]"
                   >
                     <option value="ALL">All Sessions</option>
                     <option value="Asian">Asian</option>
@@ -949,7 +952,7 @@ export const BottomDrawer: React.FC = () => {
                     aria-label="Filter by direction"
                     value={filterDirection}
                     onChange={(e) => setFilterDirection(e.target.value as 'ALL' | 'buy' | 'sell')}
-                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                    className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-1 text-[11px] text-[#DBDBDB]"
                   >
                     <option value="ALL">Both Sides</option>
                     <option value="buy">Long Only</option>
@@ -959,7 +962,7 @@ export const BottomDrawer: React.FC = () => {
                     aria-label="Filter by tag"
                     value={filterTag}
                     onChange={(e) => setFilterTag(e.target.value)}
-                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                    className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-1 text-[11px] text-[#DBDBDB]"
                   >
                     <option value="ALL">All Tags</option>
                     {allAvailableTags.map((tg) => (
@@ -972,7 +975,7 @@ export const BottomDrawer: React.FC = () => {
                     aria-label="Filter by UTC hour"
                     value={filterHour}
                     onChange={(e) => setFilterHour(e.target.value)}
-                    className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-1 text-[11px] text-[#D1D4DC]"
+                    className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-1 text-[11px] text-[#DBDBDB]"
                   >
                     <option value="ALL">All Hours</option>
                     {Array.from({ length: 24 }, (_, h) => (
@@ -985,7 +988,7 @@ export const BottomDrawer: React.FC = () => {
                     type="button"
                     onClick={handleExportJournalCsv}
                     disabled={filteredJournalTrades.length === 0}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-[11px] disabled:opacity-40"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-[11px] disabled:opacity-40"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Export CSV</span>
@@ -994,14 +997,14 @@ export const BottomDrawer: React.FC = () => {
               </div>
 
               {filteredJournalTrades.length === 0 ? (
-                <div className="py-6 text-center text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]/50">
+                <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
                   No closed trades match the current filters. Closed replay trades appear here with MAE/MFE, checklist compliance, mistake tags, and chart jump-to-trade replay.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead>
-                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                      <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
                         <th className="py-1.5 pr-2">Jump</th>
                         <th className="py-1.5 pr-2">Time / Dur</th>
                         <th className="py-1.5 pr-2">Symbol / TF</th>
@@ -1015,37 +1018,37 @@ export const BottomDrawer: React.FC = () => {
                         <th className="py-1.5">Snap</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#2A2E39]/60">
+                    <tbody className="divide-y divide-[#2E2E2E]/60">
                       {filteredJournalTrades.map((t) => (
-                        <tr key={t.id} className="hover:bg-[#2A2E39]/30 align-top">
+                        <tr key={t.id} className="hover:bg-[#2E2E2E]/30 align-top">
                           <td className="py-1.5 pr-2">
                             <button
                               type="button"
                               onClick={() => void jumpToTrade(t, inspectedRun?.id ?? null)}
                               title="Jump chart & replay to this trade"
                               aria-label={`Jump to trade ${t.id}`}
-                              className="p-1 rounded bg-[#2A2E39] hover:bg-[#2962FF] text-[#D1D4DC] hover:text-white transition-colors"
+                              className="p-1 rounded bg-[#2E2E2E] hover:bg-[#2962FF] text-[#DBDBDB] hover:text-white transition-colors"
                             >
                               <Crosshair className="w-3 h-3" />
                             </button>
                           </td>
-                          <td className="py-1.5 pr-2 font-mono text-[10px] text-[#A1A7B5] whitespace-nowrap">
+                          <td className="py-1.5 pr-2 font-mono text-[10px] text-[#9598A1] whitespace-nowrap">
                             <div>
                               {isBlindHidden ? 'Hidden (Blind)' : formatTimestampInTz(t.entryTime, timezone)}
                             </div>
-                            <div className="text-[10px] text-[#D1D4DC]">
+                            <div className="text-[10px] text-[#DBDBDB]">
                               {formatDuration(t.durationSec)} · {t.session}
                             </div>
                           </td>
                           <td className="py-1.5 pr-2 whitespace-nowrap">
-                            <span className="font-semibold text-[#D1D4DC]">
+                            <span className="font-semibold text-[#DBDBDB]">
                               {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[t.symbol].ticker}
                             </span>{' '}
-                            <span className="text-[#A1A7B5] font-mono">{t.timeframe}</span>
+                            <span className="text-[#9598A1] font-mono">{t.timeframe}</span>
                           </td>
                           <td
                             className={`py-1.5 pr-2 font-mono font-semibold uppercase ${
-                              t.side === 'buy' ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                              t.side === 'buy' ? 'text-[#089981]' : 'text-[#F23645]'
                             }`}
                           >
                             {t.side}
@@ -1055,7 +1058,7 @@ export const BottomDrawer: React.FC = () => {
                           </td>
                           <td
                             className={`py-1.5 pr-2 font-mono text-right tabular-nums font-semibold whitespace-nowrap ${
-                              t.pnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                              t.pnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
                             }`}
                           >
                             <div>
@@ -1063,16 +1066,16 @@ export const BottomDrawer: React.FC = () => {
                               {t.rMultiple}R · {t.pnlUsd >= 0 ? '+' : ''}${t.pnlUsd.toFixed(2)}
                             </div>
                             {t.plannedR != null && (
-                              <div className="text-[10px] font-normal text-[#A1A7B5]">
+                              <div className="text-[10px] font-normal text-[#9598A1]">
                                 Plan {t.plannedR}R
                               </div>
                             )}
                           </td>
                           <td className="py-1.5 pr-2 font-mono text-right tabular-nums whitespace-nowrap text-[10px]">
-                            <div className="text-[#EF5350]">
+                            <div className="text-[#F23645]">
                               MAE {t.maeR != null ? `${t.maeR}R` : '—'}
                             </div>
-                            <div className="text-[#26A69A]">
+                            <div className="text-[#089981]">
                               MFE {t.mfeR != null ? `+${t.mfeR}R` : '—'}
                             </div>
                           </td>
@@ -1085,7 +1088,7 @@ export const BottomDrawer: React.FC = () => {
                               onChange={(e) =>
                                 updateTradeJournal(t.id, { followedPlan: e.target.checked })
                               }
-                              className="accent-[#26A69A] cursor-pointer"
+                              className="accent-[#089981] cursor-pointer"
                             />
                           </td>
                           <td className="py-1.5 pr-2 space-y-1">
@@ -1099,7 +1102,7 @@ export const BottomDrawer: React.FC = () => {
                                   updateTradeJournal(t.id, { tags: [...t.tags, val] });
                                 }
                               }}
-                              className="w-32 bg-[#131722] border border-[#2A2E39] rounded px-1 py-0.5 text-[10px] text-[#D1D4DC]"
+                              className="w-32 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1 py-0.5 text-[10px] text-[#DBDBDB]"
                             >
                               <option value="">+ Tag ({t.tags.join(', ') || 'None'})</option>
                               {JOURNAL_PRESET_TAGS.map((tg) => (
@@ -1119,7 +1122,7 @@ export const BottomDrawer: React.FC = () => {
                                   updateTradeJournal(t.id, { mistakes: [...cur, val] });
                                 }
                               }}
-                              className="block w-32 bg-[#131722] border border-[#2A2E39] rounded px-1 py-0.5 text-[10px] text-[#F59E0B]"
+                              className="block w-32 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1 py-0.5 text-[10px] text-[#F59E0B]"
                             >
                               <option value="">
                                 + Mistake ({(t.mistakes || []).join(', ') || 'None'})
@@ -1138,7 +1141,7 @@ export const BottomDrawer: React.FC = () => {
                               value={t.notes}
                               placeholder="Review note..."
                               onChange={(e) => updateTradeJournal(t.id, { notes: e.target.value })}
-                              className="w-full bg-[#131722] border border-[#2A2E39] rounded px-1.5 py-0.5 text-[11px] text-[#D1D4DC]"
+                              className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 py-0.5 text-[11px] text-[#DBDBDB]"
                             />
                           </td>
                           <td className="py-1.5">
@@ -1151,7 +1154,7 @@ export const BottomDrawer: React.FC = () => {
                                 View
                               </button>
                             ) : (
-                              <span className="text-[#A1A7B5] text-[10px]">—</span>
+                              <span className="text-[#9598A1] text-[10px]">—</span>
                             )}
                           </td>
                         </tr>
@@ -1185,39 +1188,39 @@ export const BottomDrawer: React.FC = () => {
                   {
                     label: 'Net Profit / Net R',
                     value: `${analytics.netProfitUsd >= 0 ? '+' : ''}$${analytics.netProfitUsd.toFixed(2)} (${analytics.netR >= 0 ? '+' : ''}${analytics.netR}R)`,
-                    color: analytics.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]',
+                    color: analytics.netProfitUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]',
                   },
                   {
                     label: 'Win Rate',
                     value: `${analytics.winRatePct}% (${analytics.wins}W / ${analytics.losses}L)`,
-                    color: 'text-[#D1D4DC]',
+                    color: 'text-[#DBDBDB]',
                   },
                   {
                     label: 'Profit Factor',
                     value: analytics.profitFactor.toFixed(2),
-                    color: analytics.profitFactor >= 1.5 ? 'text-[#26A69A]' : 'text-[#D1D4DC]',
+                    color: analytics.profitFactor >= 1.5 ? 'text-[#089981]' : 'text-[#DBDBDB]',
                   },
                   {
                     label: 'Expectancy',
                     value: `${analytics.expectancyR >= 0 ? '+' : ''}${analytics.expectancyR}R / $${analytics.expectancyUsd}`,
-                    color: analytics.expectancyUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]',
+                    color: analytics.expectancyUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]',
                   },
                   {
                     label: 'Max Drawdown',
                     value: `-$${analytics.maxDrawdownUsd.toFixed(2)} (-${analytics.maxDrawdownPct}%)`,
-                    color: 'text-[#EF5350]',
+                    color: 'text-[#F23645]',
                   },
                   {
                     label: 'Sharpe / Avg R:R',
                     value: `${analytics.sharpeRatio} / 1:${analytics.avgRR}`,
-                    color: 'text-[#D1D4DC]',
+                    color: 'text-[#DBDBDB]',
                   },
                 ].map((kpi) => (
                   <div
                     key={kpi.label}
-                    className="bg-[#131722] border border-[#2A2E39] rounded p-2"
+                    className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-2"
                   >
-                    <div className="text-[10px] text-[#A1A7B5]">{kpi.label}</div>
+                    <div className="text-[10px] text-[#9598A1]">{kpi.label}</div>
                     <div className={`font-mono text-xs font-semibold tabular-nums mt-0.5 ${kpi.color}`}>
                       {kpi.value}
                     </div>
@@ -1249,19 +1252,19 @@ export const BottomDrawer: React.FC = () => {
                     ['By Plan / Checklist', analytics.byChecklist],
                   ] as const
                 ).map(([title, rows]) => (
-                  <div key={title} className="bg-[#131722] border border-[#2A2E39] rounded p-2">
-                    <div className="text-[11px] font-semibold text-[#D1D4DC] mb-1.5">{title}</div>
+                  <div key={title} className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-2">
+                    <div className="text-[11px] font-semibold text-[#DBDBDB] mb-1.5">{title}</div>
                     {rows.length === 0 ? (
-                      <div className="text-[10px] text-[#A1A7B5]">No data yet</div>
+                      <div className="text-[10px] text-[#9598A1]">No data yet</div>
                     ) : (
                       <div className="space-y-1 font-mono text-[10px] tabular-nums max-h-28 overflow-y-auto">
                         {rows.map((r) => (
                           <div key={r.key} className="flex items-center justify-between gap-1">
-                            <span className="text-[#D1D4DC] truncate max-w-[96px]">{r.key}</span>
-                            <span className="text-[#A1A7B5]">
+                            <span className="text-[#DBDBDB] truncate max-w-[96px]">{r.key}</span>
+                            <span className="text-[#9598A1]">
                               {r.trades}t · {r.winRate}%
                             </span>
-                            <span className={r.netPnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
+                            <span className={r.netPnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'}>
                               {r.avgR >= 0 ? '+' : ''}
                               {r.avgR}R
                             </span>
@@ -1280,10 +1283,10 @@ export const BottomDrawer: React.FC = () => {
             <div data-testid="runs-tab" className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="font-semibold text-[#D1D4DC]">
+                  <span className="font-semibold text-[#DBDBDB]">
                     Archived Replay Runs ({savedRuns.length})
                   </span>
-                  <span className="ml-2 text-[11px] text-[#A1A7B5]">
+                  <span className="ml-2 text-[11px] text-[#9598A1]">
                     Select any 2 runs to overlay equity curves &amp; compare stats side-by-side.
                   </span>
                 </div>
@@ -1308,45 +1311,45 @@ export const BottomDrawer: React.FC = () => {
               {comparedRuns.length === 2 && (
                 <div className="space-y-2">
                   <RunCompareSvg runA={comparedRuns[0]} runB={comparedRuns[1]} />
-                  <div className="overflow-x-auto border border-[#2A2E39] rounded bg-[#131722]">
+                  <div className="overflow-x-auto border border-[#2E2E2E] rounded bg-[#0F0F0F]">
                     <table className="w-full text-left font-mono text-[11px] tabular-nums">
                       <thead>
-                        <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                        <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
                           <th className="px-2.5 py-1.5">Metric</th>
                           <th className="px-2.5 py-1.5 text-right text-[#60A5FA]">{comparedRuns[0].name}</th>
-                          <th className="px-2.5 py-1.5 text-right text-[#26A69A]">{comparedRuns[1].name}</th>
+                          <th className="px-2.5 py-1.5 text-right text-[#089981]">{comparedRuns[1].name}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#2A2E39]/60">
+                      <tbody className="divide-y divide-[#2E2E2E]/60">
                         <tr>
-                          <td className="px-2.5 py-1 text-[#A1A7B5]">Trades</td>
+                          <td className="px-2.5 py-1 text-[#9598A1]">Trades</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[0].tradeCount}</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[1].tradeCount}</td>
                         </tr>
                         <tr>
-                          <td className="px-2.5 py-1 text-[#A1A7B5]">Net P&amp;L</td>
+                          <td className="px-2.5 py-1 text-[#9598A1]">Net P&amp;L</td>
                           <td className="px-2.5 py-1 text-right">${comparedRuns[0].netPnlUsd.toFixed(2)}</td>
                           <td className="px-2.5 py-1 text-right">${comparedRuns[1].netPnlUsd.toFixed(2)}</td>
                         </tr>
                         <tr>
-                          <td className="px-2.5 py-1 text-[#A1A7B5]">Net R</td>
+                          <td className="px-2.5 py-1 text-[#9598A1]">Net R</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[0].netR}R</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[1].netR}R</td>
                         </tr>
                         <tr>
-                          <td className="px-2.5 py-1 text-[#A1A7B5]">Win Rate</td>
+                          <td className="px-2.5 py-1 text-[#9598A1]">Win Rate</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[0].winRatePct}%</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[1].winRatePct}%</td>
                         </tr>
                         <tr>
-                          <td className="px-2.5 py-1 text-[#A1A7B5]">Profit Factor</td>
+                          <td className="px-2.5 py-1 text-[#9598A1]">Profit Factor</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[0].profitFactor.toFixed(2)}</td>
                           <td className="px-2.5 py-1 text-right">{comparedRuns[1].profitFactor.toFixed(2)}</td>
                         </tr>
                         <tr>
-                          <td className="px-2.5 py-1 text-[#A1A7B5]">Max Drawdown</td>
-                          <td className="px-2.5 py-1 text-right text-[#EF5350]">-{comparedRuns[0].maxDrawdownPct}%</td>
-                          <td className="px-2.5 py-1 text-right text-[#EF5350]">-{comparedRuns[1].maxDrawdownPct}%</td>
+                          <td className="px-2.5 py-1 text-[#9598A1]">Max Drawdown</td>
+                          <td className="px-2.5 py-1 text-right text-[#F23645]">-{comparedRuns[0].maxDrawdownPct}%</td>
+                          <td className="px-2.5 py-1 text-right text-[#F23645]">-{comparedRuns[1].maxDrawdownPct}%</td>
                         </tr>
                       </tbody>
                     </table>
@@ -1355,14 +1358,14 @@ export const BottomDrawer: React.FC = () => {
               )}
 
               {savedRuns.length === 0 ? (
-                <div className="py-6 text-center text-[#A1A7B5] border border-[#2A2E39] rounded bg-[#131722]/50">
+                <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
                   No archived runs yet. Resetting a replay session with trades automatically saves a permanent run snapshot here.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-[11px] font-mono tabular-nums">
                     <thead>
-                      <tr className="text-[#A1A7B5] border-b border-[#2A2E39]">
+                      <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
                         <th className="py-1.5 pr-2">Cmp</th>
                         <th className="py-1.5 pr-2 font-sans">Run Name</th>
                         <th className="py-1.5 pr-2">Symbol</th>
@@ -1374,12 +1377,12 @@ export const BottomDrawer: React.FC = () => {
                         <th className="py-1.5 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#2A2E39]/60">
+                    <tbody className="divide-y divide-[#2E2E2E]/60">
                       {savedRuns.map((run) => {
                         const checked = compareRunIds.includes(run.id);
                         const maskRun = run.blindMode && !run.revealed;
                         return (
-                          <tr key={run.id} className="hover:bg-[#2A2E39]/30">
+                          <tr key={run.id} className="hover:bg-[#2E2E2E]/30">
                             <td className="py-1.5 pr-2">
                               <input
                                 type="checkbox"
@@ -1389,7 +1392,7 @@ export const BottomDrawer: React.FC = () => {
                                 className="accent-[#2962FF]"
                               />
                             </td>
-                            <td className="py-1.5 pr-2 font-sans font-semibold text-[#D1D4DC]">
+                            <td className="py-1.5 pr-2 font-sans font-semibold text-[#DBDBDB]">
                               {run.name}
                             </td>
                             <td className="py-1.5 pr-2">
@@ -1399,7 +1402,7 @@ export const BottomDrawer: React.FC = () => {
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[10px] uppercase ${
                                   run.provenance === 'real'
-                                    ? 'bg-[#26A69A]/15 text-[#26A69A]'
+                                    ? 'bg-[#089981]/15 text-[#089981]'
                                     : run.provenance === 'imported'
                                     ? 'bg-[#2962FF]/15 text-[#60A5FA]'
                                     : 'bg-[#F59E0B]/15 text-[#F59E0B]'
@@ -1421,7 +1424,7 @@ export const BottomDrawer: React.FC = () => {
                             </td>
                             <td
                               className={`py-1.5 pr-2 text-right font-semibold ${
-                                run.netPnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                                run.netPnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
                               }`}
                             >
                               {run.netR >= 0 ? '+' : ''}
@@ -1430,7 +1433,7 @@ export const BottomDrawer: React.FC = () => {
                             <td className="py-1.5 pr-2 text-right">
                               {run.winRatePct}% · {run.profitFactor.toFixed(2)}
                             </td>
-                            <td className="py-1.5 pr-2 text-right text-[#EF5350]">
+                            <td className="py-1.5 pr-2 text-right text-[#F23645]">
                               -{run.maxDrawdownPct}%
                             </td>
                             <td className="py-1.5 text-right space-x-1 whitespace-nowrap">
@@ -1440,7 +1443,7 @@ export const BottomDrawer: React.FC = () => {
                                   setViewingRun(run.id);
                                   setBottomDrawerTab('analytics');
                                 }}
-                                className="px-1.5 py-0.5 rounded bg-[#2A2E39] hover:bg-[#2962FF] text-[#D1D4DC] hover:text-white"
+                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#2962FF] text-[#DBDBDB] hover:text-white"
                               >
                                 Inspect
                               </button>
@@ -1459,7 +1462,7 @@ export const BottomDrawer: React.FC = () => {
                                   })
                                 }
                                 aria-label={`Delete ${run.name}`}
-                                className="p-1 rounded text-[#A1A7B5] hover:text-[#EF5350]"
+                                className="p-1 rounded text-[#9598A1] hover:text-[#F23645]"
                               >
                                 <Trash2 className="w-3.5 h-3.5 inline" />
                               </button>
@@ -1512,7 +1515,7 @@ export const BottomDrawer: React.FC = () => {
                       aria-label="Strategy Template"
                       value={selectedStratId}
                       onChange={(e) => handleSelectStrategy(e.target.value)}
-                      className="flex-1 min-w-[200px] bg-[#131722] border border-[#2A2E39] rounded px-2 py-1.5 text-xs text-[#D1D4DC]"
+                      className="flex-1 min-w-[200px] bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1.5 text-xs text-[#DBDBDB]"
                     >
                       {strategies.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -1537,7 +1540,7 @@ export const BottomDrawer: React.FC = () => {
                       type="button"
                       disabled={strategyRunning || activeProvenance === 'none'}
                       onClick={() => void handleOptimize()}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-xs whitespace-nowrap disabled:opacity-40"
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-xs whitespace-nowrap disabled:opacity-40"
                     >
                       <Sliders className="w-3.5 h-3.5" />
                       <span>Optimize</span>
@@ -1548,7 +1551,7 @@ export const BottomDrawer: React.FC = () => {
                         onClick={() => setActiveStrategyResult(null)}
                         title="Clear Strategy Markers from Chart"
                         aria-label="Clear Strategy Markers"
-                        className="p-1.5 rounded bg-[#2A2E39] hover:text-[#EF5350] text-[#A1A7B5]"
+                        className="p-1.5 rounded bg-[#2E2E2E] hover:text-[#F23645] text-[#9598A1]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1561,9 +1564,9 @@ export const BottomDrawer: React.FC = () => {
                       {activeStrategy.params.map((p) => (
                         <label
                           key={p.key}
-                          className="flex items-center gap-1.5 bg-[#131722] border border-[#2A2E39] rounded px-2 py-1 text-[11px]"
+                          className="flex items-center gap-1.5 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 text-[11px]"
                         >
-                          <span className="text-[#A1A7B5]">{p.label}</span>
+                          <span className="text-[#9598A1]">{p.label}</span>
                           <input
                             type="number"
                             min={p.min}
@@ -1573,7 +1576,7 @@ export const BottomDrawer: React.FC = () => {
                             onChange={(e) =>
                               setParamValues((prev) => ({ ...prev, [p.key]: Number(e.target.value) }))
                             }
-                            className="w-14 bg-transparent text-right font-mono text-[#D1D4DC] focus:outline-none"
+                            className="w-14 bg-transparent text-right font-mono text-[#DBDBDB] focus:outline-none"
                           />
                         </label>
                       ))}
@@ -1587,10 +1590,10 @@ export const BottomDrawer: React.FC = () => {
                     onChange={(e) => setCodeDraft(e.target.value)}
                     spellCheck={false}
                     rows={8}
-                    className="w-full bg-[#131722] border border-[#2A2E39] rounded p-2.5 font-mono text-[11px] leading-relaxed text-[#D1D4DC] focus:outline-none focus:border-[#2962FF]"
+                    className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded p-2.5 font-mono text-[11px] leading-relaxed text-[#DBDBDB] focus:outline-none focus:border-[#2962FF]"
                   />
                   {strategyError && (
-                    <div className="text-[11px] text-[#EF5350] bg-[#EF5350]/10 border border-[#EF5350]/30 rounded px-2 py-1 font-mono">
+                    <div className="text-[11px] text-[#F23645] bg-[#F23645]/10 border border-[#F23645]/30 rounded px-2 py-1 font-mono">
                       {strategyError}
                     </div>
                   )}
@@ -1601,7 +1604,7 @@ export const BottomDrawer: React.FC = () => {
                   {strategyAnalytics && activeStrategyResult ? (
                     <>
                       <div className="flex items-center justify-between text-[11px] px-1">
-                        <span className="text-[#D1D4DC] font-semibold">
+                        <span className="text-[#DBDBDB] font-semibold">
                           Result: {INSTRUMENTS[activeStrategyResult.symbol].ticker} ({activeStrategyResult.timeframe})
                         </span>
                         <span
@@ -1610,7 +1613,7 @@ export const BottomDrawer: React.FC = () => {
                               ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
                               : activeStrategyResult.provenance === 'imported'
                               ? 'bg-[#2962FF]/15 text-[#60A5FA]'
-                              : 'bg-[#26A69A]/15 text-[#26A69A]'
+                              : 'bg-[#089981]/15 text-[#089981]'
                           }`}
                         >
                           {activeStrategyResult.provenance === 'synthetic'
@@ -1620,32 +1623,32 @@ export const BottomDrawer: React.FC = () => {
                       </div>
 
                       <div className="grid grid-cols-4 gap-1.5 font-mono text-[11px] tabular-nums">
-                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                          <div className="text-[10px] text-[#A1A7B5] font-sans">Net Profit</div>
+                        <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-1.5">
+                          <div className="text-[10px] text-[#9598A1] font-sans">Net Profit</div>
                           <div
                             className={`font-semibold ${
-                              strategyAnalytics.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                              strategyAnalytics.netProfitUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
                             }`}
                           >
                             {strategyAnalytics.netProfitUsd >= 0 ? '+' : ''}$
                             {strategyAnalytics.netProfitUsd.toFixed(0)}
                           </div>
                         </div>
-                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                          <div className="text-[10px] text-[#A1A7B5] font-sans">Win Rate</div>
-                          <div className="font-semibold text-[#D1D4DC]">
+                        <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-1.5">
+                          <div className="text-[10px] text-[#9598A1] font-sans">Win Rate</div>
+                          <div className="font-semibold text-[#DBDBDB]">
                             {strategyAnalytics.winRatePct}% ({strategyAnalytics.totalTrades})
                           </div>
                         </div>
-                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                          <div className="text-[10px] text-[#A1A7B5] font-sans">Profit Factor</div>
-                          <div className="font-semibold text-[#D1D4DC]">
+                        <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-1.5">
+                          <div className="text-[10px] text-[#9598A1] font-sans">Profit Factor</div>
+                          <div className="font-semibold text-[#DBDBDB]">
                             {strategyAnalytics.profitFactor}
                           </div>
                         </div>
-                        <div className="bg-[#131722] border border-[#2A2E39] rounded p-1.5">
-                          <div className="text-[10px] text-[#A1A7B5] font-sans">Max DD</div>
-                          <div className="font-semibold text-[#EF5350]">
+                        <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-1.5">
+                          <div className="text-[10px] text-[#9598A1] font-sans">Max DD</div>
+                          <div className="font-semibold text-[#F23645]">
                             -{strategyAnalytics.maxDrawdownPct}%
                           </div>
                         </div>
@@ -1662,9 +1665,9 @@ export const BottomDrawer: React.FC = () => {
                       />
 
                       {/* Strategy Trade List */}
-                      <div className="max-h-36 overflow-y-auto border border-[#2A2E39] rounded bg-[#131722]">
+                      <div className="max-h-36 overflow-y-auto border border-[#2E2E2E] rounded bg-[#0F0F0F]">
                         <table className="w-full text-left font-mono text-[10px] tabular-nums">
-                          <thead className="sticky top-0 bg-[#1E222D] text-[#A1A7B5]">
+                          <thead className="sticky top-0 bg-[#1E1E1E] text-[#9598A1]">
                             <tr>
                               <th className="px-2 py-1">#</th>
                               <th className="px-2 py-1">Side</th>
@@ -1674,13 +1677,13 @@ export const BottomDrawer: React.FC = () => {
                               <th className="px-2 py-1 text-right">P&amp;L</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#2A2E39]/50">
+                          <tbody className="divide-y divide-[#2E2E2E]/50">
                             {activeStrategyResult.trades.map((tr, i) => (
                               <tr key={tr.id}>
-                                <td className="px-2 py-1 text-[#A1A7B5]">{i + 1}</td>
+                                <td className="px-2 py-1 text-[#9598A1]">{i + 1}</td>
                                 <td
                                   className={`px-2 py-1 uppercase font-semibold ${
-                                    tr.side === 'buy' ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                                    tr.side === 'buy' ? 'text-[#089981]' : 'text-[#F23645]'
                                   }`}
                                 >
                                   {tr.side}
@@ -1691,12 +1694,12 @@ export const BottomDrawer: React.FC = () => {
                                 <td className="px-2 py-1 text-right">
                                   {formatPrice(tr.exitPrice, tr.symbol)}
                                 </td>
-                                <td className="px-2 py-1 text-right uppercase text-[#A1A7B5]">
+                                <td className="px-2 py-1 text-right uppercase text-[#9598A1]">
                                   {tr.exitReason}
                                 </td>
                                 <td
                                   className={`px-2 py-1 text-right font-semibold ${
-                                    tr.pnlUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'
+                                    tr.pnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
                                   }`}
                                 >
                                   {tr.pnlUsd >= 0 ? '+' : ''}${tr.pnlUsd.toFixed(2)}
@@ -1708,8 +1711,8 @@ export const BottomDrawer: React.FC = () => {
                       </div>
                     </>
                   ) : (
-                    <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center p-4 border border-[#2A2E39] rounded bg-[#131722] text-[#A1A7B5]">
-                      <p className="text-xs text-[#D1D4DC] font-medium mb-1">
+                    <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center p-4 border border-[#2E2E2E] rounded bg-[#0F0F0F] text-[#9598A1]">
+                      <p className="text-xs text-[#DBDBDB] font-medium mb-1">
                         Ready to test on {INSTRUMENTS[activePane.symbol].ticker} ({activePane.timeframe})
                       </p>
                       <p className="text-[11px]">
@@ -1720,8 +1723,8 @@ export const BottomDrawer: React.FC = () => {
 
                   {/* Optimizer Results */}
                   {optRows.length > 0 && (
-                    <div className="border border-[#2A2E39] rounded bg-[#131722] p-2">
-                      <div className="text-[11px] font-semibold text-[#D1D4DC] mb-1">
+                    <div className="border border-[#2E2E2E] rounded bg-[#0F0F0F] p-2">
+                      <div className="text-[11px] font-semibold text-[#DBDBDB] mb-1">
                         Top Parameter Grid Runs (click to apply)
                       </div>
                       <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[10px]">
@@ -1733,17 +1736,17 @@ export const BottomDrawer: React.FC = () => {
                               setParamValues((prev) => ({ ...prev, ...row.params }));
                               void handleRunStrategy(row.params);
                             }}
-                            className="w-full flex items-center justify-between px-2 py-1 rounded hover:bg-[#2A2E39] text-left"
+                            className="w-full flex items-center justify-between px-2 py-1 rounded hover:bg-[#2E2E2E] text-left"
                           >
-                            <span className="text-[#D1D4DC]">
+                            <span className="text-[#DBDBDB]">
                               {Object.entries(row.params)
                                 .map(([k, v]) => `${k}=${v}`)
                                 .join(', ')}
                             </span>
-                            <span className="text-[#A1A7B5]">
+                            <span className="text-[#9598A1]">
                               {row.trades}t · {row.winRatePct}%
                             </span>
-                            <span className={row.netProfitUsd >= 0 ? 'text-[#26A69A]' : 'text-[#EF5350]'}>
+                            <span className={row.netProfitUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'}>
                               {row.netProfitUsd >= 0 ? '+' : ''}${row.netProfitUsd.toFixed(0)}
                             </span>
                           </button>
@@ -1767,7 +1770,7 @@ export const BottomDrawer: React.FC = () => {
           <img
             src={previewImg.url}
             alt="Trade chart snapshot"
-            className="max-w-full max-h-full rounded border border-[#2A2E39] shadow-2xl"
+            className="max-w-full max-h-full rounded border border-[#2E2E2E] shadow-2xl"
           />
         </div>
       )}

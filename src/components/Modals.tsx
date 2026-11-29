@@ -15,28 +15,39 @@ import { INSTRUMENT_LIST, INSTRUMENTS } from '../data/instruments';
 import { exportCandlesToCsv, parseHistoricalData } from '../data/csvParser';
 import { PLUGGABLE_CONNECTORS, binanceDataFeed } from '../data/dataFeedAdapter';
 import { getChartCandles } from '../data/historicalGenerator';
+import { fetchChartCandlesWindow } from '../data/marketClient';
 import { getHistoryChunkStats } from '../data/db';
 import { TIMEZONES } from '../chart/transforms';
 import { INDICATOR_CATALOG } from '../indicators/catalog';
 import { useTradingStore } from '../store/useTradingStore';
+import { GoToDateModal } from './GoToDateModal';
+
+const HANDLED_MODALS = new Set([
+  'symbol_search',
+  'indicators',
+  'settings',
+  'data_importer',
+  'go_to_date',
+]);
 
 export const Modals: React.FC = () => {
   const activeModal = useTradingStore((s) => s.activeModal);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
 
-  if (!activeModal) return null;
+  if (!activeModal || !HANDLED_MODALS.has(activeModal)) return null;
 
   return (
     <div
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setActiveModal(null);
       }}
-      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-3 sm:p-4"
     >
       {activeModal === 'symbol_search' && <SymbolSearchModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'indicators' && <IndicatorsModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'settings' && <ChartSettingsModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'data_importer' && <DataImporterModal onClose={() => setActiveModal(null)} />}
+      {activeModal === 'go_to_date' && <GoToDateModal onClose={() => setActiveModal(null)} />}
     </div>
   );
 };
@@ -72,32 +83,32 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <div
       role="dialog"
       aria-label="Symbol Search"
-      className="w-full max-w-xl bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl overflow-hidden"
+      className="w-full max-w-xl bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
     >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
-        <h2 className="text-sm font-semibold text-[#D1D4DC]">Symbol Search</h2>
-        <button type="button" onClick={onClose} aria-label="Close Symbol Search" className="text-[#A1A7B5] hover:text-[#D1D4DC]">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
+        <h2 className="text-sm font-semibold text-[#DBDBDB]">Symbol Search</h2>
+        <button type="button" onClick={onClose} aria-label="Close Symbol Search" className="text-[#9598A1] hover:text-[#DBDBDB]">
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {isBlindHidden ? (
-        <div className="p-6 text-center space-y-2 text-xs text-[#A1A7B5]">
+        <div className="p-6 text-center space-y-2 text-xs text-[#9598A1]">
           <div className="text-[#F59E0B] font-semibold">Blind Mode Active</div>
           <p>Symbol switching is locked while Blind Mode is active so the current instrument stays hidden. Click Reveal on the Replay bar first.</p>
         </div>
       ) : (
         <>
-          <div className="p-3 border-b border-[#2A2E39] space-y-2.5">
+          <div className="p-3 border-b border-[#2E2E2E] space-y-2.5">
             <div className="relative">
-              <Search className="w-4 h-4 text-[#A1A7B5] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#9598A1] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search XAUUSD, BTCUSD, USTEC, DE30, EURUSD, USDJPY..."
-                className="w-full bg-[#131722] border border-[#2A2E39] rounded pl-9 pr-3 py-2 text-xs text-[#D1D4DC] focus:outline-none focus:border-[#2962FF]"
+                className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-xs text-[#DBDBDB] focus:outline-none focus:border-[#2962FF]"
               />
             </div>
             <div className="flex items-center gap-1 flex-wrap">
@@ -109,7 +120,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
                     filter === cat
                       ? 'bg-[#2962FF] text-white'
-                      : 'bg-[#131722] text-[#A1A7B5] hover:text-[#D1D4DC]'
+                      : 'bg-[#0F0F0F] text-[#9598A1] hover:text-[#DBDBDB]'
                   }`}
                 >
                   {cat}
@@ -118,7 +129,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           </div>
 
-          <div className="max-h-80 overflow-y-auto divide-y divide-[#2A2E39]/60">
+          <div className="max-h-80 overflow-y-auto divide-y divide-[#2E2E2E]/60">
             {filtered.map((inst) => {
               const ds = serverDatasets[inst.id];
               const hasReal = (ds?.barCount ?? 0) > 0;
@@ -131,14 +142,14 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     setPaneSymbol(activePane.id, inst.id);
                     onClose();
                   }}
-                  className={`w-full flex items-center justify-between px-4 py-2.5 text-left hover:bg-[#2A2E39]/70 transition-colors ${
+                  className={`w-full flex items-center justify-between px-4 py-2.5 text-left hover:bg-[#2E2E2E]/70 transition-colors ${
                     activePane.symbol === inst.id ? 'bg-[#2962FF]/15' : ''
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#D1D4DC]">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#DBDBDB]">
                       <span>{inst.ticker}</span>
-                      <span className="font-mono text-[11px] font-normal text-[#A1A7B5]">
+                      <span className="font-mono text-[11px] font-normal text-[#9598A1]">
                         {inst.id}
                       </span>
                       {hasCsv ? (
@@ -146,7 +157,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           CSV
                         </span>
                       ) : hasReal ? (
-                        <span className="px-1.5 py-0.5 rounded bg-[#26A69A]/15 text-[#26A69A] text-[10px] font-mono">
+                        <span className="px-1.5 py-0.5 rounded bg-[#089981]/15 text-[#089981] text-[10px] font-mono">
                           REAL · {ds!.source}
                         </span>
                       ) : demoModeEnabled ? (
@@ -154,14 +165,14 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           SYNTHETIC
                         </span>
                       ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-[#2A2E39] text-[#A1A7B5] text-[10px] font-mono">
+                        <span className="px-1.5 py-0.5 rounded bg-[#2E2E2E] text-[#9598A1] text-[10px] font-mono">
                           Not synced
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-[#A1A7B5] truncate">{inst.description}</div>
+                    <div className="text-[11px] text-[#9598A1] truncate">{inst.description}</div>
                   </div>
-                  <div className="text-right text-[11px] text-[#A1A7B5] font-mono shrink-0 ml-3">
+                  <div className="text-right text-[11px] text-[#9598A1] font-mono shrink-0 ml-3">
                     <div>{inst.assetClass}</div>
                     <div className="text-[10px]">{inst.exchange}</div>
                   </div>
@@ -194,17 +205,21 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <div
       role="dialog"
       aria-label="Technical Indicators"
-      className="w-full max-w-2xl bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl overflow-hidden"
+      className="w-full max-w-2xl bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
     >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
-        <div className="flex items-center gap-4">
-          <h2 className="text-sm font-semibold text-[#D1D4DC]">Indicators &amp; Technicals</h2>
-          <div className="flex items-center gap-1">
+      <div className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-3 border-b border-[#2E2E2E]">
+        <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
+          <h2 className="text-sm font-semibold text-[#F2F2F2] whitespace-nowrap shrink-0">
+            Indicators<span className="hidden sm:inline"> &amp; Technicals</span>
+          </h2>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setTab('library')}
-              className={`px-2.5 py-1 rounded text-xs font-medium ${
-                tab === 'library' ? 'bg-[#2962FF] text-white' : 'text-[#787B86] hover:text-[#D1D4DC]'
+              className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap transition-colors ${
+                tab === 'library'
+                  ? 'bg-[#2962FF] text-white'
+                  : 'text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#2E2E2E]/60'
               }`}
             >
               Library ({INDICATOR_CATALOG.length})
@@ -212,22 +227,30 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <button
               type="button"
               onClick={() => setTab('active')}
-              className={`px-2.5 py-1 rounded text-xs font-medium ${
-                tab === 'active' ? 'bg-[#2962FF] text-white' : 'text-[#787B86] hover:text-[#D1D4DC]'
+              className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap transition-colors ${
+                tab === 'active'
+                  ? 'bg-[#2962FF] text-white'
+                  : 'text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#2E2E2E]/60'
               }`}
             >
-              Active Settings ({indicators.length})
+              <span className="sm:hidden">Active ({indicators.length})</span>
+              <span className="hidden sm:inline">Active Settings ({indicators.length})</span>
             </button>
           </div>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close Indicators" className="text-[#787B86] hover:text-[#D1D4DC]">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close Indicators"
+          className="p-1 rounded text-[#787B86] hover:text-[#DBDBDB] hover:bg-[#2E2E2E] shrink-0 transition-colors"
+        >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {tab === 'library' ? (
         <>
-          <div className="p-3 border-b border-[#2A2E39] space-y-2.5">
+          <div className="p-3 sm:p-3.5 border-b border-[#2E2E2E] space-y-2.5">
             <div className="relative">
               <Search className="w-4 h-4 text-[#787B86] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -235,65 +258,85 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search MSNR, SMC, ICT, CRT, LIT, EMA, VWAP, Sessions, BOS/CHoCH, RSI, MACD..."
-                className="w-full bg-[#131722] border border-[#2A2E39] rounded pl-9 pr-3 py-2 text-xs text-[#D1D4DC] focus:outline-none focus:border-[#2962FF]"
+                placeholder="Search indicators (MSNR, SMC, ICT, EMA, RSI...)"
+                className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-xs text-[#DBDBDB] placeholder:text-[#787B86] focus:outline-none focus:border-[#2962FF]"
               />
             </div>
 
             {/* One-Click Price Action Strategy Overlays (MSNR / SMC / ICT / CRT / LIT) */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86] mr-1">
-                Price Action Stack:
-              </span>
-              {(
-                [
-                  { type: 'msnr', label: 'MSNR' },
-                  { type: 'smc_zones', label: 'SMC OB/FVG' },
-                  { type: 'ict_concepts', label: 'ICT OTE/PO3' },
-                  { type: 'crt_ranges', label: 'CRT Range' },
-                  { type: 'lit_inducement', label: 'LIT IDM' },
-                ] as const
-              ).map((pa) => {
-                const existing = indicators.find((i) => i.type === pa.type);
-                return (
-                  <button
-                    key={pa.type}
-                    type="button"
-                    onClick={() => (existing ? removeIndicator(existing.id) : addIndicator(pa.type))}
-                    className={`px-2 py-1 rounded text-[11px] font-mono font-medium border transition-colors ${
-                      existing
-                        ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#D1D4DC]'
-                        : 'bg-[#131722] border-[#2A2E39] text-[#787B86] hover:text-[#D1D4DC] hover:border-[#787B86]'
-                    }`}
-                  >
-                    {existing ? '✓ ' : '+ '}
-                    {pa.label}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => {
-                  const types = ['msnr', 'smc_zones', 'ict_concepts', 'crt_ranges', 'lit_inducement'] as const;
-                  for (const t of types) {
-                    if (!indicators.some((i) => i.type === t)) addIndicator(t);
-                  }
-                }}
-                className="ml-auto px-2 py-1 rounded bg-[#26A69A]/15 hover:bg-[#26A69A]/25 border border-[#26A69A]/50 text-[#26A69A] text-[11px] font-semibold"
-              >
-                + All 5 Mix
-              </button>
-            </div>
+            {(() => {
+              const paTypes = ['msnr', 'smc_zones', 'ict_concepts', 'crt_ranges', 'lit_inducement'] as const;
+              const allFiveActive = paTypes.every((t) => indicators.some((i) => i.type === t));
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                      Price Action Stack
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (allFiveActive) {
+                          for (const t of paTypes) {
+                            const found = indicators.find((i) => i.type === t);
+                            if (found) removeIndicator(found.id);
+                          }
+                        } else {
+                          for (const t of paTypes) {
+                            if (!indicators.some((i) => i.type === t)) addIndicator(t);
+                          }
+                        }
+                      }}
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
+                        allFiveActive
+                          ? 'bg-[#F23645]/12 hover:bg-[#F23645]/22 border-[#F23645]/45 text-[#F23645]'
+                          : 'bg-[#089981]/15 hover:bg-[#089981]/25 border-[#089981]/50 text-[#089981]'
+                      }`}
+                    >
+                      {allFiveActive ? 'Clear 5' : '+ All 5 Mix'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { type: 'msnr', label: 'MSNR' },
+                        { type: 'smc_zones', label: 'SMC OB/FVG' },
+                        { type: 'ict_concepts', label: 'ICT OTE/PO3' },
+                        { type: 'crt_ranges', label: 'CRT Range' },
+                        { type: 'lit_inducement', label: 'LIT IDM' },
+                      ] as const
+                    ).map((pa) => {
+                      const existing = indicators.find((i) => i.type === pa.type);
+                      return (
+                        <button
+                          key={pa.type}
+                          type="button"
+                          onClick={() => (existing ? removeIndicator(existing.id) : addIndicator(pa.type))}
+                          className={`px-2 py-1 rounded text-[11px] font-mono font-medium border transition-colors ${
+                            existing
+                              ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                              : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#9598A1] hover:text-[#DBDBDB] hover:border-[#787B86]'
+                          }`}
+                        >
+                          {existing ? '✓ ' : '+ '}
+                          {pa.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
-          <div className="max-h-96 overflow-y-auto divide-y divide-[#2A2E39]/60">
+          <div className="max-h-96 overflow-y-auto divide-y divide-[#2E2E2E]/60">
             {filtered.map((item) => (
               <div
                 key={item.type}
-                className="flex items-center justify-between px-4 py-2.5 hover:bg-[#2A2E39]/50"
+                className="flex items-center justify-between px-4 py-2.5 hover:bg-[#2E2E2E]/50"
               >
                 <div className="min-w-0 pr-3">
-                  <div className="text-xs font-semibold text-[#D1D4DC]">{item.name}</div>
+                  <div className="text-xs font-semibold text-[#DBDBDB]">{item.name}</div>
                   <div className="text-[11px] text-[#787B86]">
                     {item.category} · {item.pane === 'overlay' ? 'Chart Overlay' : 'Sub-Pane'} ·{' '}
                     {item.description}
@@ -321,17 +364,17 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             indicators.map((ind) => (
               <div
                 key={ind.id}
-                className="bg-[#131722] border border-[#2A2E39] rounded p-3 space-y-2"
+                className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-3 space-y-2"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#D1D4DC]">
+                  <span className="text-xs font-semibold text-[#DBDBDB]">
                     {ind.name} ({ind.pane})
                   </span>
                   <button
                     type="button"
                     onClick={() => removeIndicator(ind.id)}
                     aria-label={`Delete ${ind.name}`}
-                    className="p-1 text-[#787B86] hover:text-[#EF5350]"
+                    className="p-1 text-[#787B86] hover:text-[#F23645]"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -360,7 +403,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                               params: { ...ind.params, [key]: e.target.value },
                             })
                           }
-                          className="bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-0.5 text-[#D1D4DC]"
+                          className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-0.5 text-[#DBDBDB]"
                         >
                           <option value="standard">standard</option>
                           <option value="fibonacci">fibonacci</option>
@@ -375,7 +418,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                               params: { ...ind.params, [key]: Number(e.target.value) },
                             })
                           }
-                          className="w-16 bg-[#1E222D] border border-[#2A2E39] rounded px-1.5 py-0.5 font-mono text-[#D1D4DC]"
+                          className="w-16 bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-0.5 font-mono text-[#DBDBDB]"
                         />
                       )}
                     </label>
@@ -392,7 +435,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                             colors: { ...ind.colors, [ckey]: e.target.value },
                           })
                         }
-                        className="w-5 h-5 bg-transparent border border-[#2A2E39] rounded cursor-pointer"
+                        className="w-5 h-5 bg-transparent border border-[#2E2E2E] rounded cursor-pointer"
                       />
                     </label>
                   ))}
@@ -414,11 +457,11 @@ const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <div
       role="dialog"
       aria-label="Chart Settings"
-      className="w-full max-w-lg bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl overflow-hidden text-xs"
+      className="w-full max-w-lg bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden text-xs"
     >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
-        <h2 className="text-sm font-semibold text-[#D1D4DC]">Chart Settings</h2>
-        <button type="button" onClick={onClose} aria-label="Close Settings" className="text-[#787B86] hover:text-[#D1D4DC]">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
+        <h2 className="text-sm font-semibold text-[#DBDBDB]">Chart Settings</h2>
+        <button type="button" onClick={onClose} aria-label="Close Settings" className="text-[#787B86] hover:text-[#DBDBDB]">
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -437,8 +480,8 @@ const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 ['gridColor', 'Grid Lines'],
               ] as const
             ).map(([key, label]) => (
-              <label key={key} className="flex items-center justify-between bg-[#131722] border border-[#2A2E39] rounded px-2.5 py-1.5">
-                <span className="text-[#D1D4DC]">{label}</span>
+              <label key={key} className="flex items-center justify-between bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2.5 py-1.5">
+                <span className="text-[#DBDBDB]">{label}</span>
                 <input
                   type="color"
                   value={settings[key]}
@@ -463,9 +506,9 @@ const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           ).map(([key, label]) => (
             <label
               key={key}
-              className="flex items-center justify-between px-2 py-1 hover:bg-[#2A2E39]/40 rounded cursor-pointer"
+              className="flex items-center justify-between px-2 py-1 hover:bg-[#2E2E2E]/40 rounded cursor-pointer"
             >
-              <span className="text-[#D1D4DC]">{label}</span>
+              <span className="text-[#DBDBDB]">{label}</span>
               <input
                 type="checkbox"
                 checked={settings[key]}
@@ -482,7 +525,7 @@ const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <select
               value={settings.timezone}
               onChange={(e) => updateChartSettings({ timezone: e.target.value as TimezoneId })}
-              className="mt-1 w-full bg-[#131722] border border-[#2A2E39] rounded px-2 py-1.5 text-xs text-[#D1D4DC]"
+              className="mt-1 w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1.5 text-xs text-[#DBDBDB]"
             >
               {TIMEZONES.map((tz) => (
                 <option key={tz.id} value={tz.id}>
@@ -499,13 +542,13 @@ const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               step={0.5}
               value={settings.renkoBrickSize}
               onChange={(e) => updateChartSettings({ renkoBrickSize: Math.max(0, Number(e.target.value)) })}
-              className="mt-1 w-full bg-[#131722] border border-[#2A2E39] rounded px-2 py-1.5 font-mono text-xs text-[#D1D4DC]"
+              className="mt-1 w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1.5 font-mono text-xs text-[#DBDBDB]"
             />
           </label>
         </div>
       </div>
 
-      <div className="flex justify-end px-4 py-2.5 border-t border-[#2A2E39]">
+      <div className="flex justify-end px-4 py-2.5 border-t border-[#2E2E2E]">
         <button
           type="button"
           onClick={onClose}
@@ -558,19 +601,50 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     );
   };
 
-  const handleExportCurrentCsv = () => {
-    const candles = getChartCandles(activePane.symbol, activePane.timeframe, null, customDatasets[activePane.symbol]);
-    const csv = exportCandlesToCsv(candles);
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${activePane.symbol.replace(':', '_')}_${activePane.timeframe}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportCurrentCsv = async () => {
+    try {
+      const custom = customDatasets[activePane.symbol];
+      const { replayActive, replayTimestamp } = useTradingStore.getState();
+      const asOfTs = replayActive && replayTimestamp != null && replayTimestamp > 0 ? replayTimestamp : null;
+      let candles = custom && custom.length > 0
+        ? getChartCandles(activePane.symbol, activePane.timeframe, asOfTs, custom)
+        : [];
+
+      if (candles.length === 0) {
+        const res = await fetchChartCandlesWindow({
+          symbol: activePane.symbol,
+          tf: activePane.timeframe,
+          asOf: asOfTs,
+          limit: 1000,
+        });
+        candles = res.candles;
+      }
+
+      if (candles.length === 0) {
+        setErrorMsg('No candles available to export for the current chart.');
+        return;
+      }
+
+      const csv = exportCandlesToCsv(candles);
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activePane.symbol.replace(':', '_')}_${activePane.timeframe}_spot.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusMsg(`Exported ${candles.length.toLocaleString()} Spot candles (${INSTRUMENTS[activePane.symbol].ticker} ${activePane.timeframe}).`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to export Spot candles.');
+    }
   };
 
   const handlePullBinanceLive = async () => {
+    if ((serverDatasets.BTCUSD?.barCount ?? 0) > 10_000) {
+      setActiveModal('data_manager');
+      showToast('BTC/USDT already has 3 years of real 1m Binance history in SQLite — use Sync in Data Manager to update.');
+      return;
+    }
     setFetchingBinance(true);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -589,26 +663,26 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <div
       role="dialog"
       aria-label="Historical Data Importer and Connectors"
-      className="w-full max-w-2xl bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl overflow-hidden text-xs"
+      className="w-full max-w-2xl bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden text-xs"
     >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2A2E39]">
-        <h2 className="text-sm font-semibold text-[#D1D4DC]">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
+        <h2 className="text-sm font-semibold text-[#DBDBDB]">
           CSV / JSON Data Importer &amp; Feed Connectors
         </h2>
-        <button type="button" onClick={onClose} aria-label="Close Data Importer" className="text-[#A1A7B5] hover:text-[#D1D4DC]">
+        <button type="button" onClick={onClose} aria-label="Close Data Importer" className="text-[#9598A1] hover:text-[#DBDBDB]">
           <X className="w-4 h-4" />
         </button>
       </div>
 
       <div className="p-4 space-y-4 max-h-[78vh] overflow-y-auto">
         {/* Link to Real SQLite Market Data Manager */}
-        <div className="bg-[#131722] border border-[#2A2E39] rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#D1D4DC]">
-              <Database className="w-3.5 h-3.5 text-[#26A69A]" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#DBDBDB]">
+              <Database className="w-3.5 h-3.5 text-[#089981]" />
               <span>Real SQLite Market Database ({syncedRealCount}/{INSTRUMENT_LIST.length} synced)</span>
             </div>
-            <div className="text-[11px] text-[#A1A7B5] mt-0.5">
+            <div className="text-[11px] text-[#9598A1] mt-0.5">
               Client IndexedDB cache: {idbStats.count} day chunks ({(idbStats.totalBytes / (1024 * 1024)).toFixed(2)} MB)
             </div>
           </div>
@@ -626,11 +700,11 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-[#A1A7B5]">Target Symbol:</span>
+              <span className="text-[#9598A1]">Target Symbol:</span>
               <select
                 value={targetSymbol}
                 onChange={(e) => setTargetSymbol(e.target.value as SymbolId)}
-                className="bg-[#131722] border border-[#2A2E39] rounded px-2 py-1 text-xs text-[#D1D4DC]"
+                className="bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 text-xs text-[#DBDBDB]"
               >
                 {INSTRUMENT_LIST.map((i) => (
                   <option key={i.id} value={i.id}>
@@ -642,7 +716,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <button
                   type="button"
                   onClick={() => clearCustomDataset(targetSymbol)}
-                  className="px-2 py-1 rounded bg-[#2A2E39] text-[#EF5350] text-[11px]"
+                  className="px-2 py-1 rounded bg-[#2E2E2E] text-[#F23645] text-[11px]"
                 >
                   Clear Imported CSV
                 </button>
@@ -651,7 +725,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <button
               type="button"
               onClick={handleExportCurrentCsv}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#D1D4DC] text-[11px]"
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-[11px]"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export CSV</span>
@@ -665,13 +739,13 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               const f = e.dataTransfer.files?.[0];
               if (f) void handleFile(f);
             }}
-            className="flex flex-col items-center justify-center border-2 border-dashed border-[#2A2E39] hover:border-[#2962FF] rounded-md p-6 bg-[#131722]/70 cursor-pointer transition-colors"
+            className="flex flex-col items-center justify-center border-2 border-dashed border-[#2E2E2E] hover:border-[#2962FF] rounded-md p-6 bg-[#0F0F0F]/70 cursor-pointer transition-colors"
           >
             <Upload className="w-6 h-6 text-[#2962FF] mb-2" />
-            <span className="font-medium text-[#D1D4DC]">
+            <span className="font-medium text-[#DBDBDB]">
               Drop CSV or JSON file here, or click to browse
             </span>
-            <span className="text-[11px] text-[#A1A7B5] mt-1">
+            <span className="text-[11px] text-[#9598A1] mt-1">
               Supports TradingView CSV, OANDA v20 JSON/CSV, and MT4/MT5 OHLCV exports
             </span>
             <input
@@ -686,33 +760,33 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </label>
 
           {statusMsg && (
-            <div className="flex items-center gap-1.5 text-[#26A69A] bg-[#26A69A]/10 border border-[#26A69A]/30 rounded px-3 py-1.5">
+            <div className="flex items-center gap-1.5 text-[#089981] bg-[#089981]/10 border border-[#089981]/30 rounded px-3 py-1.5">
               <Check className="w-4 h-4 shrink-0" />
               <span>{statusMsg}</span>
             </div>
           )}
           {errorMsg && (
-            <div className="text-[#EF5350] bg-[#EF5350]/10 border border-[#EF5350]/30 rounded px-3 py-1.5">
+            <div className="text-[#F23645] bg-[#F23645]/10 border border-[#F23645]/30 rounded px-3 py-1.5">
               {errorMsg}
             </div>
           )}
         </div>
 
         {/* Pluggable DataFeedAdapter Connectors */}
-        <div className="border-t border-[#2A2E39] pt-3 space-y-2">
-          <div className="text-[11px] font-semibold text-[#A1A7B5]">
+        <div className="border-t border-[#2E2E2E] pt-3 space-y-2">
+          <div className="text-[11px] font-semibold text-[#9598A1]">
             Pluggable DataFeedAdapter Connectors
           </div>
           <div className="space-y-2">
             {PLUGGABLE_CONNECTORS.map((conn) => (
               <div
                 key={conn.provider}
-                className="flex items-center justify-between gap-3 bg-[#131722] border border-[#2A2E39] rounded p-2.5"
+                className="flex items-center justify-between gap-3 bg-[#0F0F0F] border border-[#2E2E2E] rounded p-2.5"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-[#D1D4DC]">{conn.name}</div>
-                  <div className="text-[11px] text-[#A1A7B5]">{conn.description}</div>
-                  <div className="text-[10px] font-mono text-[#A1A7B5] mt-0.5 truncate">
+                  <div className="font-semibold text-[#DBDBDB]">{conn.name}</div>
+                  <div className="text-[11px] text-[#9598A1]">{conn.description}</div>
+                  <div className="text-[10px] font-mono text-[#9598A1] mt-0.5 truncate">
                     {conn.supportedSymbols.join(' · ')}
                   </div>
                 </div>
@@ -727,16 +801,16 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     <span>Fetch Latest</span>
                   </button>
                 ) : conn.provider === 'builtin' ? (
-                  <span className="text-[11px] font-mono text-[#26A69A] shrink-0">Active</span>
+                  <span className="text-[11px] font-mono text-[#089981] shrink-0">Active</span>
                 ) : (
                   <button
                     type="button"
                     onClick={() =>
                       showToast(
-                        `${conn.name} adapter interface is wired in src/data/dataFeedAdapter.ts — supply credentials via backend proxy env vars.`
+                        `${conn.name} live feed connector requires server-side API credentials to activate.`
                       )
                     }
-                    className="px-2.5 py-1 rounded bg-[#2A2E39] text-[#D1D4DC] hover:bg-[#363A45] text-[11px] shrink-0"
+                    className="px-2.5 py-1 rounded bg-[#2E2E2E] text-[#DBDBDB] hover:bg-[#3D3D3D] text-[11px] shrink-0"
                   >
                     Adapter Ready
                   </button>

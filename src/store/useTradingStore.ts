@@ -57,7 +57,25 @@ import {
   getSymbolProvenance,
   prefetchExecDaysAhead,
 } from '../data/marketClient';
+import type { LiveTickMessage } from '../data/liveFeedClient';
+import {
+  computeNextReplayTargetTs,
+  computePostGapTargetTs,
+  getCandleCloseTs,
+  getUtcBucketStart,
+  isStaleShortLiveSnapshot,
+} from '../data/replayHelpers';
 import { persistence } from '../data/db';
+import {
+  extractWorkspaceSnapshot,
+  hasWorkspaceChanged,
+  loadLocalCoreBackup,
+  loadLocalWorkspaceSnapshot,
+  requestPersistentBrowserStorage,
+  saveLocalCoreBackup,
+  saveLocalWorkspaceSnapshot,
+  selectNewestWorkspaceSnapshot,
+} from '../data/browserStorage';
 import { DEFAULT_INDICATORS, createIndicatorInstance } from '../indicators/catalog';
 import { DEFAULT_DRAWING_TEMPLATES, DEFAULT_FAVORITE_TOOLS } from '../drawings/catalog';
 import {
@@ -86,6 +104,13 @@ export interface ConfirmDialogRequest {
   onConfirm: () => void;
 }
 
+export interface ReplayStepEvent {
+  seq: number;
+  symbol: SymbolId;
+  bars: Candle[];
+  asOf: number;
+}
+
 const DEFAULT_CHECKLIST_ITEMS: ChecklistItem[] = [
   { id: 'chk_htf', label: 'HTF bias & market structure aligned' },
   { id: 'chk_zone', label: 'Price tapped key POI / liquidity sweep' },
@@ -94,20 +119,50 @@ const DEFAULT_CHECKLIST_ITEMS: ChecklistItem[] = [
 ];
 
 const DEFAULT_CHART_SETTINGS: ChartSettings = {
-  bullColor: '#26A69A',
-  bearColor: '#EF5350',
-  wickBullColor: '#26A69A',
-  wickBearColor: '#EF5350',
-  backgroundColor: '#131722',
-  gridColor: '#1E222D',
+  bullColor: '#089981',
+  bearColor: '#F23645',
+  wickBullColor: '#089981',
+  wickBearColor: '#F23645',
+  backgroundColor: '#0F0F0F',
+  gridColor: '#1A1A1A',
   showGrid: true,
   showWatermark: true,
   showSessionBreaks: false,
-  showBidAsk: true,
+  showBidAsk: false,
   showCountdown: true,
   timezone: 'UTC',
   renkoBrickSize: 0,
 };
+
+/** Legacy (pre-TradingView-2023 palette) default colors -> new TradingView defaults */
+const LEGACY_CHART_COLOR_MAP: Record<string, string> = {
+  '#26a69a': '#089981',
+  '#ef5350': '#F23645',
+  '#131722': '#0F0F0F',
+  '#1e222d': '#1A1A1A',
+  '#1e1e1e': '#1A1A1A',
+};
+
+function normalizeChartSettings(partial: Partial<ChartSettings> | undefined): Partial<ChartSettings> {
+  if (!partial) return {};
+  const out: Partial<ChartSettings> = { ...partial };
+  const keys: Array<keyof ChartSettings> = [
+    'bullColor',
+    'bearColor',
+    'wickBullColor',
+    'wickBearColor',
+    'backgroundColor',
+    'gridColor',
+  ];
+  for (const k of keys) {
+    const v = out[k];
+    if (typeof v === 'string') {
+      const mapped = LEGACY_CHART_COLOR_MAP[v.toLowerCase()];
+      if (mapped) (out as Record<string, unknown>)[k] = mapped;
+    }
+  }
+  return out;
+}
 
 const INITIAL_PANES: ChartPaneState[] = [
   {
@@ -216,6 +271,7 @@ export interface TradingState {
   showFavoritesBar: boolean;
   drawings: DrawingObject[];
   selectedDrawingId: string | null;
+  editingDrawingSettingsId: string | null;
   drawingTemplates: DrawingTemplate[];
   undoStack: DrawingObject[][];
   redoStack: DrawingObject[][];
@@ -230,6 +286,8 @@ export interface TradingState {
   replayStartTs: number | null;
   replayBarCount: number;
   replayJumpSeq: number;
+  replayContextHours: number;
+  replayStepEvent: ReplayStepEvent | null;
   replayDatePickerOpen: boolean;
   blindMode: boolean;
   blindRevealed: boolean;
@@ -266,6 +324,7 @@ export interface TradingState {
     | 'settings'
     | 'data_importer'
     | 'data_manager'
+    | 'go_to_date'
     | 'shortcuts';
   confirmDialog: ConfirmDialogRequest | null;
   toastMessage: string | null;
@@ -275,6 +334,8 @@ export interface TradingState {
   refreshServerDatasets: (options?: { selectFirstReal?: boolean }) => Promise<void>;
   setDemoModeEnabled: (enabled: boolean) => void;
   updateActivePrice: (symbol: SymbolId, price: number, time: number, prevClose?: number) => void;
+  setWsConnected: (connected: boolean) => void;
+  applyLiveTicks: (ticks: LiveTickMessage[]) => void;
   setCustomDataset: (symbol: SymbolId, candles: Candle[]) => void;
   clearCustomDataset: (symbol: SymbolId) => void;
   getProvenance: (symbol: SymbolId) => DataProvenance | 'none';
@@ -313,12 +374,14 @@ export interface TradingState {
   setShowFavoritesBar: (show: boolean) => void;
   addDrawing: (drawing: DrawingObject) => void;
   updateDrawing: (id: string, patch: Partial<DrawingObject>, recordHistory?: boolean) => void;
+  pushDrawingUndoSnapshot: (snapshot: DrawingObject[]) => void;
   deleteDrawing: (id: string) => void;
-  duplicateDrawing: (id: string) => void;
+  duplicateDrawing: (id: string, options?: { offset?: boolean }) => string | null;
   bringDrawingToFront: (id: string) => void;
   sendDrawingToBack: (id: string) => void;
   reorderDrawing: (id: string, direction: 'up' | 'down') => void;
   selectDrawing: (id: string | null) => void;
+  setEditingDrawingSettingsId: (id: string | null) => void;
   removeAllDrawings: (symbolOnly?: SymbolId) => void;
   undo: () => void;
   redo: () => void;
@@ -335,7 +398,10 @@ export interface TradingState {
   setReplayStepSize: (stepSize: ReplayStepSize) => void;
   toggleBlindMode: () => void;
   revealBlindSession: () => void;
-  startReplayAtTimestamp: (timestamp: number) => Promise<void>;
+  startReplayAtTimestamp: (
+    timestamp: number,
+    options?: { alignToCandleEnd?: boolean; contextHours?: number }
+  ) => Promise<void>;
   stepReplayForward: () => Promise<void>;
   jumpReplayToNextSession: () => Promise<void>;
   jumpReplayToRandomDate: (blind?: boolean) => Promise<void>;
@@ -499,6 +565,33 @@ function persistPrefs(state: TradingState) {
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let stepInFlight = false;
+let replayOpSeq = 0;
+let replayStepSeq = 0;
+
+// Synchronous browser boot hydration so user's saved state renders on frame 1 with zero reset flash
+const INITIAL_LOCAL_WORKSPACE = loadLocalWorkspaceSnapshot();
+const INITIAL_LOCAL_BACKUP = loadLocalCoreBackup();
+
+const INITIAL_MERGED_PANES: ChartPaneState[] =
+  INITIAL_LOCAL_WORKSPACE?.panes && INITIAL_LOCAL_WORKSPACE.panes.length >= 4
+    ? INITIAL_LOCAL_WORKSPACE.panes
+    : INITIAL_PANES;
+
+const INITIAL_MERGED_FRICTIONS: Record<SymbolId, InstrumentFriction> = INITIAL_LOCAL_WORKSPACE?.frictions
+  ? { ...INITIAL_FRICTIONS, ...INITIAL_LOCAL_WORKSPACE.frictions }
+  : INITIAL_FRICTIONS;
+
+const INITIAL_MERGED_TEMPLATES: DrawingTemplate[] =
+  INITIAL_LOCAL_BACKUP?.drawingTemplates && INITIAL_LOCAL_BACKUP.drawingTemplates.length > 0
+    ? [
+        ...INITIAL_LOCAL_BACKUP.drawingTemplates,
+        ...DEFAULT_DRAWING_TEMPLATES.filter(
+          (dt) => !INITIAL_LOCAL_BACKUP.drawingTemplates!.some((t) => t.id === dt.id)
+        ),
+      ]
+    : DEFAULT_DRAWING_TEMPLATES;
+
+const INITIAL_SESSION_ID = INITIAL_LOCAL_BACKUP?.activeSessionId || makeSessionId();
 
 export const useTradingStore = create<TradingState>((set, get) => ({
   hydrated: false,
@@ -509,7 +602,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   serverDbBytes: 0,
   serverDatasets: {},
   serverCatalog: [],
-  demoModeEnabled: false,
+  demoModeEnabled: INITIAL_LOCAL_WORKSPACE?.demoModeEnabled ?? false,
   activePrices: {},
   customDatasets: {},
 
@@ -517,72 +610,83 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   liveStreamEnabled: false,
   liveTicks: {},
 
-  layoutMode: '1',
-  panes: INITIAL_PANES,
-  activePaneId: 'pane-1',
-  syncSymbol: true,
-  syncCrosshair: true,
-  syncTime: true,
-  syncDrawings: true,
+  layoutMode: INITIAL_LOCAL_WORKSPACE?.layoutMode ?? '1',
+  panes: INITIAL_MERGED_PANES,
+  activePaneId: INITIAL_LOCAL_WORKSPACE?.activePaneId ?? 'pane-1',
+  syncSymbol: INITIAL_LOCAL_WORKSPACE?.syncSymbol ?? true,
+  syncCrosshair: INITIAL_LOCAL_WORKSPACE?.syncCrosshair ?? true,
+  syncTime: INITIAL_LOCAL_WORKSPACE?.syncTime ?? true,
+  syncDrawings: INITIAL_LOCAL_WORKSPACE?.syncDrawings ?? true,
   crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
   syncedTimeRange: null,
 
-  favoriteTimeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D'],
-  chartSettings: DEFAULT_CHART_SETTINGS,
+  favoriteTimeframes:
+    INITIAL_LOCAL_BACKUP?.favoriteTimeframes ?? ['1m', '5m', '15m', '30m', '1H', '4H', '1D'],
+  chartSettings: INITIAL_LOCAL_BACKUP?.chartSettings
+    ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(INITIAL_LOCAL_BACKUP.chartSettings) }
+    : DEFAULT_CHART_SETTINGS,
 
-  indicators: DEFAULT_INDICATORS,
+  indicators: INITIAL_LOCAL_BACKUP?.indicators ?? DEFAULT_INDICATORS,
 
-  activeSessionId: makeSessionId(),
+  activeSessionId: INITIAL_SESSION_ID,
   activeTool: 'crosshair',
-  magnetMode: 'off',
-  stayInDrawingMode: false,
-  lockAllDrawings: false,
-  hideDrawings: false,
-  hideIndicators: false,
-  hidePositions: false,
-  favoriteTools: DEFAULT_FAVORITE_TOOLS,
-  showFavoritesBar: false,
-  drawings: [],
+  magnetMode: INITIAL_LOCAL_WORKSPACE?.magnetMode ?? 'off',
+  stayInDrawingMode: INITIAL_LOCAL_WORKSPACE?.stayInDrawingMode ?? false,
+  lockAllDrawings: INITIAL_LOCAL_WORKSPACE?.lockAllDrawings ?? false,
+  hideDrawings: INITIAL_LOCAL_WORKSPACE?.hideDrawings ?? false,
+  hideIndicators: INITIAL_LOCAL_WORKSPACE?.hideIndicators ?? false,
+  hidePositions: INITIAL_LOCAL_WORKSPACE?.hidePositions ?? false,
+  favoriteTools: INITIAL_LOCAL_BACKUP?.favoriteTools ?? DEFAULT_FAVORITE_TOOLS,
+  showFavoritesBar: INITIAL_LOCAL_WORKSPACE?.showFavoritesBar ?? false,
+  drawings: (INITIAL_LOCAL_BACKUP?.drawings ?? []).map((d) =>
+    d.sessionId ? d : { ...d, sessionId: INITIAL_SESSION_ID }
+  ),
   selectedDrawingId: null,
-  drawingTemplates: DEFAULT_DRAWING_TEMPLATES,
+  editingDrawingSettingsId: null,
+  drawingTemplates: INITIAL_MERGED_TEMPLATES,
   undoStack: [],
   redoStack: [],
 
-  replayActive: false,
+  replayActive: INITIAL_LOCAL_WORKSPACE?.replayActive ?? false,
   replayPickingBar: false,
   replayPlaying: false,
-  replaySpeed: 2,
-  replayStepSize: 'chart',
-  replayTimestamp: null,
-  replayStartTs: null,
-  replayBarCount: 0,
+  replaySpeed: INITIAL_LOCAL_WORKSPACE?.replaySpeed ?? 2,
+  replayStepSize: INITIAL_LOCAL_WORKSPACE?.replayStepSize ?? 'chart',
+  replayTimestamp: INITIAL_LOCAL_WORKSPACE?.replayTimestamp ?? null,
+  replayStartTs: INITIAL_LOCAL_WORKSPACE?.replayStartTs ?? null,
+  replayBarCount: INITIAL_LOCAL_WORKSPACE?.replayBarCount ?? 0,
   replayJumpSeq: 0,
+  replayContextHours: 24,
+  replayStepEvent: null,
   replayDatePickerOpen: false,
-  blindMode: false,
-  blindRevealed: false,
-  replayedWindows: [],
+  blindMode: INITIAL_LOCAL_WORKSPACE?.blindMode ?? false,
+  blindRevealed: INITIAL_LOCAL_WORKSPACE?.blindRevealed ?? false,
+  replayedWindows: INITIAL_LOCAL_BACKUP?.replayedWindows ?? [],
 
-  startingBalance: 10000,
-  balance: 10000,
-  positions: [],
-  pendingOrders: [],
-  closedTrades: [],
-  savedRuns: [],
+  startingBalance: INITIAL_LOCAL_BACKUP?.startingBalance ?? 10000,
+  balance: INITIAL_LOCAL_BACKUP?.balance ?? 10000,
+  positions: INITIAL_LOCAL_BACKUP?.positions ?? [],
+  pendingOrders: INITIAL_LOCAL_BACKUP?.pendingOrders ?? [],
+  closedTrades: INITIAL_LOCAL_BACKUP?.closedTrades ?? [],
+  savedRuns: INITIAL_LOCAL_BACKUP?.savedRuns ?? [],
   viewingRunId: null,
   highlightedTradeId: null,
-  frictions: INITIAL_FRICTIONS,
-  orderPanelOpen: false,
-  checklistItems: DEFAULT_CHECKLIST_ITEMS,
-  selectedChecklistIds: [],
+  frictions: INITIAL_MERGED_FRICTIONS,
+  orderPanelOpen: INITIAL_LOCAL_WORKSPACE?.orderPanelOpen ?? false,
+  checklistItems:
+    INITIAL_LOCAL_BACKUP?.checklistItems && INITIAL_LOCAL_BACKUP.checklistItems.length > 0
+      ? INITIAL_LOCAL_BACKUP.checklistItems
+      : DEFAULT_CHECKLIST_ITEMS,
+  selectedChecklistIds: INITIAL_LOCAL_WORKSPACE?.selectedChecklistIds ?? [],
 
   strategies: BUILT_IN_STRATEGIES,
   activeStrategyResult: null,
 
-  rightSidebarOpen: true,
-  rightSidebarTab: 'watchlist',
-  bottomDrawerOpen: false,
-  bottomDrawerTab: 'positions',
-  bottomDrawerHeight: 290,
+  rightSidebarOpen: INITIAL_LOCAL_WORKSPACE?.rightSidebarOpen ?? true,
+  rightSidebarTab: INITIAL_LOCAL_WORKSPACE?.rightSidebarTab ?? 'watchlist',
+  bottomDrawerOpen: INITIAL_LOCAL_WORKSPACE?.bottomDrawerOpen ?? false,
+  bottomDrawerTab: INITIAL_LOCAL_WORKSPACE?.bottomDrawerTab ?? 'positions',
+  bottomDrawerHeight: INITIAL_LOCAL_WORKSPACE?.bottomDrawerHeight ?? 290,
   activeModal: null,
   confirmDialog: null,
   toastMessage: null,
@@ -593,8 +697,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   hydrateFromIndexedDB: async () => {
+    // Request browser persistent storage so saved data stays until user clears site data
+    void requestPersistentBrowserStorage();
     try {
-      const [drawings, templates, session, strategies, prefs, runs, replayedWindows] =
+      const [drawings, templates, session, strategies, prefs, runs, replayedWindows, idbWorkspace] =
         await Promise.all([
           persistence.loadDrawings(),
           persistence.loadTemplates(),
@@ -603,6 +709,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           persistence.loadPreferences(),
           persistence.loadRuns(),
           persistence.loadReplayedWindows(),
+          persistence.loadWorkspace(),
         ]);
 
       const customDatasets: Partial<Record<SymbolId, Candle[]>> = {};
@@ -615,6 +722,15 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       );
 
       set((state) => {
+        const localBackupTs = INITIAL_LOCAL_BACKUP?.updatedAt ?? 0;
+        const idbSessionTs = session?.updatedAt ?? 0;
+        const preferLocalBackup = localBackupTs > idbSessionTs && INITIAL_LOCAL_BACKUP != null;
+
+        const chosenWorkspace = selectNewestWorkspaceSnapshot(
+          loadLocalWorkspaceSnapshot(),
+          idbWorkspace
+        );
+
         const mergedTemplates =
           templates && templates.length > 0
             ? [
@@ -631,34 +747,91 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               ]
             : state.strategies;
 
-        const restoredSessionId = session?.sessionId || state.activeSessionId;
+        const restoredSessionId =
+          (preferLocalBackup ? INITIAL_LOCAL_BACKUP?.activeSessionId : session?.sessionId) ||
+          session?.sessionId ||
+          state.activeSessionId;
+
+        const rawDrawings = preferLocalBackup
+          ? (INITIAL_LOCAL_BACKUP?.drawings ?? drawings ?? state.drawings)
+          : (drawings ?? state.drawings);
 
         return {
           hydrated: true,
           activeSessionId: restoredSessionId,
           customDatasets,
-          drawings: (drawings ?? state.drawings).map((d) =>
+          drawings: rawDrawings.map((d) =>
             d.sessionId ? d : { ...d, sessionId: restoredSessionId }
           ),
           drawingTemplates: mergedTemplates,
-          startingBalance: session?.startingBalance ?? state.startingBalance,
-          balance: session?.balance ?? state.balance,
-          positions: session?.positions ?? state.positions,
-          pendingOrders: session?.pendingOrders ?? state.pendingOrders,
-          closedTrades: session?.closedTrades ?? state.closedTrades,
-          savedRuns: runs ?? state.savedRuns,
-          replayedWindows: replayedWindows ?? state.replayedWindows,
+          startingBalance: preferLocalBackup
+            ? (INITIAL_LOCAL_BACKUP?.startingBalance ?? session?.startingBalance ?? state.startingBalance)
+            : (session?.startingBalance ?? state.startingBalance),
+          balance: preferLocalBackup
+            ? (INITIAL_LOCAL_BACKUP?.balance ?? session?.balance ?? state.balance)
+            : (session?.balance ?? state.balance),
+          positions: preferLocalBackup
+            ? (INITIAL_LOCAL_BACKUP?.positions ?? session?.positions ?? state.positions)
+            : (session?.positions ?? state.positions),
+          pendingOrders: preferLocalBackup
+            ? (INITIAL_LOCAL_BACKUP?.pendingOrders ?? session?.pendingOrders ?? state.pendingOrders)
+            : (session?.pendingOrders ?? state.pendingOrders),
+          closedTrades: preferLocalBackup
+            ? (INITIAL_LOCAL_BACKUP?.closedTrades ?? session?.closedTrades ?? state.closedTrades)
+            : (session?.closedTrades ?? state.closedTrades),
+          savedRuns: runs && runs.length > 0 ? runs : state.savedRuns,
+          replayedWindows:
+            replayedWindows && replayedWindows.length > 0 ? replayedWindows : state.replayedWindows,
           strategies: mergedStrategies,
-          chartSettings: prefs?.chartSettings
-            ? { ...state.chartSettings, ...prefs.chartSettings }
+          chartSettings: prefs?.chartSettings && !preferLocalBackup
+            ? { ...state.chartSettings, ...normalizeChartSettings(prefs.chartSettings) }
             : state.chartSettings,
-          favoriteTimeframes: prefs?.favoriteTimeframes ?? state.favoriteTimeframes,
-          favoriteTools: prefs?.favoriteTools ?? state.favoriteTools,
-          indicators: prefs?.indicators ?? state.indicators,
+          favoriteTimeframes:
+            !preferLocalBackup && prefs?.favoriteTimeframes
+              ? prefs.favoriteTimeframes
+              : state.favoriteTimeframes,
+          favoriteTools:
+            !preferLocalBackup && prefs?.favoriteTools ? prefs.favoriteTools : state.favoriteTools,
+          indicators: !preferLocalBackup && prefs?.indicators ? prefs.indicators : state.indicators,
           checklistItems:
-            prefs?.checklistItems && prefs.checklistItems.length > 0
+            !preferLocalBackup && prefs?.checklistItems && prefs.checklistItems.length > 0
               ? prefs.checklistItems
               : state.checklistItems,
+          ...(chosenWorkspace
+            ? {
+                demoModeEnabled: chosenWorkspace.demoModeEnabled,
+                layoutMode: chosenWorkspace.layoutMode,
+                panes: chosenWorkspace.panes.length >= 4 ? chosenWorkspace.panes : state.panes,
+                activePaneId: chosenWorkspace.activePaneId,
+                syncSymbol: chosenWorkspace.syncSymbol,
+                syncCrosshair: chosenWorkspace.syncCrosshair,
+                syncTime: chosenWorkspace.syncTime,
+                syncDrawings: chosenWorkspace.syncDrawings,
+                magnetMode: chosenWorkspace.magnetMode,
+                stayInDrawingMode: chosenWorkspace.stayInDrawingMode,
+                lockAllDrawings: chosenWorkspace.lockAllDrawings,
+                hideDrawings: chosenWorkspace.hideDrawings,
+                hideIndicators: chosenWorkspace.hideIndicators,
+                hidePositions: chosenWorkspace.hidePositions,
+                showFavoritesBar: chosenWorkspace.showFavoritesBar,
+                replayActive: chosenWorkspace.replayActive,
+                replayTimestamp: chosenWorkspace.replayTimestamp,
+                replayStartTs: chosenWorkspace.replayStartTs,
+                replayBarCount: chosenWorkspace.replayBarCount,
+                replaySpeed: chosenWorkspace.replaySpeed,
+                replayStepSize: chosenWorkspace.replayStepSize,
+                blindMode: chosenWorkspace.blindMode,
+                blindRevealed: chosenWorkspace.blindRevealed,
+                frictions: { ...INITIAL_FRICTIONS, ...chosenWorkspace.frictions },
+                selectedChecklistIds: chosenWorkspace.selectedChecklistIds,
+                rightSidebarOpen: chosenWorkspace.rightSidebarOpen,
+                rightSidebarTab: chosenWorkspace.rightSidebarTab,
+                bottomDrawerOpen: chosenWorkspace.bottomDrawerOpen,
+                bottomDrawerTab: chosenWorkspace.bottomDrawerTab,
+                bottomDrawerHeight: chosenWorkspace.bottomDrawerHeight,
+                orderPanelOpen: chosenWorkspace.orderPanelOpen,
+              }
+            : {}),
         };
       });
 
@@ -684,13 +857,33 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       }
 
       set((state) => {
+        // Auto-heal stale short live-fetch snapshots (e.g. old 300-bar Binance pull = 3 days)
+        // that would silently shadow a synced multi-year SQLite archive and trap rewind in 2026.
+        let customDatasets = state.customDatasets;
+        let clearedAnyStale = false;
+        for (const sym of realSymbols) {
+          const ds = map[sym];
+          const existingCustom = customDatasets[sym];
+          if (
+            ds &&
+            isStaleShortLiveSnapshot(existingCustom, ds.barCount, ds.minTs, ds.maxTs)
+          ) {
+            if (!clearedAnyStale) {
+              customDatasets = { ...customDatasets };
+              clearedAnyStale = true;
+            }
+            delete customDatasets[sym];
+            void persistence.saveCustomDataset(sym, []);
+          }
+        }
+
         let panes = state.panes;
-        // On first load, if active pane symbol has no real/custom data yet and a real symbol exists, focus it
-        if (options?.selectFirstReal && realSymbols.length > 0) {
+        // On first load, if active pane symbol has no real/custom/demo data yet and a real symbol exists, focus it
+        if (options?.selectFirstReal && realSymbols.length > 0 && !state.demoModeEnabled) {
           const activePane = panes.find((p) => p.id === state.activePaneId) ?? panes[0];
           const activeHasData =
             Boolean(map[activePane.symbol]) ||
-            Boolean(state.customDatasets[activePane.symbol]?.length);
+            Boolean(customDatasets[activePane.symbol]?.length);
           if (!activeHasData) {
             const firstReal = realSymbols[0];
             panes = panes.map((p) =>
@@ -705,6 +898,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           serverDbBytes: resp.dbBytes,
           serverDatasets: map,
           serverCatalog: resp.catalog,
+          customDatasets,
           panes,
           marketDataRevision: state.marketDataRevision + 1,
         };
@@ -767,6 +961,99 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       };
     }),
 
+  setWsConnected: (connected) =>
+    set((state) =>
+      state.wsConnected === connected && state.liveStreamEnabled === connected
+        ? state
+        : { wsConnected: connected, liveStreamEnabled: connected }
+    ),
+
+  applyLiveTicks: (ticks) => {
+    if (!ticks || ticks.length === 0) return;
+    set((state) => {
+      let nextLiveTicks = state.liveTicks;
+      let nextActivePrices = state.activePrices;
+      let changedTicks = false;
+      let changedPrices = false;
+
+      for (const tick of ticks) {
+        if (!tick || !tick.symbol || !Number.isFinite(tick.price)) continue;
+        const prevTick = nextLiveTicks[tick.symbol];
+        const prevPriceObj = nextActivePrices[tick.symbol];
+        const prevClose =
+          Number.isFinite(tick.prevClose) && tick.prevClose > 0
+            ? tick.prevClose
+            : prevPriceObj?.prevClose ?? tick.price;
+        const change = tick.price - prevClose;
+        const changePct = prevClose > 0 ? (change / prevClose) * 100 : 0;
+
+        if (
+          !prevTick ||
+          prevTick.price !== tick.price ||
+          prevTick.timestamp !== tick.updatedAt ||
+          prevTick.candle?.time !== tick.candle?.time ||
+          prevTick.candle?.close !== tick.candle?.close ||
+          prevTick.candle?.high !== tick.candle?.high ||
+          prevTick.candle?.low !== tick.candle?.low ||
+          prevTick.candle?.volume !== tick.candle?.volume
+        ) {
+          if (!changedTicks) {
+            nextLiveTicks = { ...nextLiveTicks };
+            changedTicks = true;
+          }
+          nextLiveTicks[tick.symbol] = {
+            symbol: tick.symbol,
+            price: tick.price,
+            bid: tick.bid,
+            ask: tick.ask,
+            change,
+            changePct,
+            timestamp: tick.updatedAt,
+            candle: tick.candle,
+            recentBars: tick.recentBars,
+            isFinal: tick.isFinal,
+            source: tick.source,
+          };
+        }
+
+        // Preserve strict zero-look-ahead isolation when Bar Replay is active on this symbol
+        const isolatedByReplay =
+          state.replayActive &&
+          (state.panes.some((p) => p.symbol === tick.symbol) ||
+            state.positions.some((p) => p.symbol === tick.symbol));
+
+        // Do not overwrite user-imported CSV datasets' active price
+        const hasCustomCsv = (state.customDatasets[tick.symbol]?.length ?? 0) > 0;
+
+        if (!isolatedByReplay && !hasCustomCsv) {
+          const barTime = tick.candle?.time ?? Math.floor(tick.updatedAt / 1000);
+          if (
+            !prevPriceObj ||
+            prevPriceObj.price !== tick.price ||
+            prevPriceObj.time !== barTime ||
+            prevPriceObj.prevClose !== prevClose
+          ) {
+            if (!changedPrices) {
+              nextActivePrices = { ...nextActivePrices };
+              changedPrices = true;
+            }
+            nextActivePrices[tick.symbol] = {
+              price: tick.price,
+              time: barTime,
+              prevClose,
+            };
+          }
+        }
+      }
+
+      if (!changedTicks && !changedPrices) return state;
+      return {
+        ...(changedTicks ? { liveTicks: nextLiveTicks } : {}),
+        ...(changedPrices ? { activePrices: nextActivePrices } : {}),
+      };
+    });
+  },
+
   setCustomDataset: (symbol, candles) => {
     void persistence.saveCustomDataset(symbol, candles);
     set((state) => ({
@@ -800,12 +1087,31 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         }
         return p;
       });
+      if (state.replayActive) {
+        replayOpSeq++;
+        const custom = state.customDatasets[symbol];
+        const bounds = getDatasetTimeBounds(symbol, custom);
+        const clampedTs =
+          state.replayTimestamp != null
+            ? Math.max(bounds.minTime, Math.min(bounds.maxTime, state.replayTimestamp))
+            : bounds.maxTime;
+        return {
+          panes,
+          selectedDrawingId: null,
+          viewingRunId: null,
+          replayPlaying: false,
+          replayTimestamp: clampedTs,
+          replayStepEvent: null,
+          replayJumpSeq: state.replayJumpSeq + 1,
+        };
+      }
       return { panes, selectedDrawingId: null, viewingRunId: null };
     }),
 
   setPaneTimeframe: (paneId, timeframe) =>
     set((state) => ({
       panes: state.panes.map((p) => (p.id === paneId ? { ...p, timeframe } : p)),
+      replayStepEvent: null,
     })),
 
   setPaneChartType: (paneId, chartType) =>
@@ -941,6 +1247,12 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       return { drawings, undoStack, redoStack: recordHistory ? [] : state.redoStack };
     }),
 
+  pushDrawingUndoSnapshot: (snapshot) =>
+    set((state) => ({
+      undoStack: [...state.undoStack.slice(-39), snapshot],
+      redoStack: [],
+    })),
+
   deleteDrawing: (id) =>
     set((state) => {
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
@@ -951,29 +1263,46 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         undoStack,
         redoStack: [],
         selectedDrawingId: state.selectedDrawingId === id ? null : state.selectedDrawingId,
+        editingDrawingSettingsId: state.editingDrawingSettingsId === id ? null : state.editingDrawingSettingsId,
       };
     }),
 
-  duplicateDrawing: (id) =>
-    set((state) => {
-      const orig = state.drawings.find((d) => d.id === id);
-      if (!orig) return state;
-      const maxZ = state.drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
-      const spec = INSTRUMENTS[orig.symbol];
-      const clone: DrawingObject = {
-        ...orig,
-        id: `drw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: `${orig.name} (Copy)`,
-        sessionId: state.activeSessionId,
-        points: orig.points.map((p) => ({ time: p.time, price: p.price + spec.pipSize * 4 })),
-        zIndex: maxZ + 1,
-        createdAt: Date.now(),
-      };
-      const undoStack = [...state.undoStack.slice(-39), state.drawings];
-      const drawings = [...state.drawings, clone];
-      void persistence.saveDrawings(drawings);
-      return { drawings, undoStack, redoStack: [], selectedDrawingId: clone.id };
-    }),
+  duplicateDrawing: (id, options) => {
+    const state = get();
+    const orig = state.drawings.find((d) => d.id === id);
+    if (!orig) return null;
+    const maxZ = state.drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
+    const spec = INSTRUMENTS[orig.symbol];
+    const applyOffset = options?.offset !== false;
+    const priceShift = applyOffset ? spec.pipSize * 4 : 0;
+    const clone: DrawingObject = {
+      ...orig,
+      id: `drw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: `${orig.name} (Copy)`,
+      sessionId: state.activeSessionId,
+      points: orig.points.map((p) => ({ time: p.time, price: p.price + priceShift })),
+      style: {
+        ...orig.style,
+        fibLevels: orig.style.fibLevels?.map((lv) => ({ ...lv })),
+      },
+      positionMeta: orig.positionMeta
+        ? {
+            ...orig.positionMeta,
+            stopPrice: Number((orig.positionMeta.stopPrice + priceShift).toFixed(spec.decimals)),
+            targetPrice: Number((orig.positionMeta.targetPrice + priceShift).toFixed(spec.decimals)),
+          }
+        : undefined,
+      zIndex: maxZ + 1,
+      createdAt: Date.now(),
+    };
+    const undoStack = [...state.undoStack.slice(-39), state.drawings];
+    const drawings = [...state.drawings, clone];
+    void persistence.saveDrawings(drawings);
+    set({ drawings, undoStack, redoStack: [], selectedDrawingId: clone.id });
+    return clone.id;
+  },
+
+  setEditingDrawingSettingsId: (editingDrawingSettingsId) => set({ editingDrawingSettingsId }),
 
   bringDrawingToFront: (id) =>
     set((state) => {
@@ -1062,6 +1391,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   // --- BAR REPLAY ENGINE (FORWARD-ONLY, REAL SQLITE 1M EXECUTION) ---
   toggleReplayMode: () => {
     const state = get();
+    replayOpSeq++;
     if (state.replayActive) {
       set((s) => ({
         replayActive: false,
@@ -1070,6 +1400,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         replayTimestamp: null,
         replayStartTs: null,
         replayBarCount: 0,
+        replayStepEvent: null,
         blindMode: false,
         blindRevealed: false,
         viewingRunId: null,
@@ -1086,18 +1417,25 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       }
 
       const ds = getRegisteredDataset(activePane.symbol);
+      const tfSec = TIMEFRAME_SECONDS[activePane.timeframe];
       let startTs: number;
       if (prov === 'real' && ds && ds.minTs != null && ds.maxTs != null) {
-        const tfSec = TIMEFRAME_SECONDS[activePane.timeframe];
-        startTs = Math.max(ds.minTs + tfSec * 50, ds.maxTs - Math.max(86400 * 7, tfSec * 120));
+        // Start ~45 bars back on the active timeframe (right on screen, never teleporting 7d off-chart)
+        const rawBack = Math.max(ds.minTs + tfSec * 20, ds.maxTs - tfSec * 45);
+        const alignedBucket = getUtcBucketStart(rawBack, activePane.timeframe);
+        startTs = Math.min(ds.maxTs, getCandleCloseTs(alignedBucket, activePane.timeframe));
         prefetchExecDaysAhead(activePane.symbol, startTs, 2);
       } else {
         const custom = state.customDatasets[activePane.symbol];
         const visible = getChartCandles(activePane.symbol, activePane.timeframe, null, custom);
-        const defaultIdx = Math.floor(visible.length * 0.65);
+        const defaultIdx = Math.max(0, visible.length - 45);
         const bounds = getDatasetTimeBounds(activePane.symbol, custom);
-        const rawTs = visible[defaultIdx]?.time ?? bounds.maxTime - 86400;
-        startTs = snapTimestampToAvailableData(activePane.symbol, rawTs, custom);
+        const rawTs = visible[defaultIdx]?.time ?? bounds.maxTime - tfSec * 45;
+        const snapped = snapTimestampToAvailableData(activePane.symbol, rawTs, custom);
+        startTs = Math.min(
+          bounds.maxTime,
+          getCandleCloseTs(getUtcBucketStart(snapped, activePane.timeframe), activePane.timeframe)
+        );
       }
 
       set((s) => ({
@@ -1107,11 +1445,12 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         replayTimestamp: startTs,
         replayStartTs: startTs,
         replayBarCount: 0,
+        replayStepEvent: null,
         replayJumpSeq: s.replayJumpSeq + 1,
         replayDatePickerOpen: false,
         viewingRunId: null,
       }));
-      state.showToast('Bar Replay active — click any candle to set start or pick a date');
+      state.showToast('Bar Replay active — pan/zoom freely & click any candle to cut, or press Play');
     }
   },
 
@@ -1121,35 +1460,18 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       state.showToast('Date picker is hidden during Blind Mode — click Reveal first');
       return;
     }
-    if (!state.replayActive) {
-      const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
-      const prov = state.getProvenance(activePane.symbol);
-      if (prov === 'none') {
-        set({ activeModal: 'data_manager' });
-        return;
-      }
-      const bounds = getDatasetTimeBounds(activePane.symbol, state.customDatasets[activePane.symbol]);
-      const ts =
-        prov === 'real'
-          ? bounds.maxTime
-          : snapTimestampToAvailableData(
-              activePane.symbol,
-              bounds.maxTime,
-              state.customDatasets[activePane.symbol]
-            );
-      set((s) => ({
-        replayActive: true,
-        replayPickingBar: false,
-        replayPlaying: false,
-        replayTimestamp: ts,
-        replayStartTs: ts,
-        replayBarCount: 0,
-        replayJumpSeq: s.replayJumpSeq + 1,
-        replayDatePickerOpen: true,
-      }));
-    } else {
-      set({ replayDatePickerOpen: true, replayPickingBar: false, replayPlaying: false });
+    const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+    const prov = state.getProvenance(activePane.symbol);
+    if (prov === 'none') {
+      set({ activeModal: 'data_manager' });
+      return;
     }
+    set({
+      activeModal: 'go_to_date',
+      replayPickingBar: false,
+      replayPlaying: false,
+      replayDatePickerOpen: false,
+    });
   },
 
   setReplayDatePickerOpen: (replayDatePickerOpen) => set({ replayDatePickerOpen }),
@@ -1182,26 +1504,49 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     state.showToast(`Revealed: ${INSTRUMENTS[activePane.symbol].ticker} · ${tsStr}`);
   },
 
-  startReplayAtTimestamp: async (timestamp) => {
+  startReplayAtTimestamp: async (timestamp, options) => {
+    const myOp = ++replayOpSeq;
     const state = get();
     const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
     const prov = state.getProvenance(activePane.symbol);
     const custom = state.customDatasets[activePane.symbol];
     const bounds = getDatasetTimeBounds(activePane.symbol, custom);
-    const clamped = Math.max(bounds.minTime, Math.min(bounds.maxTime, Math.floor(timestamp)));
+
+    // Pause playback immediately so no queued tick races against the jump
+    if (state.replayPlaying || state.replayPickingBar) {
+      set({ replayPlaying: false, replayPickingBar: false });
+    }
+
+    // When clicking a candle on chart, align to the exact closing minute of that candle
+    // so the chosen candle stays 100% intact instead of collapsing to its first 1m bar.
+    const rawTarget = options?.alignToCandleEnd
+      ? getCandleCloseTs(getUtcBucketStart(Math.floor(timestamp), activePane.timeframe), activePane.timeframe)
+      : Math.floor(timestamp);
+    const clamped = Math.max(bounds.minTime, Math.min(bounds.maxTime, rawTarget));
 
     let snapped = clamped;
+    let snappedBar: Candle | null = null;
     if (prov === 'real') {
-      // Check if market had a bar at/near clamped; if not, snap to next open bar
       const probe = await fetchExecBarsBuffered(activePane.symbol, clamped - 3600, clamped);
+      if (myOp !== replayOpSeq) return;
       if (probe.length > 0) {
-        snapped = probe[probe.length - 1].time;
+        snappedBar = probe[probe.length - 1];
+        snapped = snappedBar.time;
       } else {
         const nextOpen = await fetchNextBarTs(activePane.symbol, clamped);
+        if (myOp !== replayOpSeq) return;
         if (nextOpen != null) {
-          snapped = nextOpen;
+          snapped = computePostGapTargetTs(nextOpen, state.replayStepSize, activePane.timeframe, bounds.maxTime);
+          const afterBars = await fetchExecBarsBuffered(activePane.symbol, nextOpen - 60, snapped);
+          if (myOp !== replayOpSeq) return;
+          if (afterBars.length > 0) {
+            snappedBar = afterBars[afterBars.length - 1];
+            snapped = snappedBar.time;
+          } else {
+            snapped = nextOpen;
+          }
           if (Math.abs(snapped - clamped) > 3600) {
-            state.showToast(
+            get().showToast(
               `Market closed at chosen time — snapped to ${new Date(snapped * 1000)
                 .toISOString()
                 .slice(0, 16)
@@ -1214,7 +1559,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     } else {
       snapped = snapTimestampToAvailableData(activePane.symbol, clamped, custom);
       if (Math.abs(snapped - clamped) > 3600) {
-        state.showToast(
+        get().showToast(
           `Market closed at chosen time — snapped to ${new Date(snapped * 1000)
             .toISOString()
             .slice(0, 16)
@@ -1223,6 +1568,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       }
     }
 
+    if (myOp !== replayOpSeq) return;
+
+    const contextHours = options?.contextHours ?? 24;
+
     set((s) => ({
       replayActive: true,
       replayPickingBar: false,
@@ -1230,8 +1579,21 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayTimestamp: snapped,
       replayStartTs: snapped,
       replayBarCount: 0,
+      replayStepEvent: null,
+      replayContextHours: contextHours,
       replayJumpSeq: s.replayJumpSeq + 1,
       replayDatePickerOpen: false,
+      activeModal: s.activeModal === 'go_to_date' ? null : s.activeModal,
+      activePrices: snappedBar
+        ? {
+            ...s.activePrices,
+            [activePane.symbol]: {
+              price: snappedBar.close,
+              time: snappedBar.time,
+              prevClose: s.activePrices[activePane.symbol]?.prevClose ?? snappedBar.open,
+            },
+          }
+        : s.activePrices,
     }));
   },
 
@@ -1240,16 +1602,24 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const state = get();
     if (!state.replayActive || state.replayTimestamp == null) return;
 
+    const myOp = replayOpSeq;
+    const startJumpSeq = state.replayJumpSeq;
     stepInFlight = true;
     try {
       const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
-      const stepSec = getStepSeconds(state.replayStepSize, activePane.timeframe);
       const custom = state.customDatasets[activePane.symbol];
       const prov = state.getProvenance(activePane.symbol);
       const bounds = getDatasetTimeBounds(activePane.symbol, custom);
       const maxTime = bounds.maxTime;
       const prevTs = state.replayTimestamp;
-      let nextTs = Math.min(maxTime, prevTs + stepSec);
+
+      let nextTs = computeNextReplayTargetTs(
+        prevTs,
+        state.replayStepSize,
+        activePane.timeframe,
+        maxTime
+      );
+      const stepSec = getStepSeconds(state.replayStepSize, activePane.timeframe);
 
       if (nextTs <= prevTs) {
         set({ replayPlaying: false });
@@ -1261,12 +1631,26 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       let jumpedGap = false;
       if (prov === 'real') {
         activeExecBars = await fetchExecBarsBuffered(activePane.symbol, prevTs, nextTs);
+        if (myOp !== replayOpSeq) return;
+
         if (activeExecBars.length === 0 && nextTs < maxTime) {
           const nextOpen = await fetchNextBarTs(activePane.symbol, prevTs);
+          if (myOp !== replayOpSeq) return;
           if (nextOpen != null && nextOpen > prevTs) {
-            nextTs = Math.min(maxTime, Math.max(nextTs, nextOpen));
+            nextTs = computePostGapTargetTs(
+              nextOpen,
+              state.replayStepSize,
+              activePane.timeframe,
+              maxTime
+            );
             activeExecBars = await fetchExecBarsBuffered(activePane.symbol, prevTs, nextTs);
+            if (myOp !== replayOpSeq) return;
             jumpedGap = nextTs - prevTs > stepSec * 2;
+          } else {
+            // Reached end of available real data
+            set({ replayPlaying: false });
+            get().showToast('Reached end of synced historical data');
+            return;
           }
         }
       } else {
@@ -1275,15 +1659,29 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           const master = historicalDataGenerator.getMasterDaily(activePane.symbol);
           const nextDay = master.find((d) => d.time > prevTs);
           if (nextDay) {
-            nextTs = Math.min(maxTime, Math.max(nextTs, nextDay.time));
+            nextTs = computePostGapTargetTs(
+              nextDay.time,
+              state.replayStepSize,
+              activePane.timeframe,
+              maxTime
+            );
             activeExecBars = getReplayExecutionBars(activePane.symbol, prevTs, nextTs, custom);
             jumpedGap = nextTs - prevTs > stepSec * 2;
           }
         }
       }
 
-      // Re-read freshest broker state right before evaluating fills
+      // Re-read freshest store state and abort cleanly if user exited/jumped/switched during await
       const fresh = get();
+      if (
+        myOp !== replayOpSeq ||
+        !fresh.replayActive ||
+        fresh.replayJumpSeq !== startJumpSeq ||
+        fresh.replayTimestamp !== prevTs
+      ) {
+        return;
+      }
+
       const activeSymbols = new Set<SymbolId>([
         ...fresh.positions.map((p) => p.symbol),
         ...fresh.pendingOrders.map((o) => o.symbol),
@@ -1302,6 +1700,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           execBars = activeExecBars;
         } else if (symProv === 'real') {
           execBars = await fetchExecBarsBuffered(sym, prevTs, nextTs);
+          if (myOp !== replayOpSeq) return;
         } else {
           execBars = getReplayExecutionBars(sym, prevTs, nextTs, fresh.customDatasets[sym]);
         }
@@ -1327,22 +1726,44 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         }
       }
 
+      // Final stale check before committing
+      const latest = get();
+      if (
+        myOp !== replayOpSeq ||
+        !latest.replayActive ||
+        latest.replayJumpSeq !== startJumpSeq ||
+        latest.replayTimestamp !== prevTs
+      ) {
+        return;
+      }
+
       const lastActiveBar = activeExecBars[activeExecBars.length - 1];
       const nextPrices = lastActiveBar
         ? {
-            ...fresh.activePrices,
+            ...latest.activePrices,
             [activePane.symbol]: {
               price: lastActiveBar.close,
               time: lastActiveBar.time,
-              prevClose: fresh.activePrices[activePane.symbol]?.prevClose ?? lastActiveBar.open,
+              prevClose: latest.activePrices[activePane.symbol]?.prevClose ?? lastActiveBar.open,
             },
           }
-        : fresh.activePrices;
+        : latest.activePrices;
+
+      const stepEvent: ReplayStepEvent | null =
+        activeExecBars.length > 0
+          ? {
+              seq: ++replayStepSeq,
+              symbol: activePane.symbol,
+              bars: activeExecBars,
+              asOf: nextTs,
+            }
+          : null;
 
       set((s) => ({
         replayTimestamp: nextTs,
         replayBarCount: s.replayBarCount + 1,
         replayPlaying: nextTs >= maxTime ? false : s.replayPlaying,
+        replayStepEvent: stepEvent ?? s.replayStepEvent,
         pendingOrders,
         positions,
         closedTrades,
@@ -1357,8 +1778,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         get().showToast(`${reasonTag}: ${sign}$${first.pnlUsd.toFixed(2)} (${sign}${first.rMultiple}R)`);
         persistBrokerState(get());
       } else if (
-        closedTrades.length !== fresh.closedTrades.length ||
-        positions.length !== fresh.positions.length
+        closedTrades.length !== latest.closedTrades.length ||
+        positions.length !== latest.positions.length
       ) {
         persistBrokerState(get());
       } else if (jumpedGap) {
@@ -1370,41 +1791,111 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   jumpReplayToNextSession: async () => {
+    const myOp = ++replayOpSeq;
     const state = get();
     if (!state.replayActive || state.replayTimestamp == null) return;
-    const currentSession = getTradingSession(state.replayTimestamp);
+    if (state.replayPlaying) set({ replayPlaying: false });
+
+    const prevTs = state.replayTimestamp;
+    const currentSession = getTradingSession(prevTs);
     const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
     const custom = state.customDatasets[activePane.symbol];
     const bounds = getDatasetTimeBounds(activePane.symbol, custom);
-    let cursor = Math.floor(state.replayTimestamp / 3600) * 3600 + 3600;
-    const limit = Math.min(bounds.maxTime, state.replayTimestamp + 96 * 3600);
+    let cursor = Math.floor(prevTs / 3600) * 3600 + 3600;
+    const limit = Math.min(bounds.maxTime, prevTs + 96 * 3600);
     while (cursor <= limit && getTradingSession(cursor) === currentSession) {
       cursor += 3600;
     }
-    if (cursor <= bounds.maxTime) {
-      const prov = state.getProvenance(activePane.symbol);
-      let target = cursor;
-      if (prov === 'real') {
-        const nextOpen = await fetchNextBarTs(activePane.symbol, cursor - 60);
-        if (nextOpen != null) target = nextOpen;
-      } else {
-        const snapped = snapTimestampToAvailableData(activePane.symbol, cursor, custom);
-        target = snapped > state.replayTimestamp ? snapped : cursor;
+    if (cursor > bounds.maxTime) return;
+
+    const prov = state.getProvenance(activePane.symbol);
+    let target = cursor;
+    if (prov === 'real') {
+      const nextOpen = await fetchNextBarTs(activePane.symbol, cursor - 60);
+      if (myOp !== replayOpSeq) return;
+      if (nextOpen != null) {
+        target = Math.min(
+          bounds.maxTime,
+          getCandleCloseTs(getUtcBucketStart(nextOpen, activePane.timeframe), activePane.timeframe)
+        );
       }
-      set((s) => ({
-        replayTimestamp: target,
-        replayPlaying: false,
-        replayJumpSeq: s.replayJumpSeq + 1,
-      }));
-      if (!state.blindMode || state.blindRevealed) {
-        state.showToast(`Jumped to ${getTradingSession(target)} Session`);
+    } else {
+      const snapped = snapTimestampToAvailableData(activePane.symbol, cursor, custom);
+      target = snapped > prevTs ? snapped : cursor;
+    }
+
+    // Evaluate any open positions / pending orders across the jumped session interval honestly
+    const fresh = get();
+    if (myOp !== replayOpSeq || !fresh.replayActive) return;
+
+    const activeSymbols = new Set<SymbolId>([
+      ...fresh.positions.map((p) => p.symbol),
+      ...fresh.pendingOrders.map((o) => o.symbol),
+    ]);
+
+    let pendingOrders = fresh.pendingOrders;
+    let positions = fresh.positions;
+    let closedTrades = fresh.closedTrades;
+    let balance = fresh.balance;
+    const allNewlyClosed: ClosedTrade[] = [];
+
+    for (const sym of activeSymbols) {
+      const symProv = fresh.getProvenance(sym);
+      const execBars =
+        symProv === 'real'
+          ? await fetchExecBarsBuffered(sym, prevTs, target)
+          : getReplayExecutionBars(sym, prevTs, target, fresh.customDatasets[sym]);
+      if (myOp !== replayOpSeq) return;
+
+      const friction = fresh.frictions[sym];
+      for (let i = 0; i < execBars.length; i++) {
+        const res = processBarForBroker({
+          symbol: sym,
+          bar: execBars[i],
+          pendingOrders,
+          positions,
+          friction,
+        });
+        pendingOrders = res.pendingOrders;
+        positions = res.positions;
+        if (res.newlyClosed.length > 0) {
+          allNewlyClosed.push(...res.newlyClosed);
+          closedTrades = [...res.newlyClosed, ...closedTrades];
+          for (const ct of res.newlyClosed) {
+            balance = Number((balance + ct.pnlUsd).toFixed(2));
+          }
+        }
       }
+    }
+
+    if (myOp !== replayOpSeq) return;
+
+    set((s) => ({
+      replayTimestamp: target,
+      replayPlaying: false,
+      replayPickingBar: false,
+      replayStepEvent: null,
+      replayJumpSeq: s.replayJumpSeq + 1,
+      pendingOrders,
+      positions,
+      closedTrades,
+      balance,
+    }));
+
+    if (allNewlyClosed.length > 0) {
+      persistBrokerState(get());
+    }
+    if (!state.blindMode || state.blindRevealed) {
+      get().showToast(`Jumped to ${getTradingSession(target)} Session`);
     }
   },
 
   jumpReplayToRandomDate: async (blind = false) => {
+    const myOp = ++replayOpSeq;
     const state = get();
     const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+
+    if (state.replayPlaying) set({ replayPlaying: false });
 
     // If blind random requested, choose randomly among available real (or demo/custom) symbols
     let targetSymbol = activePane.symbol;
@@ -1460,11 +1951,19 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     let snapped = rawRand;
     if (prov === 'real') {
       const nextOpen = await fetchNextBarTs(targetSymbol, rawRand);
-      if (nextOpen != null) snapped = nextOpen;
+      if (myOp !== replayOpSeq) return;
+      if (nextOpen != null) {
+        snapped = Math.min(
+          bounds.maxTime,
+          getCandleCloseTs(getUtcBucketStart(nextOpen, activePane.timeframe), activePane.timeframe)
+        );
+      }
       prefetchExecDaysAhead(targetSymbol, snapped, 2);
     } else {
       snapped = snapTimestampToAvailableData(targetSymbol, rawRand, custom);
     }
+
+    if (myOp !== replayOpSeq) return;
 
     const nextWindows: ReplayedWindow[] = [
       ...state.replayedWindows.slice(-199),
@@ -1485,6 +1984,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayTimestamp: snapped,
       replayStartTs: snapped,
       replayBarCount: 0,
+      replayStepEvent: null,
       blindMode: blind ? true : s.blindMode,
       blindRevealed: false,
       replayedWindows: nextWindows,
@@ -1492,7 +1992,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayJumpSeq: s.replayJumpSeq + 1,
     }));
 
-    state.showToast(
+    get().showToast(
       blind
         ? 'Blind Replay started — symbol & date hidden until you click Reveal'
         : 'Jumped to random historical date'
@@ -1550,10 +2050,16 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       void persistence.saveRuns(nextSavedRuns);
     }
 
+    replayOpSeq++;
     const newSessionId = makeSessionId();
     const custom = state.customDatasets[activePane.symbol];
     const bounds = getDatasetTimeBounds(activePane.symbol, custom);
-    const resetTs = Math.max(bounds.minTime, bounds.maxTime - 86400 * 14);
+    const tfSec = TIMEFRAME_SECONDS[activePane.timeframe];
+    const rawReset = Math.max(bounds.minTime + tfSec * 20, bounds.maxTime - tfSec * 45);
+    const resetTs = Math.min(
+      bounds.maxTime,
+      getCandleCloseTs(getUtcBucketStart(rawReset, activePane.timeframe), activePane.timeframe)
+    );
 
     set((s) => ({
       activeSessionId: newSessionId,
@@ -1566,6 +2072,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayTimestamp: s.replayActive ? resetTs : null,
       replayStartTs: s.replayActive ? resetTs : null,
       replayBarCount: 0,
+      replayStepEvent: null,
       replayJumpSeq: s.replayJumpSeq + 1,
       balance: s.startingBalance,
       positions: [],
@@ -1889,3 +2396,99 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     }, 3200);
   },
 }));
+
+// --- AUTOMATIC BROWSER PERSISTENCE SUBSCRIBER (LOCALSTORAGE + INDEXEDDB) ---
+// Ensures all user state (workspace, layout, replay position, drawings, trades, settings)
+// stays saved inside the browser across refreshes and restarts until site data is cleared.
+if (typeof window !== 'undefined') {
+  let workspaceIdbTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const flushAllToBrowserStorage = (state: TradingState) => {
+    const snap = extractWorkspaceSnapshot(state);
+    saveLocalWorkspaceSnapshot(snap);
+    void persistence.saveWorkspace(snap);
+
+    const cleaned = stripInlineScreenshotsForPersistence(state.positions, state.closedTrades);
+    saveLocalCoreBackup({
+      activeSessionId: state.activeSessionId,
+      drawings: state.drawings,
+      drawingTemplates: state.drawingTemplates,
+      startingBalance: state.startingBalance,
+      balance: state.balance,
+      positions: cleaned.positions,
+      pendingOrders: state.pendingOrders,
+      closedTrades: cleaned.closedTrades,
+      savedRuns: state.savedRuns,
+      replayedWindows: state.replayedWindows,
+      chartSettings: state.chartSettings,
+      favoriteTimeframes: state.favoriteTimeframes,
+      favoriteTools: state.favoriteTools,
+      indicators: state.indicators,
+      checklistItems: state.checklistItems,
+    });
+  };
+
+  useTradingStore.subscribe((state, prev) => {
+    if (!state.hydrated) return;
+
+    if (hasWorkspaceChanged(prev, state)) {
+      const snap = extractWorkspaceSnapshot(state);
+      saveLocalWorkspaceSnapshot(snap);
+      if (workspaceIdbTimer) clearTimeout(workspaceIdbTimer);
+      workspaceIdbTimer = setTimeout(() => {
+        workspaceIdbTimer = null;
+        void persistence.saveWorkspace(snap);
+      }, 150);
+    }
+
+    const coreChanged =
+      prev.activeSessionId !== state.activeSessionId ||
+      prev.drawings !== state.drawings ||
+      prev.drawingTemplates !== state.drawingTemplates ||
+      prev.startingBalance !== state.startingBalance ||
+      prev.balance !== state.balance ||
+      prev.positions !== state.positions ||
+      prev.pendingOrders !== state.pendingOrders ||
+      prev.closedTrades !== state.closedTrades ||
+      prev.savedRuns !== state.savedRuns ||
+      prev.replayedWindows !== state.replayedWindows ||
+      prev.chartSettings !== state.chartSettings ||
+      prev.favoriteTimeframes !== state.favoriteTimeframes ||
+      prev.favoriteTools !== state.favoriteTools ||
+      prev.indicators !== state.indicators ||
+      prev.checklistItems !== state.checklistItems;
+
+    if (coreChanged) {
+      const cleaned = stripInlineScreenshotsForPersistence(state.positions, state.closedTrades);
+      saveLocalCoreBackup({
+        activeSessionId: state.activeSessionId,
+        drawings: state.drawings,
+        drawingTemplates: state.drawingTemplates,
+        startingBalance: state.startingBalance,
+        balance: state.balance,
+        positions: cleaned.positions,
+        pendingOrders: state.pendingOrders,
+        closedTrades: cleaned.closedTrades,
+        savedRuns: state.savedRuns,
+        replayedWindows: state.replayedWindows,
+        chartSettings: state.chartSettings,
+        favoriteTimeframes: state.favoriteTimeframes,
+        favoriteTools: state.favoriteTools,
+        indicators: state.indicators,
+        checklistItems: state.checklistItems,
+      });
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    const state = useTradingStore.getState();
+    if (state.hydrated) flushAllToBrowserStorage(state);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      const state = useTradingStore.getState();
+      if (state.hydrated) flushAllToBrowserStorage(state);
+    }
+  });
+}

@@ -10,9 +10,9 @@ import {
   EyeOff,
   HelpCircle,
   LayoutGrid,
-  Maximize2,
+  Maximize,
   Menu,
-  Minimize2,
+  Minimize,
   PanelRight,
   Redo2,
   Rewind,
@@ -30,23 +30,52 @@ interface TopToolbarProps {
 }
 
 const CHART_TYPES: Array<{ id: ChartType; label: string }> = [
+  { id: 'bars', label: 'Bars' },
   { id: 'candles', label: 'Candles' },
   { id: 'hollow_candles', label: 'Hollow candles' },
-  { id: 'heikin_ashi', label: 'Heikin Ashi' },
-  { id: 'bars', label: 'Bars' },
   { id: 'line', label: 'Line' },
   { id: 'area', label: 'Area' },
   { id: 'baseline', label: 'Baseline' },
+  { id: 'heikin_ashi', label: 'Heikin Ashi' },
   { id: 'renko', label: 'Renko' },
 ];
 
-const LAYOUT_OPTIONS: Array<{ id: LayoutMode; label: string; desc: string }> = [
-  { id: '1', label: '1 Chart', desc: 'Single Fullscreen' },
-  { id: '2h', label: '2 Split Vertical', desc: 'HTF Left / LTF Right' },
-  { id: '2v', label: '2 Split Horizontal', desc: 'Top / Bottom' },
-  { id: '3', label: '3 Charts', desc: '1 Large Left + 2 Right' },
-  { id: '4', label: '4 Charts Grid', desc: '2×2 Multi-Symbol Grid' },
+const LAYOUT_OPTIONS: Array<{ id: LayoutMode; label: string }> = [
+  { id: '1', label: '1 chart' },
+  { id: '2h', label: '2 charts — side by side' },
+  { id: '2v', label: '2 charts — stacked' },
+  { id: '3', label: '3 charts' },
+  { id: '4', label: '4 charts' },
 ];
+
+/** TradingView-style interval labels (1m, 15m, 1h, 4h, D, W, M) */
+const TF_LABEL: Record<Timeframe, string> = {
+  '1m': '1m',
+  '3m': '3m',
+  '5m': '5m',
+  '15m': '15m',
+  '30m': '30m',
+  '1H': '1h',
+  '4H': '4h',
+  '1D': 'D',
+  '1W': 'W',
+  '1M': 'M',
+};
+
+const TF_LONG_LABEL: Record<Timeframe, string> = {
+  '1m': '1 minute',
+  '3m': '3 minutes',
+  '5m': '5 minutes',
+  '15m': '15 minutes',
+  '30m': '30 minutes',
+  '1H': '1 hour',
+  '4H': '4 hours',
+  '1D': '1 day',
+  '1W': '1 week',
+  '1M': '1 month',
+};
+
+const ICON = { className: 'w-[20px] h-[20px]', strokeWidth: 1.5 } as const;
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const panes = useTradingStore((s) => s.panes);
@@ -85,13 +114,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
   const displayTicker = isBlindHidden
-    ? 'HIDDEN (Blind)'
-    : getDisplayTicker(activePane.symbol, activePane.invertJpyUsd);
+    ? 'Hidden'
+    : getDisplayTicker(activePane.symbol, activePane.invertJpyUsd).replace('/', '');
 
   const syncedRealCount = INSTRUMENT_LIST.filter(
     (inst) => (serverDatasets[inst.id]?.barCount ?? 0) > 0
   ).length;
-  const activeIsReal = (serverDatasets[activePane.symbol]?.barCount ?? 0) > 0;
 
   const [openMenu, setOpenMenu] = useState<null | 'tf' | 'chartType' | 'layout' | 'camera'>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -129,193 +157,152 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     setActiveModal('symbol_search');
   };
 
+  const favTfs = TIMEFRAMES.filter((tf) => favoriteTimeframes.includes(tf));
+  const activeIsFav = favoriteTimeframes.includes(activePane.timeframe);
+
+  const renderTfRow = (tf: Timeframe) => (
+    <div key={tf} className="tv-menu-item group">
+      <button
+        type="button"
+        onClick={() => {
+          setPaneTimeframe(activePane.id, tf);
+          setOpenMenu(null);
+        }}
+        className={`flex-1 text-left h-full ${
+          activePane.timeframe === tf ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
+        }`}
+      >
+        {TF_LONG_LABEL[tf]}
+      </button>
+      <button
+        type="button"
+        onClick={() => toggleFavoriteTimeframe(tf)}
+        aria-label={`Pin ${tf}`}
+        className={`p-0.5 ${
+          favoriteTimeframes.includes(tf)
+            ? 'text-[#F7A600]'
+            : 'text-[#787B86] opacity-0 group-hover:opacity-100 hover:text-[#DBDBDB]'
+        }`}
+      >
+        <Star
+          className={`w-4 h-4 ${favoriteTimeframes.includes(tf) ? 'fill-[#F7A600]' : ''}`}
+          strokeWidth={1.5}
+        />
+      </button>
+    </div>
+  );
+
   return (
     <header
       ref={barRef}
-      className="h-[38px] shrink-0 bg-[#131722] flex items-center justify-between px-1.5 sm:px-2 gap-1 select-none z-30"
+      className="h-[38px] shrink-0 bg-[#0F0F0F] flex items-center justify-between pl-1 pr-1.5 gap-1 select-none z-30"
     >
-      {/* Left Cluster: Menu, Symbol Search, Timeframe, Chart Style, Indicators, Replay, Go to Date, Undo/Redo */}
-      <div className="flex items-center gap-0.5 min-w-0">
-        {/* Main Menu Trigger */}
+      {/* Left cluster */}
+      <div className="flex items-center min-w-0 h-full">
         <button
           type="button"
           onClick={() => setActiveModal('settings')}
-          title="Workspace Settings & Preferences"
+          title="Settings"
           aria-label="Workspace menu"
-          className="hidden sm:inline-flex w-8 h-8 rounded hover:bg-[#2A2E39] items-center justify-center text-[#D1D4DC] shrink-0 transition-colors"
+          className="tv-btn tv-btn-icon hidden sm:inline-flex shrink-0"
         >
-          <Menu className="w-[17px] h-[17px]" strokeWidth={1.75} />
+          <Menu {...ICON} />
         </button>
 
-        {/* Symbol Search Trigger */}
+        <div className="tv-sep hidden sm:block" />
+
+        {/* Symbol search */}
         <button
           type="button"
           data-testid="toolbar-symbol-btn"
           onClick={handleOpenSymbolSearch}
           title={isBlindHidden ? 'Symbol hidden during Blind Mode' : 'Symbol Search (Ctrl+K)'}
-          className={`flex items-center gap-1.5 px-2 sm:px-2.5 h-8 rounded font-semibold text-[13px] tracking-tight whitespace-nowrap shrink-0 transition-colors ${
-            isBlindHidden
-              ? 'bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/40'
-              : 'hover:bg-[#2A2E39] text-[#F0F3FA]'
-          }`}
+          className={`tv-btn shrink-0 !px-2.5 ${isBlindHidden ? '!text-[#F7A600]' : ''}`}
         >
           {isBlindHidden ? (
-            <EyeOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+            <EyeOff className="w-[18px] h-[18px]" strokeWidth={1.5} />
           ) : (
-            <Search className="w-3.5 h-3.5 text-[#D1D4DC] shrink-0" strokeWidth={2} />
+            <Search className="w-[18px] h-[18px] text-[#DBDBDB]" strokeWidth={1.5} />
           )}
-          <span>{displayTicker}</span>
+          <span className="font-semibold text-[14px] text-[#F2F2F2] uppercase">{displayTicker}</span>
         </button>
 
-        {/* USD/JPY <-> JPY/USD One-Click Invert Toggle */}
         {!isBlindHidden && activePane.symbol === 'USDJPY' && (
           <button
             type="button"
             onClick={() => togglePaneInvertJpyUsd(activePane.id)}
             title="Invert USD/JPY to JPY/USD"
-            className={`hidden sm:flex items-center gap-1 px-2 h-7 rounded text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-              activePane.invertJpyUsd
-                ? 'bg-[#2962FF] text-white'
-                : 'bg-[#2A2E39]/70 text-[#D1D4DC] hover:bg-[#2A2E39]'
+            className={`tv-btn hidden sm:inline-flex shrink-0 !text-[13px] ${
+              activePane.invertJpyUsd ? '!text-[#2962FF]' : ''
             }`}
           >
-            <ArrowLeftRight className="w-3 h-3" />
-            <span>{activePane.invertJpyUsd ? 'JPY/USD' : 'Invert'}</span>
+            <ArrowLeftRight className="w-4 h-4" strokeWidth={1.5} />
+            <span>Invert</span>
           </button>
         )}
 
-        <div className="hidden sm:block w-px h-[22px] bg-[#2A2E39] mx-1 shrink-0" />
+        <div className="tv-sep hidden sm:block" />
 
-        {/* Favorite Timeframes Strip */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          <div className="hidden md:flex items-center gap-0.5">
-            {TIMEFRAMES.filter((tf) => favoriteTimeframes.includes(tf)).map((tf) => (
+        {/* Intervals */}
+        <div className="flex items-center h-full shrink-0">
+          <div className="hidden md:flex items-center h-full">
+            {favTfs.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => setPaneTimeframe(activePane.id, tf)}
-                className={`px-2 h-8 rounded text-[13px] font-medium whitespace-nowrap transition-colors ${
-                  activePane.timeframe === tf
-                    ? 'text-[#2962FF] bg-[#2962FF]/12 font-semibold'
-                    : 'text-[#D1D4DC] hover:bg-[#2A2E39] hover:text-white'
+                title={TF_LONG_LABEL[tf]}
+                className={`tv-btn !px-[6px] !text-[13px] ${
+                  activePane.timeframe === tf ? '!text-[#2962FF]' : ''
                 }`}
               >
-                {tf}
+                {TF_LABEL[tf]}
               </button>
             ))}
           </div>
 
-          {/* All Timeframes Dropdown */}
-          <div className="relative">
+          <div className="relative h-full flex items-center">
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'tf' ? null : 'tf')}
               aria-label="Select Timeframe"
-              className="flex items-center gap-0.5 px-1.5 h-8 rounded hover:bg-[#2A2E39] text-[#D1D4DC] text-[13px] font-medium whitespace-nowrap transition-colors"
+              className={`tv-btn !px-1.5 ${openMenu === 'tf' ? 'bg-[#2E2E2E]' : ''}`}
             >
-              <span
-                className={`text-[#2962FF] font-semibold mr-0.5 ${
-                  favoriteTimeframes.includes(activePane.timeframe) ? 'md:hidden' : ''
-                }`}
-              >
-                {activePane.timeframe}
+              <span className={`text-[#2962FF] ${activeIsFav ? 'md:hidden' : ''}`}>
+                {TF_LABEL[activePane.timeframe]}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#A1A7B5]" />
+              <ChevronDown className="w-4 h-4 text-[#DBDBDB]" strokeWidth={1.5} />
             </button>
 
             {openMenu === 'tf' && (
-              <div className="fixed mt-1 w-44 bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl py-1 z-50">
-                <div className="px-3 py-1 text-[10px] font-semibold text-[#A1A7B5] uppercase tracking-wider">
-                  Minutes &amp; Hours
-                </div>
-                {(['1m', '3m', '5m', '15m', '30m', '1H', '4H'] as Timeframe[]).map((tf) => (
-                  <div
-                    key={tf}
-                    className="flex items-center justify-between px-3 py-1.5 hover:bg-[#2A2E39] text-xs"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaneTimeframe(activePane.id, tf);
-                        setOpenMenu(null);
-                      }}
-                      className={`flex-1 text-left ${
-                        activePane.timeframe === tf ? 'text-[#2962FF] font-semibold' : 'text-[#D1D4DC]'
-                      }`}
-                    >
-                      {tf}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleFavoriteTimeframe(tf)}
-                      aria-label={`Pin ${tf}`}
-                      className="p-0.5 text-[#A1A7B5] hover:text-[#FBC02D]"
-                    >
-                      <Star
-                        className={`w-3.5 h-3.5 ${
-                          favoriteTimeframes.includes(tf) ? 'fill-[#FBC02D] text-[#FBC02D]' : ''
-                        }`}
-                      />
-                    </button>
-                  </div>
-                ))}
-                <div className="border-t border-[#2A2E39] my-1" />
-                <div className="px-3 py-1 text-[10px] font-semibold text-[#A1A7B5] uppercase tracking-wider">
-                  Days &amp; Months
-                </div>
-                {(['1D', '1W', '1M'] as Timeframe[]).map((tf) => (
-                  <div
-                    key={tf}
-                    className="flex items-center justify-between px-3 py-1.5 hover:bg-[#2A2E39] text-xs"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaneTimeframe(activePane.id, tf);
-                        setOpenMenu(null);
-                      }}
-                      className={`flex-1 text-left ${
-                        activePane.timeframe === tf ? 'text-[#2962FF] font-semibold' : 'text-[#D1D4DC]'
-                      }`}
-                    >
-                      {tf}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleFavoriteTimeframe(tf)}
-                      aria-label={`Pin ${tf}`}
-                      className="p-0.5 text-[#A1A7B5] hover:text-[#FBC02D]"
-                    >
-                      <Star
-                        className={`w-3.5 h-3.5 ${
-                          favoriteTimeframes.includes(tf) ? 'fill-[#FBC02D] text-[#FBC02D]' : ''
-                        }`}
-                      />
-                    </button>
-                  </div>
-                ))}
+              <div className="tv-menu absolute top-full left-0 mt-1 w-56 z-50">
+                <div className="tv-menu-title">Minutes</div>
+                {(['1m', '3m', '5m', '15m', '30m'] as Timeframe[]).map(renderTfRow)}
+                <div className="tv-menu-title">Hours</div>
+                {(['1H', '4H'] as Timeframe[]).map(renderTfRow)}
+                <div className="tv-menu-title">Days</div>
+                {(['1D', '1W', '1M'] as Timeframe[]).map(renderTfRow)}
               </div>
             )}
           </div>
         </div>
 
-        <div className="hidden sm:block w-px h-[22px] bg-[#2A2E39] mx-1 shrink-0" />
+        <div className="tv-sep hidden sm:block" />
 
-        {/* Chart Style */}
-        <div className="relative hidden sm:block shrink-0">
+        {/* Chart style */}
+        <div className="relative hidden sm:flex items-center h-full shrink-0">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'chartType' ? null : 'chartType')}
-            title="Chart Style"
+            title="Chart type"
             aria-label="Chart Type"
-            className="flex items-center gap-0.5 px-2 h-8 rounded hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white text-[13px] whitespace-nowrap transition-colors"
+            className={`tv-btn tv-btn-icon ${openMenu === 'chartType' ? 'bg-[#2E2E2E]' : ''}`}
           >
-            <CandlestickChart className="w-[18px] h-[18px]" strokeWidth={1.65} />
-            <ChevronDown className="w-3 h-3 text-[#A1A7B5]" />
+            <CandlestickChart {...ICON} />
           </button>
 
           {openMenu === 'chartType' && (
-            <div className="fixed mt-1 w-44 bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl py-1 z-50">
+            <div className="tv-menu absolute top-full left-0 mt-1 w-52 z-50">
               {CHART_TYPES.map((ct) => (
                 <button
                   key={ct.id}
@@ -324,10 +311,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
                     setPaneChartType(activePane.id, ct.id);
                     setOpenMenu(null);
                   }}
-                  className={`w-full text-left px-3 py-1.5 text-xs hover:bg-[#2A2E39] transition-colors ${
-                    activePane.chartType === ct.id
-                      ? 'text-[#2962FF] font-semibold bg-[#2962FF]/10'
-                      : 'text-[#D1D4DC]'
+                  className={`tv-menu-item ${
+                    activePane.chartType === ct.id ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
                   }`}
                 >
                   {ct.label}
@@ -337,65 +322,58 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           )}
         </div>
 
-        <div className="hidden sm:block w-px h-[22px] bg-[#2A2E39] mx-1 shrink-0" />
+        <div className="tv-sep hidden sm:block" />
 
-        {/* Indicators Modal Trigger */}
+        {/* Indicators */}
         <button
           type="button"
           onClick={() => setActiveModal('indicators')}
-          title="Indicators, metrics, and strategies (MSNR / SMC / ICT / CRT / LIT)"
+          title="Indicators, metrics, and strategies"
           aria-label="Indicators"
-          className="flex items-center gap-1.5 px-2 sm:px-2.5 h-8 rounded hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors"
+          className="tv-btn shrink-0"
         >
-          <Activity className="w-[17px] h-[17px]" strokeWidth={1.7} />
+          <Activity {...ICON} />
           <span className="hidden md:inline">Indicators</span>
         </button>
 
-        <div className="hidden sm:block w-px h-[22px] bg-[#2A2E39] mx-1 shrink-0" />
+        <div className="tv-sep hidden sm:block" />
 
-        {/* Bar Replay Toggle */}
+        {/* Replay */}
         <button
           type="button"
           data-testid="toolbar-replay-btn"
           onClick={toggleReplayMode}
-          title="Bar Replay (Forward-only 1m execution)"
-          className={`flex items-center gap-1.5 px-2 sm:px-2.5 h-8 rounded text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-            replayActive
-              ? 'bg-[#2962FF] text-white'
-              : 'hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white'
-          }`}
+          title="Bar Replay"
+          className={`tv-btn shrink-0 ${replayActive ? '!text-[#2962FF]' : ''}`}
         >
-          <Rewind className="w-[16px] h-[16px]" strokeWidth={1.8} />
+          <Rewind {...ICON} />
           <span className="hidden sm:inline">Replay</span>
         </button>
 
-        {/* Direct Go to Date (disabled when Blind Mode is unrevealed) */}
         {!isBlindHidden && (
           <button
             type="button"
             data-testid="toolbar-goto-date-btn"
             onClick={openGoToDate}
-            title="Go to Past Date (Alt+G)"
+            title="Go to (Alt+G)"
             aria-label="Go to Date"
-            className="flex items-center gap-1 px-1.5 sm:px-2 h-8 rounded hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white text-[12px] whitespace-nowrap shrink-0 transition-colors"
+            className="tv-btn tv-btn-icon shrink-0"
           >
-            <Calendar className="w-[15px] h-[15px]" strokeWidth={1.75} />
-            <span className="hidden xl:inline">Go to</span>
+            <Calendar className="w-[18px] h-[18px]" strokeWidth={1.5} />
           </button>
         )}
 
-        <div className="hidden lg:block w-px h-[22px] bg-[#2A2E39] mx-1 shrink-0" />
+        <div className="tv-sep hidden xl:block" />
 
-        {/* Undo / Redo */}
         <button
           type="button"
           onClick={undo}
           disabled={undoStack.length === 0}
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
-          className="hidden lg:inline-flex w-8 h-8 items-center justify-center rounded hover:bg-[#2A2E39] text-[#D1D4DC] disabled:opacity-30 shrink-0 transition-colors"
+          className="tv-btn tv-btn-icon hidden xl:inline-flex shrink-0"
         >
-          <Undo2 className="w-[16px] h-[16px]" strokeWidth={1.65} />
+          <Undo2 {...ICON} />
         </button>
         <button
           type="button"
@@ -403,72 +381,62 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           disabled={redoStack.length === 0}
           title="Redo (Ctrl+Y)"
           aria-label="Redo"
-          className="hidden lg:inline-flex w-8 h-8 items-center justify-center rounded hover:bg-[#2A2E39] text-[#D1D4DC] disabled:opacity-30 shrink-0 transition-colors"
+          className="tv-btn tv-btn-icon hidden xl:inline-flex shrink-0"
         >
-          <Redo2 className="w-[16px] h-[16px]" strokeWidth={1.65} />
+          <Redo2 {...ICON} />
         </button>
       </div>
 
-      {/* Right Cluster: Multi-Chart, Data Manager, Shortcuts, Settings, Fullscreen, Camera, Trade */}
-      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-        {/* Multi-Chart Split Layout */}
-        <div className="relative hidden sm:block">
+      {/* Right cluster */}
+      <div className="flex items-center h-full shrink-0">
+        <div className="relative hidden sm:flex items-center h-full">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'layout' ? null : 'layout')}
-            title="Layout setup & sync"
+            title="Select layout"
             aria-label="Multi-Chart Layout"
-            className={`w-8 h-8 rounded flex items-center justify-center hover:bg-[#2A2E39] transition-colors ${
-              layoutMode !== '1' ? 'text-[#2962FF]' : 'text-[#D1D4DC] hover:text-white'
-            }`}
+            className={`tv-btn tv-btn-icon ${
+              layoutMode !== '1' ? '!text-[#2962FF]' : ''
+            } ${openMenu === 'layout' ? 'bg-[#2E2E2E]' : ''}`}
           >
-            <LayoutGrid className="w-[17px] h-[17px]" strokeWidth={1.65} />
+            <LayoutGrid {...ICON} />
           </button>
 
           {openMenu === 'layout' && (
-            <div className="fixed right-24 mt-1 w-60 bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl p-2 z-50">
-              <div className="text-[11px] font-semibold text-[#A1A7B5] px-2 py-1">Chart Grid Layout</div>
-              <div className="space-y-0.5">
-                {LAYOUT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setLayoutMode(opt.id);
-                      setOpenMenu(null);
-                    }}
-                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs ${
-                      layoutMode === opt.id
-                        ? 'bg-[#2962FF] text-white'
-                        : 'text-[#D1D4DC] hover:bg-[#2A2E39]'
-                    }`}
-                  >
-                    <span className="font-medium">{opt.label}</span>
-                    <span className="text-[10px] opacity-80">{opt.desc}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="border-t border-[#2A2E39] my-2" />
-              <div className="text-[11px] font-semibold text-[#A1A7B5] px-2 py-1">Sync in Layout</div>
+            <div className="tv-menu absolute top-full right-0 mt-1 w-60 z-50">
+              <div className="tv-menu-title">Layout</div>
+              {LAYOUT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setLayoutMode(opt.id);
+                    setOpenMenu(null);
+                  }}
+                  className={`tv-menu-item ${
+                    layoutMode === opt.id ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+              <div className="h-px bg-[#2E2E2E] my-1.5" />
+              <div className="tv-menu-title">Sync in layout</div>
               {(
                 [
-                  ['syncSymbol', 'Symbol Sync', syncSymbol],
-                  ['syncCrosshair', 'Crosshair Sync', syncCrosshair],
-                  ['syncTime', 'Time Range Sync', syncTime],
-                  ['syncDrawings', 'Drawing Sync', syncDrawings],
+                  ['syncSymbol', 'Symbol', syncSymbol],
+                  ['syncCrosshair', 'Crosshair', syncCrosshair],
+                  ['syncTime', 'Time', syncTime],
+                  ['syncDrawings', 'Drawings', syncDrawings],
                 ] as const
               ).map(([key, label, checked]) => (
-                <label
-                  key={key}
-                  className="flex items-center justify-between px-2 py-1 text-xs text-[#D1D4DC] hover:bg-[#2A2E39] rounded cursor-pointer"
-                >
+                <label key={key} className="tv-menu-item cursor-pointer justify-between">
                   <span>{label}</span>
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleSyncFlag(key)}
-                    className="accent-[#2962FF]"
+                    className="accent-[#2962FF] w-4 h-4"
                   />
                 </label>
               ))}
@@ -476,93 +444,72 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           )}
         </div>
 
-        {/* Real Market Data Manager Trigger */}
         <button
           type="button"
           data-testid="toolbar-data-btn"
           onClick={() => setActiveModal('data_manager')}
-          title={`Real SQLite Market Data Manager (${syncedRealCount}/${INSTRUMENT_LIST.length} synced)`}
+          title={`Market data (${syncedRealCount}/${INSTRUMENT_LIST.length} synced${
+            demoModeEnabled ? ', demo mode on' : ''
+          })`}
           aria-label="Open Market Data Manager"
-          className="relative flex items-center gap-1.5 px-2 h-8 rounded hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white text-[12px] font-medium whitespace-nowrap transition-colors"
+          className={`tv-btn tv-btn-icon ${demoModeEnabled ? '!text-[#F7A600]' : ''}`}
         >
-          <Database
-            className={`w-[15px] h-[15px] ${
-              activeIsReal
-                ? 'text-[#26A69A]'
-                : demoModeEnabled
-                ? 'text-[#F59E0B]'
-                : 'text-[#A1A7B5]'
-            }`}
-            strokeWidth={1.75}
-          />
-          <span className="hidden lg:inline">
-            Data ({syncedRealCount}/{INSTRUMENT_LIST.length})
-          </span>
+          <Database className="w-[18px] h-[18px]" strokeWidth={1.5} />
         </button>
 
-        <div className="hidden sm:block w-px h-[22px] bg-[#2A2E39] mx-0.5 shrink-0" />
-
-        {/* Keyboard Shortcuts Cheat-Sheet */}
         <button
           type="button"
           data-testid="toolbar-shortcuts-btn"
           onClick={() => setActiveModal('shortcuts')}
-          title="Keyboard Shortcuts (?)"
+          title="Keyboard shortcuts (?)"
           aria-label="Keyboard Shortcuts"
-          className="hidden sm:inline-flex w-8 h-8 rounded items-center justify-center hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white transition-colors"
+          className="tv-btn tv-btn-icon hidden xl:inline-flex"
         >
-          <HelpCircle className="w-[16px] h-[16px]" strokeWidth={1.65} />
+          <HelpCircle className="w-[18px] h-[18px]" strokeWidth={1.5} />
         </button>
 
-        {/* Chart Settings */}
         <button
           type="button"
           onClick={() => setActiveModal('settings')}
-          title="Chart Settings"
+          title="Settings"
           aria-label="Chart Settings"
-          className="w-8 h-8 rounded flex items-center justify-center hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white transition-colors"
+          className="tv-btn tv-btn-icon"
         >
-          <Settings className="w-[17px] h-[17px]" strokeWidth={1.65} />
+          <Settings {...ICON} />
         </button>
 
-        {/* Fullscreen */}
         <button
           type="button"
           onClick={handleFullscreen}
           title="Fullscreen mode"
           aria-label="Toggle Fullscreen"
-          className="hidden sm:inline-flex w-8 h-8 rounded items-center justify-center hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white transition-colors"
+          className="tv-btn tv-btn-icon hidden sm:inline-flex"
         >
-          {isFullscreen ? (
-            <Minimize2 className="w-[17px] h-[17px]" strokeWidth={1.65} />
-          ) : (
-            <Maximize2 className="w-[17px] h-[17px]" strokeWidth={1.65} />
-          )}
+          {isFullscreen ? <Minimize {...ICON} /> : <Maximize {...ICON} />}
         </button>
 
-        {/* Camera Snapshot Menu */}
-        <div className="relative hidden sm:block">
+        <div className="relative hidden sm:flex items-center h-full">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'camera' ? null : 'camera')}
             title="Take a snapshot"
             aria-label="Take Chart Snapshot"
-            className="w-8 h-8 rounded flex items-center justify-center hover:bg-[#2A2E39] text-[#D1D4DC] hover:text-white transition-colors"
+            className={`tv-btn tv-btn-icon ${openMenu === 'camera' ? 'bg-[#2E2E2E]' : ''}`}
           >
-            <Camera className="w-[17px] h-[17px]" strokeWidth={1.65} />
+            <Camera {...ICON} />
           </button>
 
           {openMenu === 'camera' && (
-            <div className="fixed right-16 mt-1 w-48 bg-[#1E222D] border border-[#2A2E39] rounded-md shadow-2xl py-1 z-50 text-xs">
+            <div className="tv-menu absolute top-full right-0 mt-1 w-56 z-50">
               <button
                 type="button"
                 onClick={() => {
                   onSnapshot('download');
                   setOpenMenu(null);
                 }}
-                className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
+                className="tv-menu-item"
               >
-                Download Chart PNG
+                Download image
               </button>
               <button
                 type="button"
@@ -570,39 +517,35 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
                   onSnapshot('clipboard');
                   setOpenMenu(null);
                 }}
-                className="w-full text-left px-3 py-1.5 hover:bg-[#2A2E39] text-[#D1D4DC]"
+                className="tv-menu-item"
               >
-                Copy Snapshot to Clipboard
+                Copy image
               </button>
             </div>
           )}
         </div>
 
-        {/* Trade Action Button */}
         <button
           type="button"
           data-testid="toolbar-trade-btn"
           onClick={() => setOrderPanelOpen(!orderPanelOpen)}
-          className={`flex items-center justify-center px-3 h-7 rounded text-[12px] font-semibold whitespace-nowrap ml-1 transition-colors ${
+          className={`ml-1.5 h-[30px] px-3.5 rounded-md text-[14px] font-medium whitespace-nowrap transition-colors ${
             orderPanelOpen
-              ? 'bg-[#2962FF] text-white'
-              : 'bg-[#2A2E39] text-[#F0F3FA] hover:bg-[#363A45]'
+              ? 'bg-[#1E53E5] text-white'
+              : 'bg-[#2962FF] text-white hover:bg-[#1E53E5]'
           }`}
         >
           Trade
         </button>
 
-        {/* Mobile-only Right Sidebar Toggle */}
         <button
           type="button"
           onClick={() => setRightSidebarOpen(!rightSidebarOpen)}
-          title="Toggle Watchlist & Details"
+          title="Toggle watchlist"
           aria-label="Toggle Right Sidebar"
-          className={`md:hidden w-8 h-8 rounded flex items-center justify-center hover:bg-[#2A2E39] ${
-            rightSidebarOpen ? 'text-[#2962FF]' : 'text-[#D1D4DC]'
-          }`}
+          className={`tv-btn tv-btn-icon md:hidden ${rightSidebarOpen ? '!text-[#2962FF]' : ''}`}
         >
-          <PanelRight className="w-[17px] h-[17px]" strokeWidth={1.65} />
+          <PanelRight {...ICON} />
         </button>
       </div>
     </header>

@@ -226,3 +226,168 @@ test('lossless Float64Array packing round-trip', async () => {
   const unpacked = unpackCandles(packed);
   assert.deepEqual(unpacked, sample);
 });
+
+test('replayHelpers: Chart TF stepping completes exact candles with zero 1-minute stub bleed and exact incremental merge parity', async () => {
+  const {
+    computeNextReplayTargetTs,
+    computePostGapTargetTs,
+    getCandleCloseTs,
+    getUtcBucketStart,
+    mergeExecBarsIntoChartCandles,
+    snapMarkerTimeToCandles,
+  } = await import('./replayHelpers');
+
+  // 15m candle starting at 2025-05-05T12:00:00Z ends at 12:14:00Z
+  const t1200 = Math.floor(Date.UTC(2025, 4, 5, 12, 0, 0) / 1000);
+  const maxTime = t1200 + 86400;
+  assert.equal(getUtcBucketStart(t1200 + 7 * 60, '15m'), t1200);
+  const t1214 = getCandleCloseTs(t1200, '15m');
+  assert.equal(t1214, t1200 + 14 * 60);
+
+  // Stepping Chart TF from 12:14 completes 12:15..12:29 (exact 1 full candle, zero 12:30 stub!)
+  const step1 = computeNextReplayTargetTs(t1214, 'chart', '15m', maxTime);
+  assert.equal(step1, t1200 + 29 * 60);
+  const step2 = computeNextReplayTargetTs(step1, 'chart', '15m', maxTime);
+  assert.equal(step2, t1200 + 44 * 60);
+
+  // Mid-candle 1m stepping builds developing candle smoothly, then Chart TF finishes current candle cleanly
+  const sub1 = computeNextReplayTargetTs(t1214, '1m', '15m', maxTime);
+  assert.equal(sub1, t1200 + 15 * 60); // 12:15
+  const sub2 = computeNextReplayTargetTs(sub1, '1m', '15m', maxTime);
+  assert.equal(sub2, t1200 + 16 * 60); // 12:16
+  const finishBar = computeNextReplayTargetTs(sub2, 'chart', '15m', maxTime);
+  assert.equal(finishBar, t1200 + 29 * 60); // finishes 12:15..12:29 cleanly
+
+  // Post-weekend gap target completes first open bar cleanly
+  const sunOpen = Math.floor(Date.UTC(2025, 4, 4, 21, 0, 0) / 1000);
+  assert.equal(computePostGapTargetTs(sunOpen, 'chart', '15m', maxTime), sunOpen + 14 * 60);
+
+  // Incremental 1m->15m merge matches full aggregateCandlesNoLookAhead identically!
+  const synthetic1m: Candle[] = [];
+  for (let m = 0; m < 45; m++) {
+    const ts = t1200 + m * 60;
+    const base = 100 + m * 0.5;
+    synthetic1m.push({
+      time: ts,
+      open: base,
+      high: base + 1.25,
+      low: base - 0.75,
+      close: base + 0.4,
+      volume: 10 + m,
+    });
+  }
+
+  // Initial window ends at 12:14 (first 15m candle)
+  let incremental = aggregateCandlesNoLookAhead(synthetic1m, '15m', t1214);
+  assert.equal(incremental.length, 1);
+
+  // Step 1m at a time through the next 30 minutes and verify exact parity on EVERY single minute!
+  for (let m = 15; m < 45; m++) {
+    const bar = synthetic1m[m];
+    incremental = mergeExecBarsIntoChartCandles(incremental, [bar], '15m');
+    const expected = aggregateCandlesNoLookAhead(synthetic1m, '15m', bar.time);
+    assert.deepEqual(incremental, expected, `Incremental merge parity failed at minute +${m}`);
+  }
+
+  // Marker snapping binds intra-bar 1m trade timestamp (12:22) to its containing 15m candle (12:15)
+  assert.equal(snapMarkerTimeToCandles(incremental, t1200 + 22 * 60), t1200 + 15 * 60);
+  assert.equal(snapMarkerTimeToCandles(incremental, t1200 - 60), null);
+});
+
+test('applyLiveCandleTick: folds intra-minute live ticks without double-counting volume and appends new buckets cleanly', async () => {
+  const { applyLiveCandleTick } = await import('./replayHelpers');
+  const t1200 = Math.floor(Date.UTC(2025, 4, 5, 12, 0, 0) / 1000);
+  const initial: Candle[] = [
+    { time: t1200, open: 100, high: 105, low: 99, close: 103, volume: 50 },
+  ];
+
+  // First live tick at 12:04 (same 15m bucket)
+  const r1 = applyLiveCandleTick(
+    initial,
+    { time: t1200 + 240, open: 103, high: 106, low: 102, close: 105.5, volume: 10 },
+    '15m',
+    null
+  );
+  assert.equal(r1.changed, true);
+  assert.equal(r1.candles.length, 1);
+  assert.equal(r1.candles[0].high, 106);
+  assert.equal(r1.candles[0].close, 105.5);
+  assert.equal(r1.candles[0].volume, 60);
+
+  // Second live update for the SAME 12:04 minute (cumulative 1m volume 10 -> 14, delta +4)
+  const r2 = applyLiveCandleTick(
+    r1.candles,
+    { time: t1200 + 240, open: 103, high: 107, low: 102, close: 106.2, volume: 14 },
+    '15m',
+    r1.nextLive1m
+  );
+  assert.equal(r2.changed, true);
+  assert.equal(r2.candles[0].high, 107);
+  assert.equal(r2.candles[0].close, 106.2);
+  assert.equal(r2.candles[0].volume, 64); // 60 + (14 - 10), never double-counted!
+
+  // New 15m bucket at 12:15 appends a new candle
+  const r3 = applyLiveCandleTick(
+    r2.candles,
+    { time: t1200 + 900, open: 106.2, high: 106.8, low: 105.9, close: 106.5, volume: 7 },
+    '15m',
+    r2.nextLive1m
+  );
+  assert.equal(r3.changed, true);
+  assert.equal(r3.candles.length, 2);
+  assert.equal(r3.candles[1].time, t1200 + 900);
+  assert.equal(r3.candles[1].volume, 7);
+
+  // Stale older tick (11:59) is safely ignored
+  const r4 = applyLiveCandleTick(
+    r3.candles,
+    { time: t1200 - 60, open: 98, high: 99, low: 97, close: 98.5, volume: 5 },
+    '15m',
+    r3.nextLive1m
+  );
+  assert.equal(r4.changed, false);
+  assert.equal(r4.candles.length, 2);
+});
+
+test('applyLiveCandleTick reconciles finalized previous 1m and 5m bars from recentBars with zero drift', async () => {
+  const { applyLiveCandleTick } = await import('./replayHelpers');
+  const t1200 = 1790078400; // 12:00:00 UTC
+
+  // 1m case: chart has 12:00 and 12:01 (stale forming close 3650.5)
+  const initial1m = [
+    { time: t1200, open: 3649, high: 3650, low: 3648.5, close: 3649.8, volume: 10 },
+    { time: t1200 + 60, open: 3649.8, high: 3650.6, low: 3649.5, close: 3650.5, volume: 4 },
+  ];
+  // Next poll arrives after minute rollover: 12:01 actually closed at 3652.1 (high 3652.4), and 12:02 opened
+  const recent1m = [
+    { time: t1200 + 60, open: 3649.8, high: 3652.4, low: 3649.5, close: 3652.1, volume: 12 },
+    { time: t1200 + 120, open: 3652.1, high: 3652.8, low: 3651.9, close: 3652.5, volume: 3 },
+  ];
+  const res1m = applyLiveCandleTick(initial1m, recent1m[1], '1m', null, recent1m);
+  assert.equal(res1m.changed, true);
+  assert.equal(res1m.candles.length, 3);
+  assert.equal(res1m.candles[1].close, 3652.1);
+  assert.equal(res1m.candles[1].high, 3652.4);
+  assert.equal(res1m.candles[2].time, t1200 + 120);
+  assert.equal(res1m.candles[2].open, 3652.1);
+
+  // 5m case: chart has 12:00 and already opened 12:05, while 12:04 final close arrives in recentBars
+  const initial5m = [
+    { time: t1200, open: 3649, high: 3651, low: 3648.5, close: 3650.2, volume: 40 },
+    { time: t1200 + 300, open: 3652.1, high: 3652.5, low: 3651.8, close: 3652.2, volume: 5 },
+  ];
+  const recentFor5m = [
+    { time: t1200 + 240, open: 3650.2, high: 3652.4, low: 3650.0, close: 3652.1, volume: 11 }, // 12:04 final minute of 12:00 5m bar
+    { time: t1200 + 300, open: 3652.1, high: 3653.0, low: 3651.8, close: 3652.9, volume: 8 },
+  ];
+  const res5m = applyLiveCandleTick(initial5m, recentFor5m[1], '5m', null, recentFor5m);
+  assert.equal(res5m.changed, true);
+  assert.equal(res5m.reconciledPastBar, true);
+  assert.equal(res5m.candles[0].high, 3652.4);
+  assert.equal(res5m.candles[0].close, 3652.1);
+  assert.equal(res5m.candles[1].high, 3653.0);
+  assert.equal(res5m.candles[1].close, 3652.9);
+});
+
+
+

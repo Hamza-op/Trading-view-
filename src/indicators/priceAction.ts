@@ -33,10 +33,11 @@ export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrL
   for (let i = swingLen; i < n - 1; i++) {
     const prev = candles[i - 1];
     const curr = candles[i];
+    const next = candles[i + 1];
     const bodyTop = Math.max(curr.open, curr.close);
     const bodyBot = Math.min(curr.open, curr.close);
 
-    // Local structural A-shape (Resistance): bull candle followed by bear rejection at local high
+    // Local structural A-shape (Resistance): bull->bear body turn at local high
     let isLocalHigh = true;
     let isLocalLow = true;
     for (let k = Math.max(0, i - swingLen); k <= Math.min(n - 1, i + Math.min(swingLen, n - 1 - i)); k++) {
@@ -45,8 +46,8 @@ export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrL
       if (candles[k].low < curr.low) isLocalLow = false;
     }
 
-    const isATurn = isLocalHigh && (prev.close >= prev.open || curr.close < curr.open);
-    const isVTurn = isLocalLow && (prev.close <= prev.open || curr.close > curr.open);
+    const isATurn = isLocalHigh && (prev.close >= prev.open || curr.close < curr.open || next.close < next.open);
+    const isVTurn = isLocalLow && (prev.close <= prev.open || curr.close > curr.open || next.close > next.open);
 
     if (isATurn) {
       pivots.push({
@@ -174,11 +175,18 @@ export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrL
     }
   }
 
-  // Deduplicate nearby levels within 0.12% so chart stays razor-clean
+  // Compute ATR-relative spacing so deduplication adapts cleanly across BTC, XAU, Indices, EUR/USD & USD/JPY
+  let avgBarRange = 0;
+  const rStart = Math.max(0, n - 50);
+  for (let i = rStart; i < n; i++) avgBarRange += candles[i].high - candles[i].low;
+  avgBarRange /= Math.max(1, n - rStart);
+
+  // Deduplicate nearby levels within max(0.45 * avgRange, 0.025% price) so intraday FX & high-vol BTC stay crisp
   const deduped: MsnrLevel[] = [];
   for (let i = levels.length - 1; i >= 0; i--) {
     const lv = levels[i];
-    const tooClose = deduped.some((d) => Math.abs(d.price - lv.price) / Math.max(1e-6, lv.price) < 0.0012);
+    const minSep = Math.max(avgBarRange * 0.45, Math.abs(lv.price) * 0.00025);
+    const tooClose = deduped.some((d) => Math.abs(d.price - lv.price) < minSep);
     if (!tooClose) deduped.push(lv);
     if (deduped.length >= maxLevels) break;
   }
@@ -427,8 +435,14 @@ export function calcICTConcepts(candles: Candle[]): IctResult {
     }
   }
 
+  // Compute trailing average bar range so OTE & EQH/EQL scale accurately across all asset classes & timeframes
+  const rangeStart = Math.max(0, n - 50);
+  let avgRange = 0;
+  for (let i = rangeStart; i < n; i++) avgRange += candles[i].high - candles[i].low;
+  avgRange /= Math.max(1, n - rangeStart);
+
   // B. OTE (Optimal Trade Entry 0.618 - 0.705 - 0.79) on most recent major impulse leg
-  const win = candles.slice(Math.max(0, n - 45));
+  const win = candles.slice(Math.max(0, n - 48));
   let hiIdx = 0;
   let loIdx = 0;
   for (let i = 1; i < win.length; i++) {
@@ -440,7 +454,7 @@ export function calcICTConcepts(candles: Candle[]): IctResult {
   const hiPrice = win[hiIdx].high;
   const loPrice = win[loIdx].low;
   const span = hiPrice - loPrice;
-  if (span > 0 && hiIdx !== loIdx) {
+  if (span > avgRange * 1.2 && hiIdx !== loIdx) {
     if (loIdx < hiIdx) {
       // Bullish impulse leg (low -> high): OTE retracement sits in Discount below 50%
       oteZone = {
@@ -464,41 +478,73 @@ export function calcICTConcepts(candles: Candle[]): IctResult {
     }
   }
 
-  // C. Equal Highs (EQH) & Equal Lows (EQL) retail resting liquidity pools
-  const swingHighs: Array<{ time: number; price: number }> = [];
-  const swingLows: Array<{ time: number; price: number }> = [];
+  // C. Equal Highs (EQH) & Equal Lows (EQL) resting liquidity pools (ATR-normalized, unswept only)
+  const swingHighs: Array<{ idx: number; time: number; price: number }> = [];
+  const swingLows: Array<{ idx: number; time: number; price: number }> = [];
   const scanStart = Math.max(2, n - 100);
   for (let i = scanStart; i < n - 2; i++) {
     const c = candles[i];
-    if (c.high >= candles[i - 1].high && c.high >= candles[i - 2].high && c.high >= candles[i + 1].high && c.high >= candles[i + 2].high) {
-      swingHighs.push({ time: c.time, price: c.high });
+    if (
+      c.high >= candles[i - 1].high &&
+      c.high >= candles[i - 2].high &&
+      c.high > candles[i + 1].high &&
+      c.high >= candles[i + 2].high
+    ) {
+      swingHighs.push({ idx: i, time: c.time, price: c.high });
     }
-    if (c.low <= candles[i - 1].low && c.low <= candles[i - 2].low && c.low <= candles[i + 1].low && c.low <= candles[i + 2].low) {
-      swingLows.push({ time: c.time, price: c.low });
+    if (
+      c.low <= candles[i - 1].low &&
+      c.low <= candles[i - 2].low &&
+      c.low < candles[i + 1].low &&
+      c.low <= candles[i + 2].low
+    ) {
+      swingLows.push({ idx: i, time: c.time, price: c.low });
     }
   }
 
   const liquidityPools: IctLiquidityPool[] = [];
-  const tolPct = 0.0014;
   for (let i = 1; i < swingHighs.length; i++) {
     const a = swingHighs[i - 1];
     const b = swingHighs[i];
-    if (Math.abs(a.price - b.price) / Math.max(1e-6, a.price) <= tolPct) {
-      liquidityPools.push({ fromTime: a.time, toTime: b.time, price: Math.max(a.price, b.price), kind: 'EQH' });
+    const tol = Math.min(Math.abs(a.price) * 0.0018, Math.max(avgRange * 0.35, Math.abs(a.price) * 0.00012));
+    if (Math.abs(a.price - b.price) <= tol) {
+      const level = Math.max(a.price, b.price);
+      // Skip already-swept resting liquidity so only live targets remain
+      let swept = false;
+      for (let j = b.idx + 1; j < n; j++) {
+        if (candles[j].close > level) {
+          swept = true;
+          break;
+        }
+      }
+      if (!swept) {
+        liquidityPools.push({ fromTime: a.time, toTime: b.time, price: level, kind: 'EQH' });
+      }
     }
   }
   for (let i = 1; i < swingLows.length; i++) {
     const a = swingLows[i - 1];
     const b = swingLows[i];
-    if (Math.abs(a.price - b.price) / Math.max(1e-6, a.price) <= tolPct) {
-      liquidityPools.push({ fromTime: a.time, toTime: b.time, price: Math.min(a.price, b.price), kind: 'EQL' });
+    const tol = Math.min(Math.abs(a.price) * 0.0018, Math.max(avgRange * 0.35, Math.abs(a.price) * 0.00012));
+    if (Math.abs(a.price - b.price) <= tol) {
+      const level = Math.min(a.price, b.price);
+      let swept = false;
+      for (let j = b.idx + 1; j < n; j++) {
+        if (candles[j].close < level) {
+          swept = true;
+          break;
+        }
+      }
+      if (!swept) {
+        liquidityPools.push({ fromTime: a.time, toTime: b.time, price: level, kind: 'EQL' });
+      }
     }
   }
 
   return {
     midnightOpens: midnightOpens.slice(-5),
     oteZone,
-    liquidityPools: liquidityPools.slice(-8),
+    liquidityPools: liquidityPools.slice(-6),
   };
 }
 

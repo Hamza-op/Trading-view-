@@ -1,5 +1,4 @@
 import React from 'react';
-import { Database, FileSpreadsheet, FlaskConical, AlertTriangle } from 'lucide-react';
 import { SymbolId } from '../data/types';
 import { useTradingStore } from '../store/useTradingStore';
 
@@ -21,6 +20,7 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
 }) => {
   const customDataset = useTradingStore((s) => s.customDatasets[symbol]);
   const serverDs = useTradingStore((s) => s.serverDatasets[symbol]);
+  const datasetsLoading = useTradingStore((s) => s.datasetsLoading);
   const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
 
@@ -36,22 +36,21 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
         onClick={handleClick}
         title={tooltip}
         data-testid="provenance-badge"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#2962FF]/15 border border-[#2962FF]/45 text-[#7CA8FF] hover:bg-[#2962FF]/25 text-[10px] font-semibold tracking-wide transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1.5 text-[12px] text-[#9598A1] hover:text-[#DBDBDB] transition-colors cursor-pointer"
       >
-        <FileSpreadsheet className="w-3 h-3 shrink-0" />
-        <span>{compact ? 'CSV' : 'IMPORTED CSV'}</span>
+        <span className="w-1.5 h-1.5 rounded-full bg-[#2962FF] shrink-0" />
+        <span>{compact ? 'CSV' : 'Imported CSV'}</span>
       </button>
     );
   }
 
   if (serverDs && serverDs.barCount > 0) {
     const srcLabel = serverDs.source === 'binance' ? 'Binance' : 'Dukascopy';
-    const quoteNote = serverDs.source === 'binance' ? ' (USDT)' : '';
     const lastSyncStr = serverDs.syncedAt
       ? new Date(serverDs.syncedAt * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
       : '—';
     const tooltip = [
-      `REAL · ${srcLabel} (${serverDs.sourceSymbol})`,
+      `Real market data · ${srcLabel} (${serverDs.sourceSymbol})`,
       `Price type: ${serverDs.priceType.toUpperCase()}`,
       `Coverage: ${fmtDate(serverDs.minTs)} -> ${fmtDate(serverDs.maxTs)}`,
       `1m bars: ${serverDs.barCount.toLocaleString()}`,
@@ -67,10 +66,10 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
         onClick={handleClick}
         title={tooltip}
         data-testid="provenance-badge"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#26A69A]/15 border border-[#26A69A]/45 text-[#4FD1C5] hover:bg-[#26A69A]/25 text-[10px] font-semibold tracking-wide transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1.5 text-[12px] text-[#9598A1] hover:text-[#DBDBDB] transition-colors cursor-pointer"
       >
-        <Database className="w-3 h-3 shrink-0" />
-        <span>{compact ? `REAL · ${srcLabel}` : `REAL · ${srcLabel} · 1m${quoteNote}`}</span>
+        <span className="w-[7px] h-[7px] rounded-full bg-[#089981] shrink-0" />
+        {!compact && <span>Market live · {srcLabel}</span>}
       </button>
     );
   }
@@ -80,12 +79,27 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
       <button
         type="button"
         onClick={handleClick}
-        title="Synthetic demo data — generated locally for UI preview only. Do not use for real strategy research. Click to open Data Manager."
+        title="Synthetic demo data — generated locally for preview only. Click to open Data Manager."
         data-testid="provenance-badge"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FBC02D]/15 border border-[#FBC02D]/50 text-[#FBC02D] hover:bg-[#FBC02D]/25 text-[10px] font-semibold tracking-wide transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1.5 text-[12px] text-[#F7A600] hover:text-[#FFB82E] transition-colors cursor-pointer"
       >
-        <FlaskConical className="w-3 h-3 shrink-0" />
-        <span>{compact ? 'SYNTHETIC' : 'SYNTHETIC (demo)'}</span>
+        <span className="w-1.5 h-1.5 rounded-full bg-[#F7A600] shrink-0" />
+        <span>{compact ? 'Demo' : 'Demo data (synthetic)'}</span>
+      </button>
+    );
+  }
+
+  if (datasetsLoading) {
+    return (
+      <button
+        type="button"
+        onClick={handleClick}
+        title="Connecting to market data feed..."
+        data-testid="provenance-badge"
+        className="inline-flex items-center gap-1.5 text-[12px] text-[#9598A1] cursor-pointer"
+      >
+        <span className="w-1.5 h-1.5 rounded-full bg-[#787B86] animate-pulse shrink-0" />
+        {!compact && <span>Connecting…</span>}
       </button>
     );
   }
@@ -96,10 +110,10 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
       onClick={handleClick}
       title="No local historical dataset synced for this instrument. Click to open Data Manager."
       data-testid="provenance-badge"
-      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EF5350]/15 border border-[#EF5350]/45 text-[#FF8A80] hover:bg-[#EF5350]/25 text-[10px] font-semibold tracking-wide transition-colors cursor-pointer"
+      className="inline-flex items-center gap-1.5 text-[12px] text-[#F23645] hover:text-[#FF5C6A] transition-colors cursor-pointer"
     >
-      <AlertTriangle className="w-3 h-3 shrink-0" />
-      <span>{compact ? 'NO DATA' : 'NO LOCAL DATA'}</span>
+      <span className="w-1.5 h-1.5 rounded-full bg-[#F23645] shrink-0" />
+      <span>{compact ? 'No data' : 'No local data'}</span>
     </button>
   );
 };

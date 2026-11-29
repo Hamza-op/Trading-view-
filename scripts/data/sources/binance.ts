@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { unzipSync, strFromU8 } from 'fflate';
-import { RAW_DATA_DIR, RawBar1m } from '../db';
+import { RAW_DATA_DIR, type RawBar1m } from '../db.ts';
 
 export interface SyncProgressEvent {
   symbol: string;
