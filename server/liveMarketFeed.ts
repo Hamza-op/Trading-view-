@@ -18,6 +18,11 @@ import {
   stitchHistoricalPartialCandle,
 } from './feedPricing.ts';
 import { fetchTvScannerQuotes, TV_SCANNER_TICKERS } from '../src/data/tvScanner.ts';
+import {
+  aggregateCandlesByTimeframe,
+  getBucketSessionRange,
+  getUtcBucketStart,
+} from '../src/data/replayHelpers.ts';
 
 export interface LiveCandleBar {
   time: number; // UTC seconds
@@ -204,42 +209,12 @@ function getYahooIntervalAndRange(tf: Timeframe, limit: number): {
   }
 }
 
-function getUtcBucket(ts: number, tf: Timeframe): number {
-  if (tf === '1W') {
-    const monday = 345600;
-    return Math.floor((ts - monday) / 604800) * 604800 + monday;
-  }
-  if (tf === '1M') {
-    const d = new Date(ts * 1000);
-    return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000);
-  }
-  const sec = TF_SECONDS_MAP[tf];
-  return Math.floor(ts / sec) * sec;
-}
-
-export function aggregateLiveBars(bars: LiveCandleBar[], tf: Timeframe): LiveCandleBar[] {
-  if (bars.length === 0) return [];
-  const out: LiveCandleBar[] = [];
-  for (const b of bars) {
-    const bucket = getUtcBucket(b.time, tf);
-    const prev = out[out.length - 1];
-    if (prev && prev.time === bucket) {
-      if (b.high > prev.high) prev.high = b.high;
-      if (b.low < prev.low) prev.low = b.low;
-      prev.close = b.close;
-      prev.volume += b.volume;
-    } else {
-      out.push({
-        time: bucket,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-        volume: b.volume,
-      });
-    }
-  }
-  return out;
+export function aggregateLiveBars(
+  bars: LiveCandleBar[],
+  tf: Timeframe,
+  symbol?: SymbolId
+): LiveCandleBar[] {
+  return aggregateCandlesByTimeframe(bars, tf, symbol);
 }
 
 export function mergeCandlesByTime(base: LiveCandleBar[], tail: LiveCandleBar[]): LiveCandleBar[] {
@@ -360,6 +335,67 @@ async function fetchSwissquoteSpotQuote(
   }
 }
 
+const hourlyHistoryCache = new Map<
+  string,
+  CacheEntry<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null }>
+>();
+
+async function fetchDukascopyHourlyMidHistory(
+  symbol: SymbolId,
+  instrument: string,
+  decimals: number,
+  cursorMs: number,
+  chunks: number
+): Promise<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null }> {
+  const bucketedHourCursor = Math.floor(cursorMs / 3600_000);
+  // Check exact or larger cached chunk count for this symbol+hour cursor
+  for (let c = chunks; c <= 4; c++) {
+    const hit = hourlyHistoryCache.get(`${symbol}:${bucketedHourCursor}:${c}`);
+    if (hit && Date.now() - hit.fetchedAt < 120_000) {
+      return hit.data;
+    }
+  }
+
+  let curCursor = cursorMs;
+  const collected: LiveCandleBar[] = [];
+  let latestBid: number | null = null;
+  let latestAsk: number | null = null;
+
+  for (let i = 0; i < chunks; i++) {
+    const [bidChunk, askChunk] = await Promise.all([
+      fetchDukascopySide(instrument, 'B', '1HOUR', curCursor, 5000),
+      fetchDukascopySide(instrument, 'A', '1HOUR', curCursor, 5000),
+    ]);
+    if (i === 0) {
+      latestBid = bidChunk.length > 0 ? bidChunk[bidChunk.length - 1].close : null;
+      latestAsk = askChunk.length > 0 ? askChunk[askChunk.length - 1].close : null;
+    }
+    const midChunk = combineBidAskToMidCandles(bidChunk, askChunk, decimals);
+    if (midChunk.length === 0) break;
+    collected.push(...midChunk);
+    const earliestSec = midChunk[0].time;
+    const nextCursor = earliestSec * 1000;
+    if (nextCursor >= curCursor || midChunk.length < 4000) break;
+    curCursor = nextCursor;
+  }
+
+  const dedup = new Map<number, LiveCandleBar>();
+  for (const b of collected) dedup.set(b.time, b);
+  const bars = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
+  const result = { bars, latestBid, latestAsk };
+  if (bars.length > 0) {
+    hourlyHistoryCache.set(`${symbol}:${bucketedHourCursor}:${chunks}`, {
+      data: result,
+      fetchedAt: Date.now(),
+    });
+    if (hourlyHistoryCache.size > 32) {
+      const oldest = hourlyHistoryCache.keys().next().value;
+      if (oldest) hourlyHistoryCache.delete(oldest);
+    }
+  }
+  return result;
+}
+
 async function fetchDukascopyMidCandles(
   symbol: SymbolId,
   tf: Timeframe,
@@ -369,10 +405,67 @@ async function fetchDukascopyMidCandles(
   const cfg = DUKASCOPY_SYMBOL_MAP[symbol];
   if (!cfg) return { bars: [], latestBid: null, latestAsk: null };
 
-  const { interval, needsAgg } = DUKASCOPY_INTERVAL_MAP[tf];
-  const fetchLimit = needsAgg ? Math.min(4500, limit * 3 + 12) : Math.min(5000, limit + 4);
   const cursorMs =
     options?.asOf != null ? (options.asOf + 60) * 1000 : Date.now() + 60_000;
+
+  // Build NY-17:00 session HTF bars (4H/1D/1W/1M) from Dukascopy 1HOUR MID instead of
+  // Dukascopy's 00:00 UTC pre-bucketed HTF bars so all timestamps & rollovers match TradingView OANDA:*.
+  if (tf === '4H' || tf === '1D' || tf === '1W' || tf === '1M') {
+    const chunks =
+      tf === '4H'
+        ? limit > 900
+          ? 2
+          : 1
+        : tf === '1D'
+          ? limit > 420
+            ? 3
+            : limit > 210
+              ? 2
+              : 1
+          : 3;
+
+    const hourly = await fetchDukascopyHourlyMidHistory(
+      symbol,
+      cfg.instrument,
+      cfg.decimals,
+      cursorMs,
+      chunks
+    );
+
+    let hourBars = hourly.bars;
+    if (options?.asOf != null) {
+      hourBars = hourBars.filter((b) => b.time <= options.asOf!);
+    }
+
+    let midBars = aggregateLiveBars(hourBars, tf, symbol);
+
+    // If long-horizon 1W/1M history needs bars older than ~30 months of 1HOUR chunks, prepend pre-cutoff native bars
+    if ((tf === '1W' || tf === '1M') && midBars.length < limit && hourBars.length > 0) {
+      const earliestCutoff = midBars[0].time;
+      const { interval } = DUKASCOPY_INTERVAL_MAP[tf];
+      const [oldBid, oldAsk] = await Promise.all([
+        fetchDukascopySide(cfg.instrument, 'B', interval, earliestCutoff * 1000, limit + 4),
+        fetchDukascopySide(cfg.instrument, 'A', interval, earliestCutoff * 1000, limit + 4),
+      ]);
+      if (oldBid.length > 0 || oldAsk.length > 0) {
+        const oldMid = combineBidAskToMidCandles(oldBid, oldAsk, cfg.decimals)
+          .map((b) => ({ ...b, time: getUtcBucketStart(b.time, tf, symbol) }))
+          .filter((b) => b.time < earliestCutoff);
+        midBars = mergeCandlesByTime(oldMid, midBars);
+      }
+    }
+
+    if (options?.afterTs != null) {
+      midBars = midBars.filter((b) => b.time >= options.afterTs!);
+    }
+    if (midBars.length > limit) {
+      midBars = midBars.slice(midBars.length - limit);
+    }
+    return { bars: midBars, latestBid: hourly.latestBid, latestAsk: hourly.latestAsk };
+  }
+
+  const { interval, needsAgg } = DUKASCOPY_INTERVAL_MAP[tf];
+  const fetchLimit = needsAgg ? Math.min(4500, limit * 3 + 12) : Math.min(5000, limit + 4);
 
   const [bidBars, askBars] = await Promise.all([
     fetchDukascopySide(cfg.instrument, 'B', interval, cursorMs, fetchLimit),
@@ -389,7 +482,7 @@ async function fetchDukascopyMidCandles(
     midBars = midBars.filter((b) => b.time <= options.asOf!);
   }
   if (needsAgg) {
-    midBars = aggregateLiveBars(midBars, tf);
+    midBars = aggregateLiveBars(midBars, tf, symbol);
   }
   if (options?.afterTs != null) {
     midBars = midBars.filter((b) => b.time >= options.afterTs!);
@@ -480,7 +573,10 @@ async function fetchOandaMidCandles(
         continue;
       }
       parsed.push({
-        time,
+        time:
+          !needsAgg && (tf === '1D' || tf === '1W' || tf === '1M')
+            ? getUtcBucketStart(time, tf, symbol)
+            : time,
         open: o,
         high: Math.max(o, h, l, close),
         low: Math.min(o, h, l, close),
@@ -499,7 +595,7 @@ async function fetchOandaMidCandles(
       bars = bars.filter((b) => b.time <= options.asOf!);
     }
     if (needsAgg) {
-      bars = aggregateLiveBars(bars, tf);
+      bars = aggregateLiveBars(bars, tf, symbol);
     }
     if (options?.afterTs != null) {
       bars = bars.filter((b) => b.time >= options.afterTs!);
@@ -667,7 +763,7 @@ async function fetchYahooCandlesFallback(
       }
     }
 
-    const finalBars = needsAgg ? aggregateLiveBars(rawBars, tf) : rawBars;
+    const finalBars = needsAgg ? aggregateLiveBars(rawBars, tf, symbol) : rawBars;
     const sliced = finalBars.length > limit ? finalBars.slice(finalBars.length - limit) : finalBars;
     const prevClose =
       result.meta?.previousClose ??
@@ -722,44 +818,48 @@ async function fetchHistoricalBucketSubBars(
   bucketStart: number,
   asOf: number
 ): Promise<LiveCandleBar[]> {
-  const hourBucket = getUtcBucket(asOf, '1H');
-  const dayBucket = getUtcBucket(asOf, '1D');
+  const hourBucket = getUtcBucketStart(asOf, '1H', symbol);
+  const dayBucket = getUtcBucketStart(asOf, '1D', symbol);
+  const bucketRange = getBucketSessionRange(bucketStart, tf, symbol);
+  const sessionStart = bucketRange.startTs;
 
   // Intraday buckets up to 4H (max 240 1m bars): single 1m fetch covers the entire active bucket
   if (tf === '3m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1H' || tf === '4H') {
-    const mins = Math.min(300, Math.max(5, Math.ceil((asOf - bucketStart) / 60) + 5));
-    return fetchRawSpotCandles(symbol, '1m', mins, { afterTs: bucketStart, asOf });
+    const mins = Math.min(300, Math.max(5, Math.ceil((asOf - sessionStart) / 60) + 5));
+    return fetchRawSpotCandles(symbol, '1m', mins, { afterTs: sessionStart, asOf });
   }
 
-  // 1D bucket: completed 1H bars in [bucketStart, hourBucket - 1] + 1m bars in [hourBucket, asOf]
+  // 1D bucket: completed 1H bars in [sessionStart, hourBucket - 1] + 1m bars in [hourBucket, asOf]
   if (tf === '1D') {
     const tailMins = Math.min(80, Math.max(5, Math.ceil((asOf - hourBucket) / 60) + 5));
     const [hourlyBars, minuteTail] = await Promise.all([
-      hourBucket > bucketStart
-        ? fetchRawSpotCandles(symbol, '1H', 30, { afterTs: bucketStart, asOf: hourBucket - 60 })
+      hourBucket > sessionStart
+        ? fetchRawSpotCandles(symbol, '1H', 30, { afterTs: sessionStart, asOf: hourBucket - 60 })
         : Promise.resolve([]),
       fetchRawSpotCandles(symbol, '1m', tailMins, { afterTs: hourBucket, asOf }),
     ]);
     return [
-      ...hourlyBars.filter((b) => b.time >= bucketStart && b.time < hourBucket),
+      ...hourlyBars.filter((b) => b.time >= sessionStart && b.time < hourBucket),
       ...minuteTail.filter((b) => b.time >= hourBucket && b.time <= asOf),
     ];
   }
 
-  // 1W / 1M bucket: completed 1D bars + completed 1H bars of active day + 1m tail of active hour
+  // 1W / 1M bucket: completed 1D bars + completed 1H bars of active trading day + 1m tail of active hour
+  const dayRange = getBucketSessionRange(dayBucket, '1D', symbol);
+  const daySessionStart = dayRange.startTs;
   const tailMins = Math.min(80, Math.max(5, Math.ceil((asOf - hourBucket) / 60) + 5));
   const [dailyBars, hourlyBars, minuteTail] = await Promise.all([
     dayBucket > bucketStart
-      ? fetchRawSpotCandles(symbol, '1D', 35, { afterTs: bucketStart, asOf: dayBucket - 60 })
+      ? fetchRawSpotCandles(symbol, '1D', 35, { afterTs: bucketStart, asOf: daySessionStart - 60 })
       : Promise.resolve([]),
-    hourBucket > dayBucket
-      ? fetchRawSpotCandles(symbol, '1H', 30, { afterTs: dayBucket, asOf: hourBucket - 60 })
+    hourBucket > daySessionStart
+      ? fetchRawSpotCandles(symbol, '1H', 30, { afterTs: daySessionStart, asOf: hourBucket - 60 })
       : Promise.resolve([]),
     fetchRawSpotCandles(symbol, '1m', tailMins, { afterTs: hourBucket, asOf }),
   ]);
   return [
     ...dailyBars.filter((b) => b.time >= bucketStart && b.time < dayBucket),
-    ...hourlyBars.filter((b) => b.time >= dayBucket && b.time < hourBucket),
+    ...hourlyBars.filter((b) => b.time >= daySessionStart && b.time < hourBucket),
     ...minuteTail.filter((b) => b.time >= hourBucket && b.time <= asOf),
   ];
 }
@@ -768,7 +868,7 @@ async function fetchHistoricalBucketSubBars(
  * Fetches TradingView-aligned live & historical Spot candles directly from Binance Spot (BTCUSD)
  * or Dukascopy Spot/CFD MID (Gold/FX/Indices).
  * For historical `asOf` timestamps on timeframes > 1m, stitches strictly completed HTF bars with
- * bounded sub-bars inside `[bucketStart, asOf]` to guarantee zero look-ahead and exact cross-TF parity.
+ * bounded sub-bars inside `[sessionStart, asOf]` to guarantee zero look-ahead and exact cross-TF parity.
  */
 export async function fetchLiveCandlesForSymbol(
   symbol: SymbolId,
@@ -806,8 +906,9 @@ export async function fetchLiveCandlesForSymbol(
 
       if (needsHistoricalStitch && options?.asOf != null) {
         const asOf = options.asOf;
-        const bucketStart = getUtcBucket(asOf, tf);
-        const completedAsOf = symbol === 'BTCUSD' ? bucketStart - 1 : bucketStart - 60;
+        const bucketStart = getUtcBucketStart(asOf, tf, symbol);
+        const sessionStart = getBucketSessionRange(bucketStart, tf, symbol).startTs;
+        const completedAsOf = symbol === 'BTCUSD' ? bucketStart - 1 : sessionStart - 60;
         const [completedHtf, subBars] = await Promise.all([
           fetchRawSpotCandles(symbol, tf, limit, {
             afterTs: options.afterTs,
@@ -815,24 +916,39 @@ export async function fetchLiveCandlesForSymbol(
           }),
           fetchHistoricalBucketSubBars(symbol, tf, bucketStart, asOf),
         ]);
-        bars = stitchHistoricalPartialCandle(completedHtf, subBars, bucketStart, asOf, limit);
+        bars = stitchHistoricalPartialCandle(
+          completedHtf.filter((b) => b.time < bucketStart),
+          subBars,
+          bucketStart,
+          asOf,
+          limit,
+          sessionStart
+        );
         if (options.afterTs != null) {
           bars = bars.filter((b) => b.time >= options.afterTs!);
         }
       } else {
         bars = await fetchRawSpotCandles(symbol, tf, limit, options);
 
-        // Live Dukascopy HTF feeds (5m..1D) omit the currently forming candle; stitch it from 1m sub-bars
+        // Live Dukascopy HTF feeds (5m..1D) omit the currently forming candle; stitch it from 1m/1H sub-bars
         if (!isHistorical && symbol !== 'BTCUSD' && !getOandaConfig()) {
           if (tf !== '1m' && tf !== '3m') {
             const latest1m = await fetchRawSpotCandles(symbol, '1m', 4);
             if (latest1m.length > 0) {
               const latest1mTs = latest1m[latest1m.length - 1].time;
-              const bucketStart = getUtcBucket(latest1mTs, tf);
+              const bucketStart = getUtcBucketStart(latest1mTs, tf, symbol);
+              const sessionStart = getBucketSessionRange(bucketStart, tf, symbol).startTs;
               const lastHtfTs = bars.length > 0 ? bars[bars.length - 1].time : -1;
               if (lastHtfTs < bucketStart) {
                 const subBars = await fetchHistoricalBucketSubBars(symbol, tf, bucketStart, latest1mTs);
-                bars = stitchHistoricalPartialCandle(bars, subBars, bucketStart, latest1mTs, limit);
+                bars = stitchHistoricalPartialCandle(
+                  bars,
+                  subBars,
+                  bucketStart,
+                  latest1mTs,
+                  limit,
+                  sessionStart
+                );
                 if (options?.afterTs != null) {
                   bars = bars.filter((b) => b.time >= options.afterTs!);
                 }
@@ -847,7 +963,7 @@ export async function fetchLiveCandlesForSymbol(
             if (tvQ) {
               if (tf === '3m') {
                 const tv1m = tvQ.candle1m;
-                const bucket3m = getUtcBucket(tv1m.time, '3m');
+                const bucket3m = getUtcBucketStart(tv1m.time, '3m', symbol);
                 const last = bars[bars.length - 1];
                 if (last.time === bucket3m) {
                   bars = [

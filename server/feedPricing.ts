@@ -197,11 +197,12 @@ export function stitchHistoricalPartialCandle(
   subBars: PriceCandleBar[],
   bucketStartSec: number,
   asOfSec: number,
-  maxLimit?: number
+  maxLimit?: number,
+  sessionStartSec = bucketStartSec
 ): PriceCandleBar[] {
   const base = completedHtfBars.filter((b) => b.time < bucketStartSec);
   const inBucket = subBars
-    .filter((b) => b.time >= bucketStartSec && b.time <= asOfSec)
+    .filter((b) => b.time >= sessionStartSec && b.time <= asOfSec)
     .sort((a, b) => a.time - b.time);
 
   if (inBucket.length > 0) {

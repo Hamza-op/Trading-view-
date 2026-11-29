@@ -407,15 +407,15 @@ test('applyLiveCandleTick reconciles finalized previous 1m and 5m bars from rece
   assert.equal(direct5m.candles[1].volume, 5); // Preserves existing volume when scanner sends 0
 });
 
-test('parseTvScannerResponse parses TradingView OANDA 1m..1H candles and skips 4H/1D NY-offset bars', async () => {
+test('parseTvScannerResponse parses TradingView OANDA 1m..1D candles using NY-17:00 rollover', async () => {
   const { parseTvScannerResponse } = await import('./tvScanner');
   const t1m = 1795991100; // 22:25:00 UTC
   const t5m = 1795991100;
   const t15m = 1795990500;
   const t30m = 1795989600;
   const t60m = 1795989600;
-  const t240m = 1795802400; // NY-aligned 18:00
-  const t1d = 1795989600;
+  const t240m = Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000); // NY-aligned Sun 22:00 UTC
+  const t1d = Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000); // Sun 22:00 UTC -> Mon Nov 30 bar
 
   const map = parseTvScannerResponse({
     data: [
@@ -445,8 +445,119 @@ test('parseTvScannerResponse parses TradingView OANDA 1m..1H candles and skips 4
   assert.equal(q.tfCandles['15m']?.time, t15m);
   assert.equal(q.tfCandles['30m']?.time, t30m);
   assert.equal(q.tfCandles['1H']?.time, t60m);
-  assert.equal(q.tfCandles['4H'], undefined);
-  assert.equal(q.tfCandles['1D'], undefined);
+  assert.equal(q.tfCandles['4H']?.time, t240m);
+  assert.equal(q.tfCandles['1D']?.time, Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000));
+});
+
+test('NY 17:00 rollover aligns OANDA 4H, 1D, 1W, 1M in winter (EST) and summer (EDT) while BTCUSD stays UTC', async () => {
+  const {
+    aggregateCandlesByTimeframe,
+    getBucketSessionRange,
+    getCandleCloseTs,
+    getUtcBucketStart,
+  } = await import('./replayHelpers');
+  const { queryAggregatedRange, queryLatestCandlesAsOf } = await import('../../server/marketApi');
+  const { openMarketDb, insertBarsBatch, finalizeSymbolMetadataAndDiagnostics } = await import(
+    '../../scripts/data/db'
+  );
+
+  // EST Winter (Nov 2026 -> NY 17:00 = 22:00 UTC)
+  const friCloseMin = Math.floor(Date.UTC(2026, 10, 20, 21, 59, 0) / 1000);
+  const sunOpenHr = Math.floor(Date.UTC(2026, 10, 22, 23, 0, 0) / 1000);
+  const nov29_2300 = Math.floor(Date.UTC(2026, 10, 29, 23, 0, 0) / 1000);
+
+  // 4H winter grid: 22:00, 02:00, 06:00, 10:00, 14:00, 18:00 UTC for OANDA vs 00/04/.../20 UTC for BTCUSD
+  assert.equal(
+    getUtcBucketStart(friCloseMin, '4H', 'OANDA:XAUUSD'),
+    Math.floor(Date.UTC(2026, 10, 20, 18, 0, 0) / 1000)
+  );
+  assert.equal(
+    getUtcBucketStart(nov29_2300, '4H', 'EURUSD'),
+    Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000)
+  );
+  assert.equal(
+    getUtcBucketStart(nov29_2300, '4H', 'BTCUSD'),
+    Math.floor(Date.UTC(2026, 10, 29, 20, 0, 0) / 1000)
+  );
+
+  // 1D & 1W winter rollover separates Fri Nov 20 21:59 (16 Nov week) from Sun Nov 22 23:00 (23 Nov week)
+  assert.equal(
+    getUtcBucketStart(friCloseMin, '1W', 'OANDA:XAUUSD'),
+    Math.floor(Date.UTC(2026, 10, 16, 0, 0, 0) / 1000)
+  );
+  assert.equal(
+    getUtcBucketStart(sunOpenHr, '1W', 'OANDA:XAUUSD'),
+    Math.floor(Date.UTC(2026, 10, 23, 0, 0, 0) / 1000)
+  );
+  assert.equal(
+    getUtcBucketStart(nov29_2300, '1D', 'EURUSD'),
+    Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000)
+  );
+  assert.equal(
+    getUtcBucketStart(nov29_2300, '1W', 'EURUSD'),
+    Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000)
+  );
+  assert.equal(
+    getUtcBucketStart(nov29_2300, '1D', 'BTCUSD'),
+    Math.floor(Date.UTC(2026, 10, 29, 0, 0, 0) / 1000)
+  );
+
+  // Session range and close ts for Mon Nov 30 daily bar spans Sun Nov 29 22:00 UTC .. Mon Nov 30 21:59 UTC
+  const monNov30 = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
+  const nov30Range = getBucketSessionRange(monNov30, '1D', 'OANDA:XAUUSD');
+  assert.equal(nov30Range.startTs, Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000));
+  assert.equal(nov30Range.endExclusiveTs, Math.floor(Date.UTC(2026, 10, 30, 22, 0, 0) / 1000));
+  assert.equal(
+    getCandleCloseTs(monNov30, '1D', 'OANDA:XAUUSD'),
+    Math.floor(Date.UTC(2026, 10, 30, 21, 59, 0) / 1000)
+  );
+
+  // EDT Summer (July 2026 -> NY 17:00 = 21:00 UTC)
+  const jul14_2115 = Math.floor(Date.UTC(2026, 6, 14, 21, 15, 0) / 1000);
+  assert.equal(
+    getUtcBucketStart(jul14_2115, '4H', 'EURUSD'),
+    Math.floor(Date.UTC(2026, 6, 14, 21, 0, 0) / 1000)
+  );
+  assert.equal(
+    getUtcBucketStart(jul14_2115, '1D', 'EURUSD'),
+    Math.floor(Date.UTC(2026, 6, 15, 0, 0, 0) / 1000)
+  );
+
+  // Month boundary: Sun May 31 2026 22:00 UTC (EDT: 18:00 NY) rolls into June
+  const may31_2200 = Math.floor(Date.UTC(2026, 4, 31, 22, 0, 0) / 1000);
+  assert.equal(
+    getUtcBucketStart(may31_2200, '1M', 'OANDA:XAUUSD'),
+    Math.floor(Date.UTC(2026, 5, 1, 0, 0, 0) / 1000)
+  );
+
+  // SQLite queryAggregatedRange & queryLatestCandlesAsOf match NY-17:00 JS aggregation cleanly
+  const dbPath = ':memory:';
+  const db = openMarketDb({ dbPath });
+  try {
+    const sample1m = [
+      { ts: Math.floor(Date.UTC(2026, 10, 20, 21, 0, 0) / 1000), o: 3525.85, h: 3544.27, l: 3513.9, c: 3538.52, v: 10 },
+      { ts: Math.floor(Date.UTC(2026, 10, 22, 23, 0, 0) / 1000), o: 3568.67, h: 3588.06, l: 3553.28, c: 3584.42, v: 12 },
+      { ts: Math.floor(Date.UTC(2026, 10, 22, 23, 30, 0) / 1000), o: 3584.42, h: 3585.0, l: 3570.0, c: 3579.1, v: 8 },
+    ];
+    insertBarsBatch(db, 'OANDA:XAUUSD', sample1m);
+    finalizeSymbolMetadataAndDiagnostics(db, 'OANDA:XAUUSD');
+
+    const jsWeeks = aggregateCandlesByTimeframe(
+      sample1m.map((b) => ({ time: b.ts, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })),
+      '1W',
+      'OANDA:XAUUSD'
+    );
+    const sqlWeeks = queryLatestCandlesAsOf(db, 'OANDA:XAUUSD', '1W', sample1m[2].ts, 10, sample1m[0].ts);
+    const rangeWeeks = queryAggregatedRange(db, 'OANDA:XAUUSD', '1W', sample1m[0].ts, sample1m[2].ts, 10);
+
+    assert.equal(jsWeeks.length, 2);
+    assert.equal(jsWeeks[0].close, 3538.52); // Fri Nov 20 close preserved in 16 Nov week!
+    assert.equal(jsWeeks[1].open, 3568.67); // Sun Nov 22 opens 23 Nov week!
+    assert.deepEqual(sqlWeeks, jsWeeks);
+    assert.deepEqual(rangeWeeks, jsWeeks);
+  } finally {
+    db.close();
+  }
 });
 
 

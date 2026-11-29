@@ -9,7 +9,12 @@ import {
 } from './types';
 import { loadHistoryChunk, saveHistoryChunk } from './db';
 import { registerRealDatasetBounds } from './historicalGenerator';
-import { getUtcBucketStart, mergeExecBarsIntoChartCandles } from './replayHelpers';
+import {
+  aggregateCandlesByTimeframe,
+  getBucketSessionRange,
+  getUtcBucketStart,
+  mergeExecBarsIntoChartCandles,
+} from './replayHelpers';
 import { TIMEFRAME_SECONDS } from './instruments';
 import { fetchTvScannerQuotes, TV_SCANNER_TICKERS } from './tvScanner';
 import { getStaticLive1mBars, recordStaticLive1mBar } from './liveFeedClient';
@@ -138,32 +143,6 @@ function lruSet<T>(map: Map<string, T>, key: string, value: T, maxSize: number):
   map.set(key, value);
 }
 
-function aggregateBarsClient(bars: Candle[], tf: Timeframe): Candle[] {
-  if (bars.length === 0) return [];
-  const out: Candle[] = [];
-  for (let i = 0; i < bars.length; i++) {
-    const b = bars[i];
-    const bucket = getUtcBucketStart(b.time, tf);
-    const prev = out[out.length - 1];
-    if (prev && prev.time === bucket) {
-      if (b.high > prev.high) prev.high = b.high;
-      if (b.low < prev.low) prev.low = b.low;
-      prev.close = b.close;
-      prev.volume += b.volume;
-    } else {
-      out.push({
-        time: bucket,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-        volume: b.volume,
-      });
-    }
-  }
-  return out;
-}
-
 async function fetchDirectBinanceKlines(
   tf: Timeframe,
   limit: number,
@@ -232,7 +211,7 @@ async function fetchStaticTfCandles(
 ): Promise<Candle[]> {
   if (tf === '3m') {
     const mins = await fetchStaticTfCandles(symbol, '1m', signal);
-    return aggregateBarsClient(mins, '3m');
+    return aggregateCandlesByTimeframe(mins, '3m', symbol);
   }
   const slug = STATIC_SYMBOL_SLUG[symbol];
   const cacheKey = `${slug}:${tf}`;
@@ -287,10 +266,11 @@ async function stitchStaticAsOf(
     const filtered = allBars.filter((b) => b.time <= asOf);
     return filtered.length > limit ? filtered.slice(filtered.length - limit) : filtered;
   }
-  const bucketStart = getUtcBucketStart(asOf, tf);
+  const bucketStart = getUtcBucketStart(asOf, tf, symbol);
+  const sessionRange = getBucketSessionRange(bucketStart, tf, symbol);
   const completed = allBars.filter((b) => b.time < bucketStart);
   const mins = await fetchStaticTfCandles(symbol, '1m', signal);
-  const inBucket = mins.filter((b) => b.time >= bucketStart && b.time <= asOf);
+  const inBucket = mins.filter((b) => b.time >= sessionRange.startTs && b.time <= asOf);
   if (inBucket.length > 0) {
     let high = inBucket[0].high;
     let low = inBucket[0].low;
@@ -548,7 +528,7 @@ export async function fetchChartCandlesWindow(params: {
             const recent1m = recordStaticLive1mBar(symbol, tvQ.candle1m);
             const buf = recent1m.length > 0 ? recent1m : getStaticLive1mBars(symbol);
             if (buf.length > 0) {
-              candles = mergeExecBarsIntoChartCandles(candles, buf, tf);
+              candles = mergeExecBarsIntoChartCandles(candles, buf, tf, symbol);
             }
             const tvBar = tf === '1m' ? tvQ.candle1m : tvQ.tfCandles[tf];
             if (tvBar) {

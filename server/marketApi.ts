@@ -18,6 +18,12 @@ import {
   fetchLiveCandlesForSymbol,
   mergeCandlesByTime,
 } from './liveMarketFeed.ts';
+import {
+  aggregateCandlesByTimeframe,
+  getBucketSessionRange,
+  getUtcBucketStart as getSessionBucketStart,
+  usesNySessionRollover,
+} from '../src/data/replayHelpers.ts';
 
 export const VALID_TIMEFRAMES: Timeframe[] = [
   '1m',
@@ -78,17 +84,8 @@ export interface ApiDatasetInfo {
  * - 1W: Monday 00:00:00 UTC (1970-01-05T00:00:00Z = 345600)
  * - 1M: 1st of the UTC month at 00:00:00 UTC
  */
-export function getUtcBucketStart(ts: number, tf: Timeframe): number {
-  if (tf === '1W') {
-    const mondayAnchor = 345600;
-    return Math.floor((ts - mondayAnchor) / 604800) * 604800 + mondayAnchor;
-  }
-  if (tf === '1M') {
-    const d = new Date(ts * 1000);
-    return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000);
-  }
-  const sec = TF_SECONDS[tf];
-  return Math.floor(ts / sec) * sec;
+export function getUtcBucketStart(ts: number, tf: Timeframe, symbol?: SymbolId): number {
+  return getSessionBucketStart(ts, tf, symbol);
 }
 
 function getSqlBucketExpression(tf: Timeframe): string {
@@ -115,6 +112,44 @@ function getSqlBucketExpression(tf: Timeframe): string {
     case '1M':
       return "CAST(strftime('%s', strftime('%Y-%m-01', ts, 'unixepoch')) AS INTEGER)";
   }
+}
+
+function queryHourlyBarsFromDb(
+  db: Database.Database,
+  symbol: SymbolId,
+  fromTs: number,
+  toTs: number
+): ApiCandle[] {
+  return db
+    .prepare(
+      `
+      WITH agg AS (
+        SELECT
+          (ts / 3600) * 3600 AS bucket,
+          MIN(ts) AS first_ts,
+          MAX(ts) AS last_ts,
+          MAX(h) AS high,
+          MIN(l) AS low,
+          SUM(v) AS volume
+        FROM candles_1m
+        WHERE symbol = ? AND ts >= ? AND ts <= ?
+        GROUP BY bucket
+        ORDER BY bucket ASC
+      )
+      SELECT
+        agg.bucket AS time,
+        c_open.o AS open,
+        agg.high AS high,
+        agg.low AS low,
+        c_close.c AS close,
+        agg.volume AS volume
+      FROM agg
+      JOIN candles_1m c_open ON c_open.symbol = ? AND c_open.ts = agg.first_ts
+      JOIN candles_1m c_close ON c_close.symbol = ? AND c_close.ts = agg.last_ts
+      ORDER BY agg.bucket ASC
+    `
+    )
+    .all(symbol, fromTs, toTs, symbol, symbol) as ApiCandle[];
 }
 
 /**
@@ -145,8 +180,19 @@ export function queryAggregatedRange(
     return rows;
   }
 
+  if (
+    usesNySessionRollover(symbol) &&
+    (tf === '4H' || tf === '1D' || tf === '1W' || tf === '1M')
+  ) {
+    const bucketAlignedFrom = getSessionBucketStart(fromTs, tf, symbol);
+    const sessionFrom = getBucketSessionRange(bucketAlignedFrom, tf, symbol).startTs;
+    const hourlyRows = queryHourlyBarsFromDb(db, symbol, sessionFrom, toTs);
+    const agg = aggregateCandlesByTimeframe(hourlyRows, tf, symbol);
+    return agg.length > safeLimit ? agg.slice(0, safeLimit) : agg;
+  }
+
   const bucketExpr = getSqlBucketExpression(tf);
-  const bucketAlignedFrom = getUtcBucketStart(fromTs, tf);
+  const bucketAlignedFrom = getUtcBucketStart(fromTs, tf, symbol);
 
   const sql = `
     WITH agg AS (
@@ -208,6 +254,31 @@ export function queryLatestCandlesAsOf(
     return rows;
   }
 
+  if (
+    usesNySessionRollover(symbol) &&
+    (tf === '4H' || tf === '1D' || tf === '1W' || tf === '1M')
+  ) {
+    const cfg = SYMBOL_SOURCES[symbol];
+    const tfSec = TF_SECONDS[tf];
+    const calendarFactor = cfg.is24x7 ? 1.1 : 1.85;
+    const estSpan = Math.ceil((safeLimit + 8) * tfSec * calendarFactor);
+    const effectiveMin = minTs ?? 0;
+    const estBucket = getSessionBucketStart(Math.max(0, asOf - estSpan), tf, symbol);
+    const scanFrom = Math.max(effectiveMin, getBucketSessionRange(estBucket, tf, symbol).startTs);
+
+    const runNyQuery = (fromBound: number): ApiCandle[] => {
+      const hourlyRows = queryHourlyBarsFromDb(db, symbol, fromBound, asOf);
+      const agg = aggregateCandlesByTimeframe(hourlyRows, tf, symbol);
+      return agg.length > safeLimit ? agg.slice(agg.length - safeLimit) : agg;
+    };
+
+    let rows = runNyQuery(scanFrom);
+    if (rows.length < safeLimit && scanFrom > effectiveMin) {
+      rows = runNyQuery(effectiveMin);
+    }
+    return rows;
+  }
+
   const bucketExpr = getSqlBucketExpression(tf);
   const cfg = SYMBOL_SOURCES[symbol];
   const tfSec = TF_SECONDS[tf];
@@ -216,7 +287,7 @@ export function queryLatestCandlesAsOf(
   const calendarFactor = cfg.is24x7 ? 1.1 : 1.85;
   const estSpan = Math.ceil((safeLimit + 8) * tfSec * calendarFactor);
   const effectiveMin = minTs ?? 0;
-  let scanFrom = Math.max(effectiveMin, getUtcBucketStart(Math.max(0, asOf - estSpan), tf));
+  let scanFrom = Math.max(effectiveMin, getUtcBucketStart(Math.max(0, asOf - estSpan), tf, symbol));
 
   const runWindowQuery = (fromBound: number): ApiCandle[] => {
     const sql = `
@@ -585,7 +656,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
             const latestTick = liveFeed.getLatestTick(symbol);
             if (latestTick && latestTick.source !== 'swissquote') {
               const directTf = latestTick.tfCandles?.[tf];
-              const incomingList = directTf ? [directTf] : aggregateLiveBars([latestTick.candle], tf);
+              const incomingList = directTf ? [directTf] : aggregateLiveBars([latestTick.candle], tf, symbol);
               if (incomingList.length > 0) {
                 const last = merged[merged.length - 1];
                 const incoming = incomingList[0];
@@ -626,7 +697,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
           const latestTick = liveFeed.getLatestTick(symbol);
           if (latestTick && latestTick.source !== 'swissquote') {
             const directTf = latestTick.tfCandles?.[tf];
-            const incomingList = directTf ? [directTf] : aggregateLiveBars([latestTick.candle], tf);
+            const incomingList = directTf ? [directTf] : aggregateLiveBars([latestTick.candle], tf, symbol);
             if (incomingList.length > 0) {
               const last = candles[candles.length - 1];
               const incoming = incomingList[0];

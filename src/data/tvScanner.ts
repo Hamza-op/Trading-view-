@@ -1,4 +1,5 @@
 import type { Candle, SymbolId, Timeframe } from './types';
+import { getUtcBucketStart } from './replayHelpers';
 
 /**
  * TradingView public scanner ticker mapping for live OANDA / BINANCE quote & OHLC alignment.
@@ -118,12 +119,22 @@ export function parseTvScannerResponse(
     const tfCandles: Partial<Record<Timeframe, Candle>> = {
       '1m': primary1m,
     };
-    // Only attach UTC-aligned intraday frames (5m..1H) directly; 4H/1D on OANDA use NY 17:00 rollover
-    // and are folded cleanly via 1m UTC buckets to prevent duplicate/misaligned bars.
     if (bar5m && bar5m.time % 300 === 0) tfCandles['5m'] = bar5m;
     if (bar15m && bar15m.time % 900 === 0) tfCandles['15m'] = bar15m;
     if (bar30m && bar30m.time % 1800 === 0) tfCandles['30m'] = bar30m;
     if (bar1h && bar1h.time % 3600 === 0) tfCandles['1H'] = bar1h;
+    if (bar4h) {
+      tfCandles['4H'] = {
+        ...bar4h,
+        time: getUtcBucketStart(bar4h.time, '4H', symbol),
+      };
+    }
+    if (dailyBar) {
+      tfCandles['1D'] = {
+        ...dailyBar,
+        time: getUtcBucketStart(dailyBar.time, '1D', symbol),
+      };
+    }
 
     out.set(symbol, {
       symbol,

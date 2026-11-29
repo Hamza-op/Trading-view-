@@ -1430,8 +1430,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       if (prov === 'real' && ds && ds.minTs != null && ds.maxTs != null) {
         // Start ~45 bars back on the active timeframe (right on screen, never teleporting 7d off-chart)
         const rawBack = Math.max(ds.minTs + tfSec * 20, ds.maxTs - tfSec * 45);
-        const alignedBucket = getUtcBucketStart(rawBack, activePane.timeframe);
-        startTs = Math.min(ds.maxTs, getCandleCloseTs(alignedBucket, activePane.timeframe));
+        const alignedBucket = getUtcBucketStart(rawBack, activePane.timeframe, activePane.symbol);
+        startTs = Math.min(
+          ds.maxTs,
+          getCandleCloseTs(alignedBucket, activePane.timeframe, activePane.symbol)
+        );
         prefetchExecDaysAhead(activePane.symbol, startTs, 2);
       } else {
         const custom = state.customDatasets[activePane.symbol];
@@ -1442,7 +1445,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         const snapped = snapTimestampToAvailableData(activePane.symbol, rawTs, custom);
         startTs = Math.min(
           bounds.maxTime,
-          getCandleCloseTs(getUtcBucketStart(snapped, activePane.timeframe), activePane.timeframe)
+          getCandleCloseTs(
+            getUtcBucketStart(snapped, activePane.timeframe, activePane.symbol),
+            activePane.timeframe,
+            activePane.symbol
+          )
         );
       }
 
@@ -1528,7 +1535,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     // When clicking a candle on chart, align to the exact closing minute of that candle
     // so the chosen candle stays 100% intact instead of collapsing to its first 1m bar.
     const rawTarget = options?.alignToCandleEnd
-      ? getCandleCloseTs(getUtcBucketStart(Math.floor(timestamp), activePane.timeframe), activePane.timeframe)
+      ? getCandleCloseTs(
+          getUtcBucketStart(Math.floor(timestamp), activePane.timeframe, activePane.symbol),
+          activePane.timeframe,
+          activePane.symbol
+        )
       : Math.floor(timestamp);
     const clamped = Math.max(bounds.minTime, Math.min(bounds.maxTime, rawTarget));
 
@@ -1625,7 +1636,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         prevTs,
         state.replayStepSize,
         activePane.timeframe,
-        maxTime
+        maxTime,
+        activePane.symbol
       );
       const stepSec = getStepSeconds(state.replayStepSize, activePane.timeframe);
 
@@ -1649,7 +1661,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               nextOpen,
               state.replayStepSize,
               activePane.timeframe,
-              maxTime
+              maxTime,
+              activePane.symbol
             );
             activeExecBars = await fetchExecBarsBuffered(activePane.symbol, prevTs, nextTs);
             if (myOp !== replayOpSeq) return;
@@ -1824,7 +1837,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       if (nextOpen != null) {
         target = Math.min(
           bounds.maxTime,
-          getCandleCloseTs(getUtcBucketStart(nextOpen, activePane.timeframe), activePane.timeframe)
+          getCandleCloseTs(
+            getUtcBucketStart(nextOpen, activePane.timeframe, activePane.symbol),
+            activePane.timeframe,
+            activePane.symbol
+          )
         );
       }
     } else {
@@ -1963,7 +1980,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       if (nextOpen != null) {
         snapped = Math.min(
           bounds.maxTime,
-          getCandleCloseTs(getUtcBucketStart(nextOpen, activePane.timeframe), activePane.timeframe)
+          getCandleCloseTs(
+            getUtcBucketStart(nextOpen, activePane.timeframe, targetSymbol),
+            activePane.timeframe,
+            targetSymbol
+          )
         );
       }
       prefetchExecDaysAhead(targetSymbol, snapped, 2);
@@ -2066,7 +2087,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const rawReset = Math.max(bounds.minTime + tfSec * 20, bounds.maxTime - tfSec * 45);
     const resetTs = Math.min(
       bounds.maxTime,
-      getCandleCloseTs(getUtcBucketStart(rawReset, activePane.timeframe), activePane.timeframe)
+      getCandleCloseTs(
+        getUtcBucketStart(rawReset, activePane.timeframe, activePane.symbol),
+        activePane.timeframe,
+        activePane.symbol
+      )
     );
 
     set((s) => ({

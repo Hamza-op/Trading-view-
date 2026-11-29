@@ -1,13 +1,113 @@
-import { Candle, ReplayStepSize, Timeframe } from './types';
+import { Candle, ReplayStepSize, SymbolId, Timeframe } from './types';
 import { TIMEFRAME_SECONDS } from './instruments';
 
+const NY_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+const nyOffsetHourCache = new Map<number, number>();
+
 /**
- * Computes exact UTC candle open timestamp for a given unix timestamp (seconds)
- * and timeframe. Mirrors SQLite's `getUtcBucketStart` in `server/marketApi.ts`
- * 1:1 so client-side incremental replay merging has zero divergence from SQLite.
+ * Returns true when an instrument follows the New York 17:00 session rollover
+ * (all OANDA Forex, Metals, and Index CFDs on TradingView) rather than 00:00 UTC (Binance Crypto).
  */
-export function getUtcBucketStart(tsSec: number, tf: Timeframe): number {
+export function usesNySessionRollover(symbol?: SymbolId): boolean {
+  return symbol != null && symbol !== 'BTCUSD';
+}
+
+function getNyOffsetSec(tsSec: number): number {
+  const hourKey = Math.floor(tsSec / 3600);
+  const cached = nyOffsetHourCache.get(hourKey);
+  if (cached !== undefined) return cached;
+
+  const sampleSec = hourKey * 3600;
+  const parts = NY_FORMATTER.formatToParts(new Date(sampleSec * 1000));
+  let y = 1970;
+  let m = 1;
+  let d = 1;
+  let h = 0;
+  let min = 0;
+  let s = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (p.type === 'year') y = Number(p.value);
+    else if (p.type === 'month') m = Number(p.value);
+    else if (p.type === 'day') d = Number(p.value);
+    else if (p.type === 'hour') h = Number(p.value);
+    else if (p.type === 'minute') min = Number(p.value);
+    else if (p.type === 'second') s = Number(p.value);
+  }
+  const nyLocalAsUtcSec = Math.floor(Date.UTC(y, m - 1, d, h, min, s) / 1000);
+  const offsetSec = nyLocalAsUtcSec - sampleSec;
+  if (nyOffsetHourCache.size > 16384) {
+    nyOffsetHourCache.clear();
+  }
+  nyOffsetHourCache.set(hourKey, offsetSec);
+  return offsetSec;
+}
+
+/**
+ * Resolves the NY trading date `(year, month, day)` for a UTC instant where the
+ * trading day rolls at 17:00 America/New_York (22:00 UTC EST / 21:00 UTC EDT).
+ */
+export function getNyTradingDateParts(tsSec: number): { year: number; month: number; day: number } {
   const sec = Math.floor(tsSec);
+  const offsetSec = getNyOffsetSec(sec);
+  // Adding +7h to NY wall-clock shifts 17:00 NY -> 00:00 of the next calendar day cleanly
+  const shifted = new Date((sec + offsetSec + 7 * 3600) * 1000);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+  };
+}
+
+/**
+ * Converts `(year, month, day) 17:00:00 America/New_York` to exact UTC seconds.
+ */
+export function ny1700ToUtcSec(year: number, month: number, day: number): number {
+  const approxUtc = Math.floor(Date.UTC(year, month - 1, day, 22, 0, 0) / 1000);
+  const offsetSec = getNyOffsetSec(approxUtc);
+  return Math.floor(Date.UTC(year, month - 1, day, 17, 0, 0) / 1000) - offsetSec;
+}
+
+/**
+ * Computes exact chart bar open timestamp for a given unix timestamp (seconds),
+ * timeframe, and instrument.
+ * - Crypto (`BTCUSD`) and sub-4H timeframes (`1m`..`1H`): strict UTC alignment.
+ * - Non-crypto HTF (`4H`, `1D`, `1W`, `1M`): TradingView OANDA New York 17:00 rollover
+ *   (`22:00 UTC` EST / `21:00 UTC` EDT for `4H`; NY trading date `00:00 UTC` for `1D`/`1W`/`1M`).
+ */
+export function getUtcBucketStart(tsSec: number, tf: Timeframe, symbol?: SymbolId): number {
+  const sec = Math.floor(tsSec);
+  if (
+    usesNySessionRollover(symbol) &&
+    (tf === '4H' || tf === '1D' || tf === '1W' || tf === '1M')
+  ) {
+    const td = getNyTradingDateParts(sec);
+    if (tf === '4H') {
+      const sessionStart = ny1700ToUtcSec(td.year, td.month, td.day - 1);
+      const slot = Math.max(0, Math.min(5, Math.floor((sec - sessionStart) / 14400)));
+      return sessionStart + slot * 14400;
+    }
+    if (tf === '1D') {
+      return Math.floor(Date.UTC(td.year, td.month - 1, td.day, 0, 0, 0) / 1000);
+    }
+    if (tf === '1W') {
+      const dayMid = Math.floor(Date.UTC(td.year, td.month - 1, td.day, 0, 0, 0) / 1000);
+      const monday = 345600;
+      return Math.floor((dayMid - monday) / 604800) * 604800 + monday;
+    }
+    return Math.floor(Date.UTC(td.year, td.month - 1, 1, 0, 0, 0) / 1000);
+  }
+
   if (tf === '1W') {
     // ISO week starting Monday 00:00:00 UTC (1970-01-01 was Thursday -> +3 days offset)
     return Math.floor((sec + 3 * 86400) / (7 * 86400)) * (7 * 86400) - 3 * 86400;
@@ -21,10 +121,86 @@ export function getUtcBucketStart(tsSec: number, tf: Timeframe): number {
 }
 
 /**
- * Computes the UTC open timestamp of the candle immediately following `bucketStartSec`.
+ * Returns the real UTC execution range `[startTs, endExclusiveTs)` covered by the chart bar
+ * labeled `bucketStartSec`. For `1D`/`1W`/`1M` on NY-session symbols, `bucketStartSec` is the
+ * midnight UTC label while `startTs` starts at 17:00 NY the evening before.
  */
-export function getNextUtcBucketStart(bucketStartSec: number, tf: Timeframe): number {
-  const aligned = getUtcBucketStart(bucketStartSec, tf);
+export function getBucketSessionRange(
+  bucketStartSec: number,
+  tf: Timeframe,
+  symbol?: SymbolId
+): { startTs: number; endExclusiveTs: number } {
+  const aligned = getUtcBucketStart(bucketStartSec, tf, symbol);
+  if (usesNySessionRollover(symbol)) {
+    if (tf === '4H') {
+      const td = getNyTradingDateParts(aligned);
+      const sessionStart = ny1700ToUtcSec(td.year, td.month, td.day - 1);
+      const slot = Math.max(0, Math.min(5, Math.floor((aligned - sessionStart) / 14400)));
+      const endExclusiveTs =
+        slot >= 5 ? ny1700ToUtcSec(td.year, td.month, td.day) : aligned + 14400;
+      return { startTs: aligned, endExclusiveTs };
+    }
+    if (tf === '1D') {
+      const d = new Date(aligned * 1000);
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const day = d.getUTCDate();
+      return {
+        startTs: ny1700ToUtcSec(y, m, day - 1),
+        endExclusiveTs: ny1700ToUtcSec(y, m, day),
+      };
+    }
+    if (tf === '1W') {
+      const d = new Date(aligned * 1000);
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const day = d.getUTCDate();
+      return {
+        startTs: ny1700ToUtcSec(y, m, day - 1),
+        endExclusiveTs: ny1700ToUtcSec(y, m, day + 6),
+      };
+    }
+    if (tf === '1M') {
+      const d = new Date(aligned * 1000);
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      return {
+        startTs: ny1700ToUtcSec(y, m, 0),
+        endExclusiveTs: ny1700ToUtcSec(y, m + 1, 0),
+      };
+    }
+  }
+
+  if (tf === '1W') {
+    return { startTs: aligned, endExclusiveTs: aligned + 7 * 86400 };
+  }
+  if (tf === '1M') {
+    const d = new Date(aligned * 1000);
+    return {
+      startTs: aligned,
+      endExclusiveTs: Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1, 0, 0, 0) / 1000),
+    };
+  }
+  return { startTs: aligned, endExclusiveTs: aligned + TIMEFRAME_SECONDS[tf] };
+}
+
+/**
+ * Computes the chart bar open timestamp of the candle immediately following `bucketStartSec`.
+ */
+export function getNextUtcBucketStart(
+  bucketStartSec: number,
+  tf: Timeframe,
+  symbol?: SymbolId
+): number {
+  const aligned = getUtcBucketStart(bucketStartSec, tf, symbol);
+  if (usesNySessionRollover(symbol)) {
+    if (tf === '4H') {
+      return getBucketSessionRange(aligned, tf, symbol).endExclusiveTs;
+    }
+    if (tf === '1D') {
+      return aligned + 86400;
+    }
+  }
   if (tf === '1W') {
     return aligned + 7 * 86400;
   }
@@ -37,10 +213,14 @@ export function getNextUtcBucketStart(bucketStartSec: number, tf: Timeframe): nu
 
 /**
  * Returns the timestamp (UTC seconds) of the final 1-minute bar inside the candle
- * starting at `bucketStartSec` (e.g., 12:14:00 for a 12:00:00 15m candle).
+ * labeled `bucketStartSec`.
  */
-export function getCandleCloseTs(bucketStartSec: number, tf: Timeframe): number {
-  return getNextUtcBucketStart(bucketStartSec, tf) - 60;
+export function getCandleCloseTs(
+  bucketStartSec: number,
+  tf: Timeframe,
+  symbol?: SymbolId
+): number {
+  return getBucketSessionRange(bucketStartSec, tf, symbol).endExclusiveTs - 60;
 }
 
 /**
@@ -60,11 +240,12 @@ export function computeNextReplayTargetTs(
   prevTs: number,
   stepSize: ReplayStepSize,
   chartTf: Timeframe,
-  maxTime: number
+  maxTime: number,
+  symbol?: SymbolId
 ): number {
   const effTf = resolveStepTimeframe(stepSize, chartTf);
-  const currentBucket = getUtcBucketStart(prevTs, effTf);
-  const currentBucketEnd = getCandleCloseTs(currentBucket, effTf);
+  const currentBucket = getUtcBucketStart(prevTs, effTf, symbol);
+  const currentBucketEnd = getCandleCloseTs(currentBucket, effTf, symbol);
 
   // If prevTs is currently mid-bucket (e.g. user just switched from 1m step to 15m Chart TF),
   // finish the current candle cleanly first unless already at/past its close minute.
@@ -72,8 +253,8 @@ export function computeNextReplayTargetTs(
   if (prevTs < currentBucketEnd) {
     target = currentBucketEnd;
   } else {
-    const nextBucket = getNextUtcBucketStart(currentBucket, effTf);
-    target = getCandleCloseTs(nextBucket, effTf);
+    const nextBucket = getNextUtcBucketStart(currentBucket, effTf, symbol);
+    target = getCandleCloseTs(nextBucket, effTf, symbol);
   }
 
   return Math.min(maxTime, target);
@@ -87,22 +268,57 @@ export function computePostGapTargetTs(
   firstOpenBarTs: number,
   stepSize: ReplayStepSize,
   chartTf: Timeframe,
-  maxTime: number
+  maxTime: number,
+  symbol?: SymbolId
 ): number {
   const effTf = resolveStepTimeframe(stepSize, chartTf);
-  const openBucket = getUtcBucketStart(firstOpenBarTs, effTf);
-  return Math.min(maxTime, getCandleCloseTs(openBucket, effTf));
+  const openBucket = getUtcBucketStart(firstOpenBarTs, effTf, symbol);
+  return Math.min(maxTime, getCandleCloseTs(openBucket, effTf, symbol));
+}
+
+/**
+ * Aggregates lower-timeframe candles cleanly into `tf` using symbol-aware UTC / NY-17:00 boundaries.
+ */
+export function aggregateCandlesByTimeframe(
+  bars: Candle[],
+  tf: Timeframe,
+  symbol?: SymbolId
+): Candle[] {
+  if (bars.length === 0) return [];
+  const out: Candle[] = [];
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const bucket = getUtcBucketStart(b.time, tf, symbol);
+    const prev = out[out.length - 1];
+    if (prev && prev.time === bucket) {
+      if (b.high > prev.high) prev.high = b.high;
+      if (b.low < prev.low) prev.low = b.low;
+      prev.close = b.close;
+      prev.volume += b.volume;
+    } else {
+      out.push({
+        time: bucket,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+      });
+    }
+  }
+  return out;
 }
 
 /**
  * O(k) pure incremental merger that folds newly stepped 1-minute execution bars
- * onto an existing array of chart candles of timeframe `tf`, preserving exact UTC
- * OHLCV aggregation parity with SQLite without refetching the full window.
+ * onto an existing array of chart candles of timeframe `tf`, preserving exact
+ * OHLCV aggregation parity without refetching the full window.
  */
 export function mergeExecBarsIntoChartCandles(
   existing: Candle[],
   execBars: Candle[],
-  tf: Timeframe
+  tf: Timeframe,
+  symbol?: SymbolId
 ): Candle[] {
   if (execBars.length === 0) return existing;
 
@@ -110,7 +326,7 @@ export function mergeExecBarsIntoChartCandles(
 
   for (let i = 0; i < execBars.length; i++) {
     const b = execBars[i];
-    const bucket = getUtcBucketStart(b.time, tf);
+    const bucket = getUtcBucketStart(b.time, tf, symbol);
 
     if (out.length === 0) {
       out.push({
@@ -163,7 +379,8 @@ export function applyLiveCandleTick(
   tf: Timeframe,
   prevLive1m?: { time: number; volume: number } | null,
   recentBars?: Candle[],
-  tfCandles?: Partial<Record<Timeframe, Candle>>
+  tfCandles?: Partial<Record<Timeframe, Candle>>,
+  symbol?: SymbolId
 ): {
   candles: Candle[];
   changed: boolean;
@@ -175,7 +392,7 @@ export function applyLiveCandleTick(
     return { candles: existing, changed: false, reconciledPastBar: false, nextLive1m };
   }
 
-  // If an authoritative native timeframe bar is supplied (e.g. TradingView OANDA 5m/15m/30m/1H/4H),
+  // If an authoritative native timeframe bar is supplied (e.g. TradingView OANDA 5m/15m/30m/1H/4H/1D),
   // reconcile the matching/latest bucket directly so mid-candle opens match TradingView 1:1.
   const directTfBar = tf !== '1m' ? tfCandles?.[tf] : undefined;
   if (directTfBar) {
@@ -230,7 +447,7 @@ export function applyLiveCandleTick(
     }
 
     // Also update current bucket from liveBar if liveBar belongs to a newer bucket than directTfBar
-    const liveBucket = getUtcBucketStart(liveBar.time, tf);
+    const liveBucket = getUtcBucketStart(liveBar.time, tf, symbol);
     const curLastIdx = work.length - 1;
     const curLast = work[curLastIdx];
     if (liveBucket > curLast.time) {
@@ -333,7 +550,7 @@ export function applyLiveCandleTick(
     const work = existing.slice();
     for (let i = 0; i < sorted.length; i++) {
       const b = sorted[i];
-      const bucket = getUtcBucketStart(b.time, tf);
+      const bucket = getUtcBucketStart(b.time, tf, symbol);
       const lastIdx = work.length - 1;
       const last = work[lastIdx];
 
@@ -383,7 +600,7 @@ export function applyLiveCandleTick(
           const nextHigh = Math.max(prevC.high, b.high);
           const nextLow = Math.min(prevC.low, b.low);
           const isLastMinuteOfBucket =
-            getUtcBucketStart(b.time + 60, tf) > bucket;
+            getUtcBucketStart(b.time + 60, tf, symbol) > bucket;
           const nextClose = isLastMinuteOfBucket ? b.close : prevC.close;
           if (nextHigh !== prevC.high || nextLow !== prevC.low || nextClose !== prevC.close) {
             work[prevIdx] = {
@@ -409,7 +626,7 @@ export function applyLiveCandleTick(
     };
   }
 
-  const bucket = getUtcBucketStart(liveBar.time, tf);
+  const bucket = getUtcBucketStart(liveBar.time, tf, symbol);
   const lastIdx = existing.length - 1;
   const last = existing[lastIdx];
 

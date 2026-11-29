@@ -70,6 +70,8 @@ import {
 } from '../data/marketClient';
 import {
   applyLiveCandleTick,
+  getBucketSessionRange,
+  getUtcBucketStart,
   mergeExecBarsIntoChartCandles,
   snapMarkerTimeToCandles,
 } from '../data/replayHelpers';
@@ -442,7 +444,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || prev.candles.length === 0) {
         return prev;
       }
-      const merged = mergeExecBarsIntoChartCandles(prev.candles, replayStepEvent.bars, pane.timeframe);
+      const merged = mergeExecBarsIntoChartCandles(prev.candles, replayStepEvent.bars, pane.timeframe, pane.symbol);
       // Keep memory bounded smoothly without sliding prefix on every single tick
       const bounded = merged.length > 5500 ? merged.slice(merged.length - 5000) : merged;
       return {
@@ -468,7 +470,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         pane.timeframe,
         lastLive1mRef.current,
         recentBars,
-        tfCandles
+        tfCandles,
+        pane.symbol
       );
       lastLive1mRef.current = nextLive1m;
       if (!changed) return prev;
@@ -566,17 +569,30 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const tfSec = TIMEFRAME_SECONDS[pane.timeframe];
     const update = () => {
       if (replayActive && replayTimestamp != null) {
-        setCountdownText(formatBarCountdown(lastCandle.time, tfSec, replayTimestamp));
+        const range = getBucketSessionRange(
+          getUtcBucketStart(replayTimestamp, pane.timeframe, pane.symbol),
+          pane.timeframe,
+          pane.symbol
+        );
+        setCountdownText(
+          formatBarCountdown(range.startTs, range.endExclusiveTs - range.startTs, replayTimestamp)
+        );
       } else {
         const nowSec = Math.floor(Date.now() / 1000);
-        const bucketStart = Math.floor(nowSec / tfSec) * tfSec;
-        setCountdownText(formatBarCountdown(bucketStart, tfSec, nowSec));
+        const range = getBucketSessionRange(
+          getUtcBucketStart(nowSec, pane.timeframe, pane.symbol),
+          pane.timeframe,
+          pane.symbol
+        );
+        setCountdownText(
+          formatBarCountdown(range.startTs, range.endExclusiveTs - range.startTs, nowSec)
+        );
       }
     };
     update();
     const id = setInterval(update, 1000);
     return () => clearInterval(id);
-  }, [chartSettings.showCountdown, lastCandle, pane.timeframe, replayActive, replayTimestamp]);
+  }, [chartSettings.showCountdown, lastCandle, pane.timeframe, pane.symbol, replayActive, replayTimestamp]);
 
   // Coordinate Mapper Helper (handles timestamps beyond data bounds via logical index interpolation!)
   const createMapper = useCallback((): CanvasMapper | null => {

@@ -78,4 +78,21 @@ test('stitchHistoricalPartialCandle builds exact zero-look-ahead HTF candle at m
   assert.equal(result[1].low, 4441); // Never leaks 4400!
   assert.equal(result[1].close, 4446.5); // Exact 13:39 spot close!
   assert.equal(result[1].volume, 7);
+
+  // NY-17:00 rollover case: Sunday 22:00 UTC .. 23:41 UTC belongs to Monday 00:00 UTC 1D/1W bucket
+  const monLabel = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
+  const sunSessionStart = Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000);
+  const sunAsOf = Math.floor(Date.UTC(2026, 10, 29, 23, 41, 0) / 1000);
+  const nyResult = stitchHistoricalPartialCandle(
+    [{ time: monLabel - 7 * 86400, open: 3568, high: 3690, low: 3426, close: 3654, volume: 100 }],
+    [{ time: sunSessionStart + 3600, open: 3656.44, high: 3703.38, low: 3655.7, close: 3695.02, volume: 15 }],
+    monLabel,
+    sunAsOf,
+    100,
+    sunSessionStart
+  );
+  assert.equal(nyResult.length, 2);
+  assert.equal(nyResult[1].time, monLabel);
+  assert.equal(nyResult[1].open, 3656.44);
+  assert.equal(nyResult[1].close, 3695.02);
 });
