@@ -1,0 +1,300 @@
+import React, { useCallback, useEffect, useRef } from 'react';
+import { MarketWebSocketClient } from './data/dataFeedAdapter';
+import { INSTRUMENTS, pipsToPrice } from './data/instruments';
+import { getChartCandles } from './data/historicalGenerator';
+import { useTradingStore } from './store/useTradingStore';
+import { ChartViewport } from './chart/ChartViewport';
+import { TopToolbar } from './components/TopToolbar';
+import { LeftDrawingToolbar } from './components/LeftDrawingToolbar';
+import { FloatingFavoritesBar } from './components/FloatingFavoritesBar';
+import { FloatingPropertiesBar } from './components/FloatingPropertiesBar';
+import { RightSidebar } from './components/RightSidebar';
+import { RightToolRail } from './components/RightToolRail';
+import { ReplayBar } from './components/ReplayBar';
+import { OrderPanel } from './components/OrderPanel';
+import { BottomDrawer } from './components/BottomDrawer';
+import { Modals } from './components/Modals';
+
+export default function App() {
+  const layoutMode = useTradingStore((s) => s.layoutMode);
+  const panes = useTradingStore((s) => s.panes);
+  const activePaneId = useTradingStore((s) => s.activePaneId);
+  const toastMessage = useTradingStore((s) => s.toastMessage);
+
+  const hydrateFromIndexedDB = useTradingStore((s) => s.hydrateFromIndexedDB);
+  const setWsConnected = useTradingStore((s) => s.setWsConnected);
+  const ingestLiveTicks = useTradingStore((s) => s.ingestLiveTicks);
+  const showToast = useTradingStore((s) => s.showToast);
+
+  const captureCallbacksRef = useRef<Record<string, () => string | null>>({});
+
+  const registerCapture = useCallback((paneId: string, fn: () => string | null) => {
+    captureCallbacksRef.current[paneId] = fn;
+  }, []);
+
+  const captureActiveChart = useCallback((): string | null => {
+    const id = useTradingStore.getState().activePaneId;
+    const fn = captureCallbacksRef.current[id] ?? Object.values(captureCallbacksRef.current)[0];
+    return fn ? fn() : null;
+  }, []);
+
+  const handleSnapshot = useCallback(
+    async (mode: 'download' | 'clipboard') => {
+      const dataUrl = captureActiveChart();
+      if (!dataUrl) {
+        showToast('Chart snapshot unavailable');
+        return;
+      }
+      if (mode === 'download') {
+        const a = document.createElement('a');
+        const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
+        a.href = dataUrl;
+        a.download = `${activePane.symbol.replace(':', '_')}_${activePane.timeframe}_${Date.now()}.png`;
+        a.click();
+        showToast('Chart PNG snapshot downloaded');
+      } else {
+        try {
+          const res = await fetch(dataUrl);
+          const blob = await res.blob();
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          showToast('Snapshot copied to clipboard');
+        } catch {
+          showToast('Clipboard blocked — downloading PNG instead');
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = `quantreplay_snapshot_${Date.now()}.png`;
+          a.click();
+        }
+      }
+    },
+    [captureActiveChart, panes, activePaneId, showToast]
+  );
+
+  // Hydrate IndexedDB + Collapse right sidebar automatically on narrow mobile viewports
+  useEffect(() => {
+    void hydrateFromIndexedDB();
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const handleViewport = (matches: boolean) => {
+      if (matches) {
+        useTradingStore.getState().setRightSidebarOpen(false);
+      }
+    };
+    handleViewport(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => handleViewport(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [hydrateFromIndexedDB]);
+
+  // Connect live WebSocket market data feed
+  useEffect(() => {
+    const wsClient = new MarketWebSocketClient(
+      (ticks) => ingestLiveTicks(ticks),
+      (connected) => setWsConnected(connected)
+    );
+    wsClient.connect();
+    return () => wsClient.disconnect();
+  }, [ingestLiveTicks, setWsConnected]);
+
+  // Global TradingView & Replay Hotkeys
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      // Ctrl+K / Cmd+K -> Symbol Search (works anywhere)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        useTradingStore.getState().setActiveModal('symbol_search');
+        return;
+      }
+
+      if (isEditable) return;
+
+      const st = useTradingStore.getState();
+
+      // Undo / Redo
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        st.undo();
+        return;
+      }
+      if (
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
+      ) {
+        e.preventDefault();
+        st.redo();
+        return;
+      }
+
+      // Drawing hotkeys: Alt+H, Alt+T, Alt+F
+      if (e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        st.setActiveTool('horizontal_line');
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        st.setActiveTool('trend_line');
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        st.setActiveTool('fib_retracement');
+        return;
+      }
+      // TradingView Go-to-Date shortcut (Alt+G)
+      if (e.altKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        st.openGoToDate();
+        return;
+      }
+
+      // Delete selected drawing
+      if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedDrawingId) {
+        e.preventDefault();
+        st.deleteDrawing(st.selectedDrawingId);
+        return;
+      }
+
+      // Bar Replay playback hotkeys
+      if (st.replayActive) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          st.setReplayPlaying(!st.replayPlaying);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          st.stepReplayForward();
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          st.stepReplayBackward();
+          return;
+        }
+      }
+
+      // Quick Order Hotkeys: B (Buy), S (Sell)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 's')) {
+        e.preventDefault();
+        const side = e.key.toLowerCase() === 'b' ? 'buy' : 'sell';
+        const pane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
+        const spec = INSTRUMENTS[pane.symbol];
+        const candles = getChartCandles(
+          pane.symbol,
+          pane.timeframe,
+          st.replayActive ? st.replayTimestamp : null,
+          st.customDatasets[pane.symbol]
+        );
+        const px = candles[candles.length - 1]?.close ?? spec.basePrice;
+        const slDist = pipsToPrice(20, pane.symbol);
+        const tpDist = pipsToPrice(40, pane.symbol);
+        const sl = Number((side === 'buy' ? px - slDist : px + slDist).toFixed(spec.decimals));
+        const tp = Number((side === 'buy' ? px + tpDist : px - tpDist).toFixed(spec.decimals));
+        st.placeOrder({
+          symbol: pane.symbol,
+          side,
+          type: 'market',
+          stopLoss: sl,
+          takeProfit: tp,
+          riskMode: 'percent',
+          riskValue: 1,
+          timeframe: pane.timeframe,
+          tag: 'Hotkey Entry',
+          entryScreenshot: captureActiveChart() ?? undefined,
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [captureActiveChart]);
+
+  // Visible panes according to split layout
+  const visiblePanes =
+    layoutMode === '1'
+      ? panes.slice(0, 1)
+      : layoutMode === '2h' || layoutMode === '2v'
+      ? panes.slice(0, 2)
+      : layoutMode === '3'
+      ? panes.slice(0, 3)
+      : panes.slice(0, 4);
+
+  const gridClass =
+    layoutMode === '1'
+      ? 'grid-cols-1 grid-rows-1'
+      : layoutMode === '2h'
+      ? 'grid-cols-1 md:grid-cols-2 grid-rows-2 md:grid-rows-1'
+      : layoutMode === '2v'
+      ? 'grid-cols-1 grid-rows-2'
+      : layoutMode === '3'
+      ? 'grid-cols-1 md:grid-cols-2 grid-rows-3 md:grid-rows-2'
+      : 'grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2';
+
+  return (
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#2A2E39] text-[#D1D4DC] gap-[4px]">
+      {/* Top Toolbar */}
+      <TopToolbar onSnapshot={handleSnapshot} />
+
+      {/* Main Workspace Row (4px TradingView structural gutters) */}
+      <div className="flex-1 flex min-h-0 min-w-0 relative gap-[4px]">
+        {/* Left Drawing Toolbar */}
+        <LeftDrawingToolbar />
+
+        {/* Center Column: Charts Grid + Collapsible Bottom Drawer */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 relative gap-[4px]">
+          <div className={`flex-1 min-h-0 grid gap-[3px] bg-[#2A2E39] ${gridClass}`}>
+            {visiblePanes.map((pane, idx) => (
+              <div
+                key={pane.id}
+                className={`flex min-w-0 min-h-0 ${
+                  layoutMode === '3' && idx === 0 ? 'md:row-span-2' : ''
+                }`}
+              >
+                <ChartViewport
+                  pane={pane}
+                  isActive={pane.id === activePaneId}
+                  onRegisterCapture={registerCapture}
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Collapsible Bottom Analytics / Trading Panel / Journal / Strategy Tester Drawer */}
+          <BottomDrawer />
+        </main>
+
+        {/* Collapsible Right Sidebar (Watchlist / Object Tree / Data Window) */}
+        <RightSidebar />
+
+        {/* Iconic Far-Right TradingView Vertical Tool Rail */}
+        <RightToolRail />
+      </div>
+
+      {/* Floating Overlays */}
+      <FloatingFavoritesBar />
+      <FloatingPropertiesBar />
+      <ReplayBar />
+      <OrderPanel onCaptureScreenshot={captureActiveChart} />
+      <Modals />
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-12 left-16 z-50 bg-[#1E222D] border border-[#2962FF]/70 text-[#D1D4DC] px-3 py-2 rounded shadow-2xl text-xs font-medium pointer-events-none"
+        >
+          {toastMessage}
+        </div>
+      )}
+    </div>
+  );
+}

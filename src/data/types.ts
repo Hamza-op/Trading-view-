@@ -1,0 +1,391 @@
+export type SymbolId =
+  | 'OANDA:XAUUSD'
+  | 'BTCUSD'
+  | 'USTEC'
+  | 'DE30'
+  | 'EURUSD'
+  | 'USDJPY';
+
+export type AssetClass = 'Metals' | 'Crypto' | 'Indices' | 'Forex';
+
+export type Timeframe = '1m' | '3m' | '5m' | '15m' | '1H' | '4H' | '1D' | '1W' | '1M';
+
+export type ChartType =
+  | 'candles'
+  | 'hollow_candles'
+  | 'heikin_ashi'
+  | 'bars'
+  | 'line'
+  | 'area'
+  | 'baseline'
+  | 'renko';
+
+export type TimezoneId =
+  | 'UTC'
+  | 'America/New_York'
+  | 'Europe/London'
+  | 'Asia/Tokyo'
+  | 'Asia/Karachi';
+
+export type LayoutMode = '1' | '2h' | '2v' | '3' | '4';
+
+export type PriceScaleModeType = 'normal' | 'logarithmic' | 'percentage';
+
+export interface Candle {
+  time: number; // Unix timestamp in seconds (UTC)
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface InstrumentSpec {
+  id: SymbolId;
+  ticker: string;
+  displayName: string;
+  description: string;
+  assetClass: AssetClass;
+  exchange: string;
+  decimals: number;
+  tickSize: number;
+  pipSize: number;
+  pointValuePerLot: number; // USD value per 1.0 price move per 1.0 standard lot
+  contractSize: number;
+  minLot: number;
+  lotStep: number;
+  defaultSpreadPips: number;
+  defaultCommissionPerLot: number;
+  defaultSlippagePips: number;
+  sessionProfile: '24/7' | 'fx' | 'ny_index' | 'eu_index';
+  basePrice: number;
+  supportsInvert?: boolean;
+  invertedTicker?: string;
+  invertedName?: string;
+  invertedDecimals?: number;
+}
+
+export interface InstrumentFriction {
+  spreadPips: number;
+  commissionPerLot: number;
+  slippagePips: number;
+}
+
+export interface MarketTick {
+  symbol: SymbolId;
+  price: number;
+  bid?: number;
+  ask?: number;
+  change: number;
+  changePct: number;
+  timestamp: number;
+}
+
+export type IndicatorType =
+  | 'ema'
+  | 'sma'
+  | 'wma'
+  | 'vwap'
+  | 'bb'
+  | 'supertrend'
+  | 'ichimoku'
+  | 'psar'
+  | 'pivots'
+  | 'sessions'
+  | 'market_structure'
+  | 'msnr'
+  | 'smc_zones'
+  | 'ict_concepts'
+  | 'crt_ranges'
+  | 'lit_inducement'
+  | 'volume'
+  | 'rsi'
+  | 'macd'
+  | 'stoch'
+  | 'stoch_rsi'
+  | 'atr'
+  | 'adx';
+
+export interface IndicatorInstance {
+  id: string;
+  type: IndicatorType;
+  name: string;
+  pane: 'overlay' | 'subpane';
+  visible: boolean;
+  params: Record<string, number | string | boolean>;
+  colors: Record<string, string>;
+}
+
+export type DrawingCategory =
+  | 'cursors'
+  | 'trend'
+  | 'fib'
+  | 'patterns'
+  | 'forecasting'
+  | 'shapes'
+  | 'annotations';
+
+export type DrawingToolId =
+  // 1. Cursors
+  | 'crosshair'
+  | 'dot'
+  | 'arrow_cursor'
+  | 'eraser'
+  // 2. Trend Line Tools
+  | 'trend_line'
+  | 'ray'
+  | 'info_line'
+  | 'extended_line'
+  | 'trend_angle'
+  | 'horizontal_line'
+  | 'horizontal_ray'
+  | 'vertical_line'
+  | 'cross_line'
+  | 'parallel_channel'
+  | 'flat_channel'
+  | 'disjoint_channel'
+  | 'pitchfork'
+  | 'schiff_pitchfork'
+  | 'mod_schiff_pitchfork'
+  // 3. Fib & Gann
+  | 'fib_retracement'
+  | 'fib_extension'
+  | 'fib_channel'
+  | 'fib_time_zone'
+  | 'fib_speed_fan'
+  | 'gann_box'
+  | 'gann_fan'
+  // 4. Patterns & Cycles
+  | 'xabcd_pattern'
+  | 'abcd_pattern'
+  | 'head_shoulders'
+  | 'triangle_pattern'
+  | 'elliott_impulse'
+  | 'elliott_correction'
+  | 'cyclic_lines'
+  | 'time_cycles'
+  // 5. Forecasting, Measurement & Volume
+  | 'long_position'
+  | 'short_position'
+  | 'bars_pattern'
+  | 'ghost_feed'
+  | 'price_range'
+  | 'date_range'
+  | 'date_price_range'
+  | 'anchored_vwap'
+  | 'frvp'
+  // 6. Geometric Shapes & Brushes
+  | 'brush'
+  | 'highlighter'
+  | 'arrow'
+  | 'arrow_marker'
+  | 'rectangle'
+  | 'rotated_rectangle'
+  | 'path'
+  | 'circle'
+  | 'ellipse'
+  | 'triangle'
+  | 'curve'
+  | 'arc'
+  | 'polyline'
+  // 7. Annotations
+  | 'text'
+  | 'anchored_text'
+  | 'note'
+  | 'price_note'
+  | 'callout'
+  | 'price_label'
+  | 'flag_mark'
+  | 'signpost'
+  // Utilities
+  | 'measure'
+  | 'zoom_in';
+
+export interface DrawingPoint {
+  time: number; // Unix seconds
+  price: number;
+}
+
+export interface FibLevelConfig {
+  level: number;
+  color: string;
+  visible: boolean;
+}
+
+export interface DrawingStyle {
+  strokeColor: string;
+  fillColor: string;
+  fillOpacity: number;
+  lineWidth: number;
+  lineStyle: 'solid' | 'dashed' | 'dotted';
+  fontSize: number;
+  bold?: boolean;
+  italic?: boolean;
+  textColor?: string;
+  showMidline?: boolean;
+  extendRight?: boolean;
+  extendLeft?: boolean;
+  reverseFib?: boolean;
+  showPrices?: boolean;
+  fibLevels?: FibLevelConfig[];
+}
+
+export interface DrawingObject {
+  id: string;
+  symbol: SymbolId;
+  tool: DrawingToolId;
+  name: string;
+  folder?: string;
+  points: DrawingPoint[];
+  style: DrawingStyle;
+  text?: string;
+  visible: boolean;
+  locked: boolean;
+  zIndex: number;
+  visibleTimeframes: Timeframe[];
+  // Extra data for position tools (Long / Short)
+  positionMeta?: {
+    stopPrice: number;
+    targetPrice: number;
+    riskPercent: number;
+    accountSize: number;
+  };
+  // Extra data for Bars Pattern snapshot
+  barsSnapshot?: Array<{ dTime: number; o: number; h: number; l: number; c: number }>;
+  createdAt: number;
+}
+
+export interface DrawingTemplate {
+  id: string;
+  name: string;
+  tool?: DrawingToolId;
+  style: Partial<DrawingStyle>;
+}
+
+export type MagnetMode = 'off' | 'weak' | 'strong';
+
+export interface ChartSettings {
+  bullColor: string;
+  bearColor: string;
+  wickBullColor: string;
+  wickBearColor: string;
+  backgroundColor: string;
+  gridColor: string;
+  showGrid: boolean;
+  showWatermark: boolean;
+  showSessionBreaks: boolean;
+  showBidAsk: boolean;
+  showCountdown: boolean;
+  timezone: TimezoneId;
+  renkoBrickSize: number; // 0 = auto ATR
+}
+
+export interface ChartPaneState {
+  id: string;
+  symbol: SymbolId;
+  timeframe: Timeframe;
+  chartType: ChartType;
+  priceScaleMode: PriceScaleModeType;
+  autoScale: boolean;
+  invertJpyUsd: boolean;
+}
+
+export type OrderSide = 'buy' | 'sell';
+export type OrderType = 'market' | 'limit' | 'stop';
+
+export interface PendingOrder {
+  id: string;
+  symbol: SymbolId;
+  side: OrderSide;
+  type: OrderType;
+  entryPrice: number;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  lots: number;
+  createdAt: number;
+  timeframe: Timeframe;
+  tag?: string;
+}
+
+export interface OpenPosition {
+  id: string;
+  symbol: SymbolId;
+  side: OrderSide;
+  entryPrice: number;
+  entryTime: number;
+  lots: number;
+  initialLots: number;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  initialRiskUsd: number;
+  commissionUsd: number;
+  timeframe: Timeframe;
+  tag?: string;
+  notes?: string;
+  entryScreenshot?: string;
+}
+
+export interface ClosedTrade {
+  id: string;
+  symbol: SymbolId;
+  side: OrderSide;
+  entryPrice: number;
+  exitPrice: number;
+  entryTime: number;
+  exitTime: number;
+  lots: number;
+  pnlUsd: number;
+  pnlPips: number;
+  rMultiple: number;
+  commissionUsd: number;
+  exitReason: 'manual' | 'sl' | 'tp' | 'partial' | 'reverse' | 'strategy';
+  timeframe: Timeframe;
+  tags: string[];
+  notes: string;
+  entryScreenshot?: string;
+  exitScreenshot?: string;
+  session: 'Asian' | 'London' | 'New York' | 'Off-Session';
+}
+
+export interface StrategyParamDef {
+  key: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+}
+
+export interface StrategyDefinition {
+  id: string;
+  name: string;
+  description: string;
+  code: string;
+  params: StrategyParamDef[];
+}
+
+export interface StrategyTradeMarker {
+  time: number;
+  price: number;
+  side: OrderSide;
+  type: 'entry' | 'exit' | 'sl' | 'tp';
+  label: string;
+  tradeId: string;
+}
+
+export interface StrategyBacktestResult {
+  strategyId: string;
+  strategyName: string;
+  symbol: SymbolId;
+  timeframe: Timeframe;
+  trades: ClosedTrade[];
+  markers: StrategyTradeMarker[];
+  connectors: Array<{
+    entryTime: number;
+    entryPrice: number;
+    exitTime: number;
+    exitPrice: number;
+    profit: boolean;
+  }>;
+  runAt: number;
+}

@@ -1,0 +1,398 @@
+import {
+  DrawingCategory,
+  DrawingObject,
+  DrawingStyle,
+  DrawingTemplate,
+  DrawingToolId,
+  FibLevelConfig,
+  SymbolId,
+} from '../data/types';
+import { TIMEFRAMES } from '../data/instruments';
+
+export interface DrawingToolDef {
+  id: DrawingToolId;
+  label: string;
+  category: DrawingCategory;
+  requiredPoints: number; // 0 = cursor/instant, -1 = freehand/multi-point (double-click or Esc finishes)
+  shortcut?: string;
+}
+
+export const DEFAULT_FIB_LEVELS: FibLevelConfig[] = [
+  { level: 0, color: '#787B86', visible: true },
+  { level: 0.236, color: '#EF5350', visible: true },
+  { level: 0.382, color: '#FF9800', visible: true },
+  { level: 0.5, color: '#26A69A', visible: true },
+  { level: 0.618, color: '#2962FF', visible: true },
+  { level: 0.705, color: '#AB47BC', visible: true },
+  { level: 0.786, color: '#26C6DA', visible: true },
+  { level: 1, color: '#787B86', visible: true },
+  { level: 1.272, color: '#2962FF', visible: false },
+  { level: 1.618, color: '#FBC02D', visible: true },
+];
+
+export const DRAWING_GROUPS: Array<{
+  category: DrawingCategory;
+  label: string;
+  tools: DrawingToolDef[];
+}> = [
+  {
+    category: 'cursors',
+    label: 'Cursors',
+    tools: [
+      { id: 'crosshair', label: 'Crosshair', category: 'cursors', requiredPoints: 0 },
+      { id: 'dot', label: 'Dot', category: 'cursors', requiredPoints: 0 },
+      { id: 'arrow_cursor', label: 'Arrow', category: 'cursors', requiredPoints: 0 },
+      { id: 'eraser', label: 'Eraser', category: 'cursors', requiredPoints: 0 },
+    ],
+  },
+  {
+    category: 'trend',
+    label: 'Trend Line Tools',
+    tools: [
+      { id: 'trend_line', label: 'Trend Line', category: 'trend', requiredPoints: 2, shortcut: 'Alt+T' },
+      { id: 'ray', label: 'Ray', category: 'trend', requiredPoints: 2 },
+      { id: 'info_line', label: 'Info Line', category: 'trend', requiredPoints: 2 },
+      { id: 'extended_line', label: 'Extended Line', category: 'trend', requiredPoints: 2 },
+      { id: 'trend_angle', label: 'Trend Angle', category: 'trend', requiredPoints: 2 },
+      { id: 'horizontal_line', label: 'Horizontal Line', category: 'trend', requiredPoints: 1, shortcut: 'Alt+H' },
+      { id: 'horizontal_ray', label: 'Horizontal Ray', category: 'trend', requiredPoints: 1 },
+      { id: 'vertical_line', label: 'Vertical Line', category: 'trend', requiredPoints: 1 },
+      { id: 'cross_line', label: 'Cross Line', category: 'trend', requiredPoints: 1 },
+      { id: 'parallel_channel', label: 'Parallel Channel', category: 'trend', requiredPoints: 3 },
+      { id: 'flat_channel', label: 'Flat Top/Bottom', category: 'trend', requiredPoints: 3 },
+      { id: 'disjoint_channel', label: 'Disjoint Channel', category: 'trend', requiredPoints: 3 },
+      { id: 'pitchfork', label: 'Pitchfork', category: 'trend', requiredPoints: 3 },
+      { id: 'schiff_pitchfork', label: 'Schiff Pitchfork', category: 'trend', requiredPoints: 3 },
+      { id: 'mod_schiff_pitchfork', label: 'Modified Schiff Pitchfork', category: 'trend', requiredPoints: 3 },
+    ],
+  },
+  {
+    category: 'fib',
+    label: 'Fib & Gann Tools',
+    tools: [
+      { id: 'fib_retracement', label: 'Fib Retracement', category: 'fib', requiredPoints: 2, shortcut: 'Alt+F' },
+      { id: 'fib_extension', label: 'Trend-Based Fib Extension', category: 'fib', requiredPoints: 3 },
+      { id: 'fib_channel', label: 'Fib Channel', category: 'fib', requiredPoints: 3 },
+      { id: 'fib_time_zone', label: 'Fib Time Zone', category: 'fib', requiredPoints: 2 },
+      { id: 'fib_speed_fan', label: 'Fib Speed Resistance Fan', category: 'fib', requiredPoints: 2 },
+      { id: 'gann_box', label: 'Gann Box', category: 'fib', requiredPoints: 2 },
+      { id: 'gann_fan', label: 'Gann Fan', category: 'fib', requiredPoints: 2 },
+    ],
+  },
+  {
+    category: 'patterns',
+    label: 'Patterns & Cycles',
+    tools: [
+      { id: 'xabcd_pattern', label: 'XABCD Harmonic Pattern', category: 'patterns', requiredPoints: 5 },
+      { id: 'abcd_pattern', label: 'ABCD Pattern', category: 'patterns', requiredPoints: 4 },
+      { id: 'head_shoulders', label: 'Head & Shoulders', category: 'patterns', requiredPoints: 7 },
+      { id: 'triangle_pattern', label: 'Triangle Pattern', category: 'patterns', requiredPoints: 4 },
+      { id: 'elliott_impulse', label: 'Elliott Impulse Wave (12345)', category: 'patterns', requiredPoints: 6 },
+      { id: 'elliott_correction', label: 'Elliott Correction Wave (ABC)', category: 'patterns', requiredPoints: 4 },
+      { id: 'cyclic_lines', label: 'Cyclic Lines', category: 'patterns', requiredPoints: 2 },
+      { id: 'time_cycles', label: 'Time Cycles', category: 'patterns', requiredPoints: 2 },
+    ],
+  },
+  {
+    category: 'forecasting',
+    label: 'Forecasting, Measurement & Volume',
+    tools: [
+      { id: 'long_position', label: 'Long Position', category: 'forecasting', requiredPoints: 1 },
+      { id: 'short_position', label: 'Short Position', category: 'forecasting', requiredPoints: 1 },
+      { id: 'bars_pattern', label: 'Bars Pattern', category: 'forecasting', requiredPoints: 2 },
+      { id: 'ghost_feed', label: 'Ghost Feed', category: 'forecasting', requiredPoints: 2 },
+      { id: 'price_range', label: 'Price Range', category: 'forecasting', requiredPoints: 2 },
+      { id: 'date_range', label: 'Date Range', category: 'forecasting', requiredPoints: 2 },
+      { id: 'date_price_range', label: 'Date & Price Range', category: 'forecasting', requiredPoints: 2 },
+      { id: 'anchored_vwap', label: 'Anchored VWAP', category: 'forecasting', requiredPoints: 1 },
+      { id: 'frvp', label: 'Fixed Range Volume Profile', category: 'forecasting', requiredPoints: 2 },
+    ],
+  },
+  {
+    category: 'shapes',
+    label: 'Geometric Shapes & Brushes',
+    tools: [
+      { id: 'rectangle', label: 'Rectangle (OB / FVG)', category: 'shapes', requiredPoints: 2 },
+      { id: 'rotated_rectangle', label: 'Rotated Rectangle', category: 'shapes', requiredPoints: 3 },
+      { id: 'brush', label: 'Brush', category: 'shapes', requiredPoints: -1 },
+      { id: 'highlighter', label: 'Highlighter', category: 'shapes', requiredPoints: -1 },
+      { id: 'arrow', label: 'Arrow', category: 'shapes', requiredPoints: 2 },
+      { id: 'arrow_marker', label: 'Arrow Marker', category: 'shapes', requiredPoints: 2 },
+      { id: 'path', label: 'Path', category: 'shapes', requiredPoints: -1 },
+      { id: 'circle', label: 'Circle', category: 'shapes', requiredPoints: 2 },
+      { id: 'ellipse', label: 'Ellipse', category: 'shapes', requiredPoints: 2 },
+      { id: 'triangle', label: 'Triangle', category: 'shapes', requiredPoints: 3 },
+      { id: 'curve', label: 'Curve', category: 'shapes', requiredPoints: 3 },
+      { id: 'arc', label: 'Arc', category: 'shapes', requiredPoints: 3 },
+      { id: 'polyline', label: 'Polyline', category: 'shapes', requiredPoints: -1 },
+    ],
+  },
+  {
+    category: 'annotations',
+    label: 'Annotation Tools',
+    tools: [
+      { id: 'text', label: 'Text', category: 'annotations', requiredPoints: 1 },
+      { id: 'anchored_text', label: 'Anchored Text', category: 'annotations', requiredPoints: 1 },
+      { id: 'note', label: 'Note', category: 'annotations', requiredPoints: 1 },
+      { id: 'price_note', label: 'Price Note', category: 'annotations', requiredPoints: 2 },
+      { id: 'callout', label: 'Callout', category: 'annotations', requiredPoints: 2 },
+      { id: 'price_label', label: 'Price Label', category: 'annotations', requiredPoints: 1 },
+      { id: 'flag_mark', label: 'Flag Mark', category: 'annotations', requiredPoints: 1 },
+      { id: 'signpost', label: 'Signpost', category: 'annotations', requiredPoints: 1 },
+    ],
+  },
+];
+
+export const ALL_DRAWING_TOOLS: Record<DrawingToolId, DrawingToolDef> = (() => {
+  const map = {} as Record<DrawingToolId, DrawingToolDef>;
+  for (const g of DRAWING_GROUPS) {
+    for (const t of g.tools) map[t.id] = t;
+  }
+  map.measure = { id: 'measure', label: 'Measure (Ruler)', category: 'forecasting', requiredPoints: 2, shortcut: 'Shift+Click' };
+  map.zoom_in = { id: 'zoom_in', label: 'Zoom In', category: 'cursors', requiredPoints: 2 };
+  return map;
+})();
+
+export const DEFAULT_FAVORITE_TOOLS: DrawingToolId[] = [
+  'trend_line',
+  'horizontal_line',
+  'fib_retracement',
+  'rectangle',
+  'long_position',
+  'short_position',
+  'frvp',
+  'text',
+];
+
+export const DEFAULT_DRAWING_TEMPLATES: DrawingTemplate[] = [
+  {
+    id: 'tpl_bull_fvg',
+    name: 'Bullish FVG',
+    tool: 'rectangle',
+    style: {
+      strokeColor: '#26A69A',
+      fillColor: '#26A69A',
+      fillOpacity: 0.18,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      showMidline: true,
+      extendRight: true,
+    },
+  },
+  {
+    id: 'tpl_bear_ob',
+    name: 'Bearish Order Block',
+    tool: 'rectangle',
+    style: {
+      strokeColor: '#EF5350',
+      fillColor: '#EF5350',
+      fillOpacity: 0.2,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      showMidline: true,
+      extendRight: true,
+    },
+  },
+  {
+    id: 'tpl_liq_sweep',
+    name: 'Liquidity Sweep',
+    tool: 'horizontal_line',
+    style: {
+      strokeColor: '#FBC02D',
+      fillColor: '#FBC02D',
+      fillOpacity: 0.12,
+      lineWidth: 2,
+      lineStyle: 'dashed',
+    },
+  },
+  {
+    id: 'tpl_golden_pocket',
+    name: 'OTE Golden Pocket Fib',
+    tool: 'fib_retracement',
+    style: {
+      strokeColor: '#2962FF',
+      fillColor: '#2962FF',
+      fillOpacity: 0.12,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      showPrices: true,
+      fibLevels: [
+        { level: 0, color: '#787B86', visible: true },
+        { level: 0.5, color: '#26A69A', visible: true },
+        { level: 0.618, color: '#FBC02D', visible: true },
+        { level: 0.705, color: '#2962FF', visible: true },
+        { level: 0.786, color: '#AB47BC', visible: true },
+        { level: 1, color: '#787B86', visible: true },
+      ],
+    },
+  },
+  {
+    id: 'tpl_msnr_av',
+    name: 'MSNR Fresh A/V Body Line',
+    tool: 'horizontal_ray',
+    style: {
+      strokeColor: '#26A69A',
+      fillColor: '#26A69A',
+      fillOpacity: 0.12,
+      lineWidth: 2,
+      lineStyle: 'solid',
+    },
+  },
+  {
+    id: 'tpl_msnr_qml',
+    name: 'MSNR Quasimodo (QML)',
+    tool: 'horizontal_ray',
+    style: {
+      strokeColor: '#FBC02D',
+      fillColor: '#FBC02D',
+      fillOpacity: 0.14,
+      lineWidth: 2,
+      lineStyle: 'dashed',
+    },
+  },
+  {
+    id: 'tpl_crt_box',
+    name: 'CRT Range Box (CRH/50%/CRL)',
+    tool: 'rectangle',
+    style: {
+      strokeColor: '#29B6F6',
+      fillColor: '#29B6F6',
+      fillOpacity: 0.1,
+      lineWidth: 1,
+      lineStyle: 'dashed',
+      showMidline: true,
+      extendRight: true,
+    },
+  },
+  {
+    id: 'tpl_lit_idm',
+    name: 'LIT Inducement (IDM $$$)',
+    tool: 'horizontal_line',
+    style: {
+      strokeColor: '#FBC02D',
+      fillColor: '#FBC02D',
+      fillOpacity: 0.12,
+      lineWidth: 1,
+      lineStyle: 'dotted',
+    },
+  },
+  {
+    id: 'tpl_ict_sb_fvg',
+    name: 'ICT Silver Bullet FVG',
+    tool: 'rectangle',
+    style: {
+      strokeColor: '#AB47BC',
+      fillColor: '#AB47BC',
+      fillOpacity: 0.18,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      showMidline: true,
+      extendRight: true,
+    },
+  },
+];
+
+export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
+  if (tool === 'highlighter') {
+    return {
+      strokeColor: '#FBC02D',
+      fillColor: '#FBC02D',
+      fillOpacity: 0.35,
+      lineWidth: 10,
+      lineStyle: 'solid',
+      fontSize: 12,
+    };
+  }
+  if (tool === 'rectangle') {
+    return {
+      strokeColor: '#2962FF',
+      fillColor: '#2962FF',
+      fillOpacity: 0.15,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      fontSize: 12,
+      showMidline: true,
+      extendRight: false,
+    };
+  }
+  if (tool === 'fib_retracement' || tool === 'fib_extension' || tool === 'fib_channel') {
+    return {
+      strokeColor: '#787B86',
+      fillColor: '#2962FF',
+      fillOpacity: 0.08,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      fontSize: 11,
+      showPrices: true,
+      reverseFib: false,
+      fibLevels: DEFAULT_FIB_LEVELS.map((l) => ({ ...l })),
+    };
+  }
+  if (tool === 'long_position') {
+    return {
+      strokeColor: '#26A69A',
+      fillColor: '#26A69A',
+      fillOpacity: 0.2,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      fontSize: 11,
+    };
+  }
+  if (tool === 'short_position') {
+    return {
+      strokeColor: '#EF5350',
+      fillColor: '#EF5350',
+      fillOpacity: 0.2,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      fontSize: 11,
+    };
+  }
+  if (tool === 'anchored_vwap') {
+    return {
+      strokeColor: '#FBC02D',
+      fillColor: '#FBC02D',
+      fillOpacity: 0.12,
+      lineWidth: 2,
+      lineStyle: 'solid',
+      fontSize: 11,
+    };
+  }
+  return {
+    strokeColor: '#2962FF',
+    fillColor: '#2962FF',
+    fillOpacity: 0.14,
+    lineWidth: 2,
+    lineStyle: 'solid',
+    fontSize: 12,
+    textColor: '#D1D4DC',
+  };
+}
+
+export function createDrawingObject(
+  tool: DrawingToolId,
+  symbol: SymbolId,
+  points: DrawingObject['points'],
+  zIndex: number,
+  extra?: Partial<DrawingObject>
+): DrawingObject {
+  const def = ALL_DRAWING_TOOLS[tool];
+  return {
+    id: `drw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    symbol,
+    tool,
+    name: def?.label || tool,
+    points,
+    style: createDefaultDrawingStyle(tool),
+    text:
+      tool === 'text' || tool === 'anchored_text' || tool === 'note' || tool === 'callout' || tool === 'signpost'
+        ? 'Analysis Note'
+        : undefined,
+    visible: true,
+    locked: false,
+    zIndex,
+    visibleTimeframes: [...TIMEFRAMES],
+    createdAt: Date.now(),
+    ...extra,
+  };
+}

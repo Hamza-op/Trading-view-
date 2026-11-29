@@ -1,0 +1,77 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --tv-bg: #131722;
+    --tv-panel: #1E222D;
+    --tv-panel-hover: #2A2E39;
+    --tv-border: #2A2E39;
+    --tv-text: #D1D4DC;
+    --tv-muted: #787B86;
+    --tv-bull: #26A69A;
+    --tv-bear: #EF5350;
+    --tv-accent: #2962FF;
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: #2A2E39;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #131722;
+    color: #D1D4DC;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+    overscroll-behavior: none;
+  }
+}
+
+.font-mono,
+.tabular-nums {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom TradingView-style scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #131722;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2A2E39;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #434651;
+}
+
+/* Prevent unintended text selection while drawing on chart */
+.select-none-canvas {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
