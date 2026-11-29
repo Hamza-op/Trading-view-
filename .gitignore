@@ -11,3 +11,4 @@ data/*.db-*
 data/raw/
 .playwright-cli/
 .aistudio/
+public/market-data/
