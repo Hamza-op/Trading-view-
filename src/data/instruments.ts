@@ -166,6 +166,35 @@ export function formatPrice(price: number, symbol: SymbolId, invertJpyUsd = fals
   return price.toFixed(decimals);
 }
 
+/**
+ * Splits a formatted price into TradingView-style Buy/Sell button segments:
+ * `{ prefix, big, sup }` (e.g. `1.09384` -> `1.09` | `38` | `4`, `3652.32` -> `3652.` | `32` | ``).
+ */
+export function splitTradingViewPrice(
+  price: number,
+  symbol: SymbolId,
+  invertJpyUsd = false
+): { prefix: string; big: string; sup: string } {
+  if (!Number.isFinite(price)) return { prefix: '—', big: '', sup: '' };
+  const decimals = getEffectiveDecimals(symbol, invertJpyUsd);
+  const str = price.toFixed(decimals);
+  if (decimals >= 3) {
+    return {
+      prefix: str.slice(0, -3),
+      big: str.slice(-3, -1),
+      sup: str.slice(-1),
+    };
+  }
+  if (decimals === 2) {
+    return {
+      prefix: str.slice(0, -2),
+      big: str.slice(-2),
+      sup: '',
+    };
+  }
+  return { prefix: str, big: '', sup: '' };
+}
+
 export function priceToPips(priceDiff: number, symbol: SymbolId): number {
   const spec = INSTRUMENTS[symbol];
   return priceDiff / spec.pipSize;

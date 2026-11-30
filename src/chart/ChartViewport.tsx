@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import {
   AlertTriangle,
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowUpToLine,
+  Bell,
   Calendar,
   ChevronDown,
   ChevronUp,
@@ -13,6 +15,8 @@ import {
   EyeOff,
   FlaskConical,
   Lock,
+  Minus,
+  Plus,
   RefreshCw,
   Settings,
   Trash2,
@@ -47,6 +51,8 @@ import {
   DrawingObject,
   DrawingPoint,
   OpenPosition,
+  PendingOrder,
+  PriceAlert,
 } from '../data/types';
 import {
   INSTRUMENTS,
@@ -56,6 +62,8 @@ import {
   getEffectiveDecimals,
   invertCandles,
   pipsToPrice,
+  priceToPips,
+  splitTradingViewPrice,
 } from '../data/instruments';
 import {
   DEFAULT_LOOKBACK_DAYS,
@@ -207,7 +215,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const [countdownText, setCountdownText] = useState<string>('');
   const [overlayVersion, setOverlayVersion] = useState(0);
   const [hoverCursor, setHoverCursor] = useState<string>('');
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; drawingId?: string | null } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    drawingId?: string | null;
+    price?: number | null;
+  } | null>(null);
+  const [quickQtyOpen, setQuickQtyOpen] = useState(false);
+  const [axisHover, setAxisHover] = useState<{ y: number; price: number } | null>(null);
+  const [axisMenu, setAxisMenu] = useState<{ y: number; price: number } | null>(null);
   const [isScrolledAway, setIsScrolledAway] = useState(false);
   const [indicatorsExpanded, setIndicatorsExpanded] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
@@ -278,6 +294,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   });
   const positions = useTradingStore((s) => s.positions);
   const pendingOrders = useTradingStore((s) => s.pendingOrders);
+  const alerts = useTradingStore((s) => s.alerts);
+  const quickOrderLotsBySymbol = useTradingStore((s) => s.quickOrderLotsBySymbol);
+  const quickOrderMode = useTradingStore((s) => s.quickOrderMode);
   const closedTrades = useTradingStore((s) => s.closedTrades);
   const frictions = useTradingStore((s) => s.frictions);
   const activeStrategyResult = useTradingStore((s) => s.activeStrategyResult);
@@ -299,9 +318,18 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const setPanePriceScaleMode = useTradingStore((s) => s.setPanePriceScaleMode);
   const togglePaneAutoScale = useTradingStore((s) => s.togglePaneAutoScale);
   const modifyPositionLevels = useTradingStore((s) => s.modifyPositionLevels);
+  const modifyPendingOrder = useTradingStore((s) => s.modifyPendingOrder);
+  const cancelPendingOrder = useTradingStore((s) => s.cancelPendingOrder);
   const movePositionToBreakeven = useTradingStore((s) => s.movePositionToBreakeven);
   const closePosition = useTradingStore((s) => s.closePosition);
   const reversePosition = useTradingStore((s) => s.reversePosition);
+  const setQuickOrderLots = useTradingStore((s) => s.setQuickOrderLots);
+  const setQuickOrderMode = useTradingStore((s) => s.setQuickOrderMode);
+  const openOrderTicketWithDraft = useTradingStore((s) => s.openOrderTicketWithDraft);
+  const addAlert = useTradingStore((s) => s.addAlert);
+  const updateAlert = useTradingStore((s) => s.updateAlert);
+  const removeAlert = useTradingStore((s) => s.removeAlert);
+  const showToast = useTradingStore((s) => s.showToast);
   const setActiveTool = useTradingStore((s) => s.setActiveTool);
   const openGoToDate = useTradingStore((s) => s.openGoToDate);
   const placeOrder = useTradingStore((s) => s.placeOrder);
@@ -1108,6 +1136,16 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       if (store.replayPickingBar) {
         replayHoverXRef.current = param.point ? param.point.x : null;
         scheduleOverlayRedrawRef.current();
+      }
+      if (param.point && mainSeriesRef.current) {
+        const hoverPx = mainSeriesRef.current.coordinateToPrice(param.point.y);
+        if (hoverPx != null && Number.isFinite(hoverPx) && param.point.y > 16) {
+          setAxisHover({ y: param.point.y, price: hoverPx });
+        } else {
+          setAxisHover(null);
+        }
+      } else {
+        setAxisHover(null);
       }
       if (!param.time || typeof param.time !== 'number') {
         setHoveredCandle(null);
@@ -2154,6 +2192,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     if (e.pointerType === 'touch' && (!e.isPrimary || activeTouchIdsRef.current.size >= 2)) return;
     setActivePaneId(pane.id);
     setContextMenu(null);
+    setAxisMenu(null);
+    setQuickQtyOpen(false);
 
     const info = getPointerInfo(e, { allowTempMagnet: true });
     if (!info) return;
@@ -2444,6 +2484,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const handleViewportPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     setActivePaneId(pane.id);
     setContextMenu(null);
+    setAxisMenu(null);
+    setQuickQtyOpen(false);
 
     // Track active touch pointers so 2-finger pinch zoom ALWAYS passes cleanly through to Lightweight Charts
     if (e.pointerType === 'touch') {
@@ -2629,6 +2671,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   };
 
   const handleViewportPointerLeave = () => {
+    setAxisHover(null);
     if (hoveredDrawingRef.current.id !== null || magnetSnapRef.current !== null) {
       hoveredDrawingRef.current = { id: null, anchorIndex: -1, cursor: '' };
       magnetSnapRef.current = null;
@@ -2705,24 +2748,57 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     return () => window.clearInterval(id);
   }, [chartSettings.timezone]);
 
-  // TradingView 1-Click Instant Order (top-left SELL / BUY buttons)
+  const quickLots = quickOrderLotsBySymbol[pane.symbol] ?? 0.1;
+
+  // TradingView 1-Click Instant Order (top-left SELL / Qty / BUY buttons)
   const handleInstantOrder = (side: 'buy' | 'sell') => {
     const px = lastCandle?.close ?? spec.basePrice;
-    const slDist = pipsToPrice(20, pane.symbol);
-    const tpDist = pipsToPrice(40, pane.symbol);
-    const sl = Number((side === 'buy' ? px - slDist : px + slDist).toFixed(spec.decimals));
-    const tp = Number((side === 'buy' ? px + tpDist : px - tpDist).toFixed(spec.decimals));
+    if (quickOrderMode === 'risk') {
+      const slDist = pipsToPrice(20, pane.symbol);
+      const tpDist = pipsToPrice(40, pane.symbol);
+      const sl = Number((side === 'buy' ? px - slDist : px + slDist).toFixed(spec.decimals));
+      const tp = Number((side === 'buy' ? px + tpDist : px - tpDist).toFixed(spec.decimals));
+      placeOrder({
+        symbol: pane.symbol,
+        side,
+        type: 'market',
+        stopLoss: sl,
+        takeProfit: tp,
+        riskMode: 'percent',
+        riskValue: 1,
+        timeframe: pane.timeframe,
+        tag: 'One-Click Chart Order',
+      });
+    } else {
+      placeOrder({
+        symbol: pane.symbol,
+        side,
+        type: 'market',
+        stopLoss: null,
+        takeProfit: null,
+        lots: quickLots,
+        timeframe: pane.timeframe,
+        tag: 'One-Click Chart Order',
+      });
+    }
+  };
+
+  // Place Limit / Stop order directly at a chart price (from Price-Axis '+' or Right-Click)
+  const handlePlacePriceOrder = (side: 'buy' | 'sell', orderType: 'limit' | 'stop', price: number) => {
+    const rounded = Number(price.toFixed(decimals));
     placeOrder({
       symbol: pane.symbol,
       side,
-      type: 'market',
-      stopLoss: sl,
-      takeProfit: tp,
-      riskMode: 'percent',
-      riskValue: 1,
+      type: orderType,
+      entryPrice: rounded,
+      stopLoss: null,
+      takeProfit: null,
+      lots: quickLots,
       timeframe: pane.timeframe,
-      tag: 'One-Click Chart Order',
+      tag: 'Chart Price Order',
     });
+    setAxisMenu(null);
+    setContextMenu(null);
   };
 
   // TradingView Bottom-Bar Quick Date Range Presets (1D, 5D, 1M, 3M, 6M, YTD, 1Y, 3Y, All)
@@ -2794,7 +2870,51 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     window.addEventListener('pointerup', endMove);
   };
 
-  // Open positions & pending orders for this symbol
+  // Interactive draggable pending order line handler
+  const startDraggingPendingOrder = (e: React.PointerEvent, ord: PendingOrder) => {
+    e.stopPropagation();
+    const startMove = (ev: PointerEvent) => {
+      const canvas = overlayCanvasRef.current;
+      const series = mainSeriesRef.current;
+      if (!canvas || !series) return;
+      const rect = canvas.getBoundingClientRect();
+      const y = ev.clientY - rect.top;
+      const price = series.coordinateToPrice(y);
+      if (price != null && Number.isFinite(price)) {
+        modifyPendingOrder(ord.id, { entryPrice: Number(price.toFixed(decimals)) });
+      }
+    };
+    const endMove = () => {
+      window.removeEventListener('pointermove', startMove);
+      window.removeEventListener('pointerup', endMove);
+    };
+    window.addEventListener('pointermove', startMove);
+    window.addEventListener('pointerup', endMove);
+  };
+
+  // Interactive draggable price alert line handler
+  const startDraggingAlertLine = (e: React.PointerEvent, alert: PriceAlert) => {
+    e.stopPropagation();
+    const startMove = (ev: PointerEvent) => {
+      const canvas = overlayCanvasRef.current;
+      const series = mainSeriesRef.current;
+      if (!canvas || !series) return;
+      const rect = canvas.getBoundingClientRect();
+      const y = ev.clientY - rect.top;
+      const price = series.coordinateToPrice(y);
+      if (price != null && Number.isFinite(price)) {
+        updateAlert(alert.id, { price: Number(price.toFixed(decimals)), active: true });
+      }
+    };
+    const endMove = () => {
+      window.removeEventListener('pointermove', startMove);
+      window.removeEventListener('pointerup', endMove);
+    };
+    window.addEventListener('pointermove', startMove);
+    window.addEventListener('pointerup', endMove);
+  };
+
+  // Open positions, pending orders & active alerts for this symbol
   const symbolPositions = useMemo(
     () => (hidePositions ? [] : positions.filter((p) => p.symbol === pane.symbol)),
     [positions, pane.symbol, hidePositions]
@@ -2803,13 +2923,26 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     () => (hidePositions ? [] : pendingOrders.filter((o) => o.symbol === pane.symbol)),
     [pendingOrders, pane.symbol, hidePositions]
   );
-  hasPositionOverlaysRef.current = symbolPositions.length > 0 || symbolPending.length > 0;
+  const symbolAlerts = useMemo(
+    () => alerts.filter((a) => a.symbol === pane.symbol && a.active),
+    [alerts, pane.symbol]
+  );
+  hasPositionOverlaysRef.current =
+    symbolPositions.length > 0 || symbolPending.length > 0 || symbolAlerts.length > 0;
 
-  // Legend display candle (hovered or latest)
+  // Legend display candle (hovered or latest) — TradingView change compares vs prior bar's close
   const legendCandle = hoveredCandle ?? lastCandle;
-  const legendChange = legendCandle && prevCandle ? legendCandle.close - legendCandle.open : 0;
-  const legendChangePct = legendCandle && legendCandle.open ? (legendChange / legendCandle.open) * 100 : 0;
-  const isBullBar = legendChange >= 0;
+  const legendPrevCandle = useMemo(() => {
+    if (!legendCandle || displayCandles.length < 2) return prevCandle;
+    if (legendCandle === lastCandle) return prevCandle;
+    const idx = findCandleIndexByTime(displayCandles, legendCandle.time);
+    return idx > 0 ? displayCandles[idx - 1] : legendCandle;
+  }, [legendCandle, lastCandle, prevCandle, displayCandles]);
+  const legendBaseClose = legendPrevCandle?.close ?? legendCandle?.open ?? 0;
+  const legendChange = legendCandle ? legendCandle.close - legendBaseClose : 0;
+  const legendChangePct = legendBaseClose > 0 ? (legendChange / legendBaseClose) * 100 : 0;
+  const isBullBar = legendCandle ? legendCandle.close >= legendCandle.open : true;
+  const isLegendChangeUp = legendChange >= 0;
 
   const cursorClass = replayPickingBar
     ? 'cursor-col-resize'
@@ -2865,7 +2998,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             }
           }
         }
-        setContextMenu({ x: e.clientX, y: e.clientY, drawingId: hitDrawingId });
+        setAxisMenu(null);
+        setQuickQtyOpen(false);
+        setContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          drawingId: hitDrawingId,
+          price: info?.point?.price ?? null,
+        });
       }}
       className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#0F0F0F] select-none-canvas ${
         isActive ? '' : 'opacity-95'
@@ -3063,11 +3203,21 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                     {formatPrice(legendCandle.close, pane.symbol, pane.invertJpyUsd)}
                   </span>
                 </span>
-                <span className={isBullBar ? 'text-[#089981]' : 'text-[#F23645]'}>
-                  {isBullBar ? '+' : ''}
-                  {legendChange.toFixed(decimals > 2 ? 4 : 2)} ({isBullBar ? '+' : ''}
+                <span className={isLegendChangeUp ? 'text-[#089981]' : 'text-[#F23645]'}>
+                  {isLegendChangeUp ? '+' : ''}
+                  {legendChange.toFixed(decimals > 2 ? Math.min(5, decimals) : 2)} ({isLegendChangeUp ? '+' : ''}
                   {legendChangePct.toFixed(2)}%)
                 </span>
+                {legendCandle.volume > 0 && (
+                  <span className="text-[#9598A1] hidden md:inline">
+                    Vol{' '}
+                    <span className={isBullBar ? 'text-[#089981]' : 'text-[#F23645]'}>
+                      {legendCandle.volume >= 1000
+                        ? `${(legendCandle.volume / 1000).toFixed(2)}K`
+                        : Number(legendCandle.volume.toFixed(2)).toLocaleString()}
+                    </span>
+                  </span>
+                )}
                 {countdownText && (
                   <span className="text-[#9598A1] ml-1 hidden lg:inline">{countdownText}</span>
                 )}
@@ -3075,41 +3225,180 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             )}
           </div>
 
-          {/* Row 2: TradingView 1-Click SELL / Spread / BUY Buttons */}
-          <div className="pointer-events-auto flex items-center gap-1.5 w-fit">
-            <button
-              type="button"
-              data-testid={`instant-sell-${pane.id}`}
-              onClick={() => handleInstantOrder('sell')}
-              title="Sell Market (1% risk · 20p SL / 40p TP)"
-              className="flex flex-col items-center justify-center min-w-[74px] sm:min-w-[82px] px-2.5 py-[3px] rounded bg-[#0F0F0F] hover:bg-[#F23645]/15 border border-[#F23645] text-[#F23645] transition-colors leading-[1.2]"
-            >
-              <span className="text-[13px] font-medium tabular-nums">
-                {formatPrice(bidPrice, pane.symbol, pane.invertJpyUsd)}
-              </span>
-              <span className="text-[10px] font-medium opacity-90">SELL</span>
-            </button>
+          {/* Row 2: TradingView 1-Click SELL | Qty & Spread | BUY Buttons */}
+          {(() => {
+            const bidSplit = splitTradingViewPrice(bidPrice, pane.symbol, pane.invertJpyUsd);
+            const askSplit = splitTradingViewPrice(askPrice, pane.symbol, pane.invertJpyUsd);
+            return (
+              <div className="pointer-events-auto relative flex items-center gap-1 w-fit">
+                <button
+                  type="button"
+                  data-testid={`instant-sell-${pane.id}`}
+                  onClick={() => handleInstantOrder('sell')}
+                  title={
+                    quickOrderMode === 'risk'
+                      ? 'Sell Market (Auto 1% risk · 20p SL / 40p TP)'
+                      : `Sell Market ${quickLots.toFixed(2)} lots`
+                  }
+                  className="group flex flex-col items-center justify-center min-w-[78px] sm:min-w-[88px] px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#F23645] border border-[#F23645] text-[#F23645] hover:text-white transition-colors leading-[1.15]"
+                >
+                  <span className="tabular-nums flex items-baseline">
+                    <span className="text-[11px] opacity-90">{bidSplit.prefix}</span>
+                    <span className="text-[14px] font-semibold">{bidSplit.big}</span>
+                    {bidSplit.sup && (
+                      <span className="text-[9.5px] -translate-y-0.5 ml-px">{bidSplit.sup}</span>
+                    )}
+                  </span>
+                  <span className="text-[9.5px] font-semibold tracking-wide opacity-90">SELL</span>
+                </button>
 
-            <span
-              title="Current spread (pips)"
-              className="text-[11px] tabular-nums text-[#9598A1] px-0.5 select-none"
-            >
-              {spreadPipsLabel}
-            </span>
+                {/* Center Quantity / Spread Pill (TradingView Instant Order Size) */}
+                <div className="relative flex flex-col items-center">
+                  <button
+                    type="button"
+                    data-testid={`instant-qty-${pane.id}`}
+                    onClick={() => setQuickQtyOpen((v) => !v)}
+                    title="Order quantity (click to change lots or switch to 1% Auto Risk)"
+                    className="h-[24px] min-w-[46px] px-1.5 rounded bg-[#1E1E1E]/95 hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[11px] font-medium tabular-nums text-[#F2F2F2] flex items-center justify-center gap-0.5 transition-colors"
+                  >
+                    <span>{quickOrderMode === 'risk' ? '1%' : quickLots.toFixed(2)}</span>
+                    <ChevronDown className="w-2.5 h-2.5 text-[#9598A1]" />
+                  </button>
+                  <span
+                    title="Live spread (pips)"
+                    className="text-[9.5px] tabular-nums text-[#9598A1] leading-none mt-0.5 select-none"
+                  >
+                    {spreadPipsLabel}
+                  </span>
 
-            <button
-              type="button"
-              data-testid={`instant-buy-${pane.id}`}
-              onClick={() => handleInstantOrder('buy')}
-              title="Buy Market (1% risk · 20p SL / 40p TP)"
-              className="flex flex-col items-center justify-center min-w-[74px] sm:min-w-[82px] px-2.5 py-[3px] rounded bg-[#0F0F0F] hover:bg-[#2962FF]/15 border border-[#2962FF] text-[#2962FF] transition-colors leading-[1.2]"
-            >
-              <span className="text-[13px] font-medium tabular-nums">
-                {formatPrice(askPrice, pane.symbol, pane.invertJpyUsd)}
-              </span>
-              <span className="text-[10px] font-medium opacity-90">BUY</span>
-            </button>
-          </div>
+                  {quickQtyOpen && (
+                    <div
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className="tv-menu absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-48 p-2.5 z-40 space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-[#9598A1]">
+                        <span>Quick Size</span>
+                        <div className="flex bg-[#0F0F0F] border border-[#2E2E2E] rounded p-0.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setQuickOrderMode('lots')}
+                            className={`px-1.5 py-0.5 rounded ${
+                              quickOrderMode === 'lots'
+                                ? 'bg-[#2962FF] text-white'
+                                : 'text-[#9598A1] hover:text-[#DBDBDB]'
+                            }`}
+                          >
+                            Lots
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickOrderMode('risk')}
+                            className={`px-1.5 py-0.5 rounded ${
+                              quickOrderMode === 'risk'
+                                ? 'bg-[#2962FF] text-white'
+                                : 'text-[#9598A1] hover:text-[#DBDBDB]'
+                            }`}
+                          >
+                            1% Auto
+                          </button>
+                        </div>
+                      </div>
+                      {quickOrderMode === 'lots' ? (
+                        <>
+                          <div className="flex items-center bg-[#0F0F0F] border border-[#2E2E2E] rounded overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setQuickOrderLots(pane.symbol, quickLots - spec.lotStep * 5)}
+                              className="px-2 py-1 text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E]"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <input
+                              type="number"
+                              min={spec.minLot}
+                              step={spec.lotStep}
+                              value={quickLots}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                if (Number.isFinite(v) && v > 0) setQuickOrderLots(pane.symbol, v);
+                              }}
+                              className="w-full bg-transparent text-center text-[12px] tabular-nums text-[#F2F2F2] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setQuickOrderLots(pane.symbol, quickLots + spec.lotStep * 5)}
+                              className="px-2 py-1 text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E]"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {[0.01, 0.05, 0.1, 0.25, 0.5, 1].map((v) => (
+                              <button
+                                key={v}
+                                type="button"
+                                onClick={() => {
+                                  setQuickOrderLots(pane.symbol, v);
+                                  setQuickQtyOpen(false);
+                                }}
+                                className={`py-0.5 rounded text-[11px] tabular-nums ${
+                                  Math.abs(quickLots - v) < 0.001
+                                    ? 'bg-[#2962FF] text-white'
+                                    : 'bg-[#0F0F0F] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                                }`}
+                              >
+                                {v}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-[11px] text-[#9598A1] leading-snug">
+                          Auto-sizes every 1-click order to <span className="text-[#DBDBDB]">1% risk</span> with 20p SL / 40p TP.
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickQtyOpen(false);
+                          openOrderTicketWithDraft({
+                            symbol: pane.symbol,
+                            side: 'buy',
+                            type: 'market',
+                            lots: quickLots,
+                          });
+                        }}
+                        className="w-full py-1 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[11px] text-[#DBDBDB]"
+                      >
+                        Open Order Panel…
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  data-testid={`instant-buy-${pane.id}`}
+                  onClick={() => handleInstantOrder('buy')}
+                  title={
+                    quickOrderMode === 'risk'
+                      ? 'Buy Market (Auto 1% risk · 20p SL / 40p TP)'
+                      : `Buy Market ${quickLots.toFixed(2)} lots`
+                  }
+                  className="group flex flex-col items-center justify-center min-w-[78px] sm:min-w-[88px] px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#2962FF] border border-[#2962FF] text-[#2962FF] hover:text-white transition-colors leading-[1.15]"
+                >
+                  <span className="tabular-nums flex items-baseline">
+                    <span className="text-[11px] opacity-90">{askSplit.prefix}</span>
+                    <span className="text-[14px] font-semibold">{askSplit.big}</span>
+                    {askSplit.sup && (
+                      <span className="text-[9.5px] -translate-y-0.5 ml-px">{askSplit.sup}</span>
+                    )}
+                  </span>
+                  <span className="text-[9.5px] font-semibold tracking-wide opacity-90">BUY</span>
+                </button>
+              </div>
+            );
+          })()}
 
           {/* Row 3: TradingView Indicator Legend Rows (hover actions, clean text) */}
           {!hideIndicators && indicators.length > 0 && (
@@ -3181,7 +3470,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           )}
         </div>
 
-      {/* Interactive On-Chart Position Lines (Draggable SL / TP + Live P&L + Inline BE / 25% / 50% / Rev / Close) */}
+      {/* Interactive On-Chart Position, Order & Alert Lines (TradingView Style: Drag TP/SL right off Position Pill!) */}
       {seriesApi && (
         <div className="pointer-events-none absolute inset-0 z-[7] overflow-hidden">
           {symbolPositions.map((pos) => {
@@ -3190,73 +3479,90 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             const tpY = pos.takeProfit != null ? seriesApi.priceToCoordinate(pos.takeProfit) : null;
             const { pnlUsd, rMultiple } = getPositionUnrealized(pos, currentPrice);
             const isWin = pnlUsd >= 0;
+            const sideColor = pos.side === 'buy' ? '#2962FF' : '#F23645';
+
+            const slProjected =
+              pos.stopLoss != null ? getPositionUnrealized(pos, pos.stopLoss).pnlUsd : null;
+            const tpProjected =
+              pos.takeProfit != null ? getPositionUnrealized(pos, pos.takeProfit).pnlUsd : null;
+            const slDistPips =
+              pos.stopLoss != null
+                ? Math.abs(priceToPips(pos.entryPrice - pos.stopLoss, pane.symbol))
+                : null;
+            const tpDistPips =
+              pos.takeProfit != null
+                ? Math.abs(priceToPips(pos.takeProfit - pos.entryPrice, pane.symbol))
+                : null;
 
             return (
               <React.Fragment key={pos.id}>
-                {/* Entry Price Line + Quick Controls */}
+                {/* Entry Price Line + TradingView Inline Controls (Qty | P&L | Drag TP | Drag SL | BE | Rev | Close) */}
                 {entryY != null && entryY > 12 && entryY < 1000 && (
                   <div
-                    style={{ transform: `translateY(${entryY - 11}px)` }}
+                    style={{ transform: `translateY(${entryY - 12}px)` }}
                     className="absolute left-0 right-16 flex items-center pointer-events-none"
                   >
                     <div
-                      className={`h-[1px] flex-1 ${
-                        pos.side === 'buy' ? 'bg-[#2962FF]' : 'bg-[#F23645]'
-                      }`}
+                      style={{ backgroundColor: sideColor }}
+                      className="h-[1px] flex-1 opacity-85"
                     />
-                    <div className="pointer-events-auto flex items-center bg-[#1E1E1E] border border-[#2962FF] rounded text-[10px] font-mono tabular-nums shadow-lg overflow-hidden mr-2">
+                    <div
+                      style={{ borderColor: sideColor }}
+                      className="pointer-events-auto flex items-center bg-[#131722] border rounded-[4px] text-[11px] tabular-nums shadow-lg overflow-hidden mr-2"
+                    >
                       <span
-                        className={`px-1.5 py-0.5 font-semibold text-white ${
-                          pos.side === 'buy' ? 'bg-[#2962FF]' : 'bg-[#F23645]'
-                        }`}
+                        style={{ backgroundColor: sideColor }}
+                        className="px-2 py-[2px] font-semibold text-white"
                       >
-                        {pos.side === 'buy' ? 'LONG' : 'SHORT'} {pos.lots}
+                        {pos.side === 'buy' ? 'BUY' : 'SELL'} {pos.lots.toFixed(2)}
                       </span>
                       <span
-                        className={`px-1.5 py-0.5 font-semibold ${
+                        className={`px-2 py-[2px] font-semibold ${
                           isWin ? 'text-[#089981]' : 'text-[#F23645]'
                         }`}
                       >
-                        {isWin ? '+' : ''}${pnlUsd.toFixed(2)} ({rMultiple >= 0 ? '+' : ''}{rMultiple}R)
+                        {isWin ? '+' : ''}${pnlUsd.toFixed(2)}
+                        {pos.stopLoss != null ? ` (${rMultiple >= 0 ? '+' : ''}${rMultiple}R)` : ''}
                       </span>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => startDraggingPositionLine(e, pos, 'takeProfit')}
+                        title="Drag vertically to set or move Take Profit"
+                        className="px-1.5 py-[2px] cursor-ns-resize text-[#089981] hover:bg-[#089981] hover:text-white border-l border-[#2E2E2E] font-medium transition-colors"
+                      >
+                        TP
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => startDraggingPositionLine(e, pos, 'stopLoss')}
+                        title="Drag vertically to set or move Stop Loss"
+                        className="px-1.5 py-[2px] cursor-ns-resize text-[#F23645] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E] font-medium transition-colors"
+                      >
+                        SL
+                      </button>
                       <button
                         type="button"
                         onClick={() => movePositionToBreakeven(pos.id)}
                         title="Move SL to Breakeven"
-                        className="px-1.5 py-0.5 text-[#DBDBDB] hover:bg-[#2E2E2E] border-l border-[#2E2E2E]"
+                        className="px-1.5 py-[2px] text-[#DBDBDB] hover:bg-[#2E2E2E] border-l border-[#2E2E2E]"
                       >
                         BE
                       </button>
                       <button
                         type="button"
-                        onClick={() => closePosition(pos.id, 0.25)}
-                        title="Close 25% Partial"
-                        className="px-1.5 py-0.5 text-[#DBDBDB] hover:bg-[#2E2E2E] border-l border-[#2E2E2E]"
-                      >
-                        25%
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => closePosition(pos.id, 0.5)}
-                        title="Close 50% Partial"
-                        className="px-1.5 py-0.5 text-[#DBDBDB] hover:bg-[#2E2E2E] border-l border-[#2E2E2E]"
-                      >
-                        50%
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => reversePosition(pos.id)}
                         title="Reverse Position"
-                        className="px-1.5 py-0.5 text-[#DBDBDB] hover:bg-[#2E2E2E] border-l border-[#2E2E2E]"
+                        aria-label="Reverse position"
+                        className="px-1.5 py-[2px] text-[#DBDBDB] hover:bg-[#2E2E2E] border-l border-[#2E2E2E] flex items-center"
                       >
-                        Rev
+                        <ArrowLeftRight className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
                         onClick={() => closePosition(pos.id, 1)}
-                        title="Close Full Position"
+                        title="Close Position"
                         aria-label="Close position"
-                        className="px-1.5 py-0.5 text-[#F23645] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E]"
+                        className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E] font-semibold"
                       >
                         ×
                       </button>
@@ -3264,65 +3570,274 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   </div>
                 )}
 
-                {/* Draggable Stop Loss Line */}
+                {/* Draggable Stop Loss Line with Live Projected $ Loss & Remove Button */}
                 {slY != null && slY > 8 && slY < 1000 && (
                   <div
-                    style={{ transform: `translateY(${slY - 9}px)` }}
+                    style={{ transform: `translateY(${slY - 10}px)` }}
                     className="absolute left-0 right-16 flex items-center pointer-events-none"
                   >
                     <div className="h-[1px] flex-1 border-t border-dashed border-[#F23645]" />
-                    <button
-                      type="button"
-                      onPointerDown={(e) => startDraggingPositionLine(e, pos, 'stopLoss')}
-                      title="Drag to adjust Stop Loss"
-                      className="pointer-events-auto cursor-ns-resize px-1.5 py-0.5 bg-[#F23645] text-white text-[10px] font-mono font-semibold rounded mr-2"
-                    >
-                      SL {formatPrice(pos.stopLoss!, pane.symbol, pane.invertJpyUsd)}
-                    </button>
+                    <div className="pointer-events-auto flex items-center bg-[#131722] border border-[#F23645] rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2">
+                      <button
+                        type="button"
+                        onPointerDown={(e) => startDraggingPositionLine(e, pos, 'stopLoss')}
+                        title="Drag vertically to adjust Stop Loss"
+                        className="cursor-ns-resize flex items-center gap-1.5 px-2 py-[2px] bg-[#F23645] text-white font-semibold"
+                      >
+                        <span>SL</span>
+                        <span>{formatPrice(pos.stopLoss!, pane.symbol, pane.invertJpyUsd)}</span>
+                      </button>
+                      {slProjected != null && (
+                        <span className="px-1.5 py-[2px] text-[#F23645] font-medium">
+                          {slProjected >= 0 ? '+' : ''}${slProjected.toFixed(2)}
+                          {slDistPips != null ? ` (${slDistPips.toFixed(1)}p)` : ''}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => modifyPositionLevels(pos.id, { stopLoss: null })}
+                        title="Remove Stop Loss"
+                        aria-label="Remove Stop Loss"
+                        className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E]"
+                      >
+                        ×
+                      </button>
+                    </div>
                   </div>
                 )}
 
-                {/* Draggable Take Profit Line */}
+                {/* Draggable Take Profit Line with Live Projected $ Profit & Remove Button */}
                 {tpY != null && tpY > 8 && tpY < 1000 && (
                   <div
-                    style={{ transform: `translateY(${tpY - 9}px)` }}
+                    style={{ transform: `translateY(${tpY - 10}px)` }}
                     className="absolute left-0 right-16 flex items-center pointer-events-none"
                   >
                     <div className="h-[1px] flex-1 border-t border-dashed border-[#089981]" />
-                    <button
-                      type="button"
-                      onPointerDown={(e) => startDraggingPositionLine(e, pos, 'takeProfit')}
-                      title="Drag to adjust Take Profit"
-                      className="pointer-events-auto cursor-ns-resize px-1.5 py-0.5 bg-[#089981] text-white text-[10px] font-mono font-semibold rounded mr-2"
-                    >
-                      TP {formatPrice(pos.takeProfit!, pane.symbol, pane.invertJpyUsd)}
-                    </button>
+                    <div className="pointer-events-auto flex items-center bg-[#131722] border border-[#089981] rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2">
+                      <button
+                        type="button"
+                        onPointerDown={(e) => startDraggingPositionLine(e, pos, 'takeProfit')}
+                        title="Drag vertically to adjust Take Profit"
+                        className="cursor-ns-resize flex items-center gap-1.5 px-2 py-[2px] bg-[#089981] text-white font-semibold"
+                      >
+                        <span>TP</span>
+                        <span>{formatPrice(pos.takeProfit!, pane.symbol, pane.invertJpyUsd)}</span>
+                      </button>
+                      {tpProjected != null && (
+                        <span className="px-1.5 py-[2px] text-[#089981] font-medium">
+                          {tpProjected >= 0 ? '+' : ''}${tpProjected.toFixed(2)}
+                          {tpDistPips != null ? ` (${tpDistPips.toFixed(1)}p)` : ''}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => modifyPositionLevels(pos.id, { takeProfit: null })}
+                        title="Remove Take Profit"
+                        aria-label="Remove Take Profit"
+                        className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#089981] hover:text-white border-l border-[#2E2E2E]"
+                      >
+                        ×
+                      </button>
+                    </div>
                   </div>
                 )}
               </React.Fragment>
             );
           })}
 
-          {/* Pending Orders Lines */}
+          {/* Draggable Pending Limit / Stop Order Lines with Inline Cancel */}
           {symbolPending.map((ord) => {
             const y = seriesApi.priceToCoordinate(ord.entryPrice);
             if (y == null || y < 8 || y > 1000) return null;
+            const ordColor = ord.side === 'buy' ? '#2962FF' : '#F23645';
             return (
               <div
                 key={ord.id}
-                style={{ transform: `translateY(${y - 9}px)` }}
+                style={{ transform: `translateY(${y - 10}px)` }}
                 className="absolute left-0 right-16 flex items-center pointer-events-none"
               >
-                <div className="h-[1px] flex-1 border-t border-dashed border-[#FBC02D]" />
-                <span className="px-1.5 py-0.5 bg-[#1E1E1E] border border-[#FBC02D] text-[#FBC02D] text-[10px] font-mono rounded mr-2">
-                  {ord.side.toUpperCase()} {ord.type.toUpperCase()} {ord.lots} @{' '}
-                  {formatPrice(ord.entryPrice, pane.symbol, pane.invertJpyUsd)}
-                </span>
+                <div
+                  style={{ borderColor: ordColor }}
+                  className="h-[1px] flex-1 border-t border-dashed opacity-85"
+                />
+                <div
+                  style={{ borderColor: ordColor }}
+                  className="pointer-events-auto flex items-center bg-[#131722] border rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2"
+                >
+                  <button
+                    type="button"
+                    onPointerDown={(e) => startDraggingPendingOrder(e, ord)}
+                    title="Drag vertically to move order trigger price"
+                    className="cursor-ns-resize flex items-center gap-1.5 px-2 py-[2px] text-[#F2F2F2] hover:bg-[#2E2E2E]"
+                  >
+                    <span
+                      style={{ color: ordColor }}
+                      className="font-semibold uppercase"
+                    >
+                      {ord.side} {ord.type}
+                    </span>
+                    <span className="font-medium">{ord.lots.toFixed(2)}</span>
+                    <span className="text-[#9598A1]">
+                      @ {formatPrice(ord.entryPrice, pane.symbol, pane.invertJpyUsd)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cancelPendingOrder(ord.id)}
+                    title="Cancel Order"
+                    aria-label="Cancel pending order"
+                    className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E]"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Draggable Price Alert Lines */}
+          {symbolAlerts.map((alrt) => {
+            const y = seriesApi.priceToCoordinate(alrt.price);
+            if (y == null || y < 8 || y > 1000) return null;
+            return (
+              <div
+                key={alrt.id}
+                style={{ transform: `translateY(${y - 10}px)` }}
+                className="absolute left-0 right-16 flex items-center pointer-events-none"
+              >
+                <div className="h-[1px] flex-1 border-t border-dotted border-[#F7A600]" />
+                <div className="pointer-events-auto flex items-center bg-[#131722] border border-[#F7A600] rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => startDraggingAlertLine(e, alrt)}
+                    title="Drag vertically to move Price Alert"
+                    className="cursor-ns-resize flex items-center gap-1 px-2 py-[2px] text-[#F7A600] hover:bg-[#F7A600]/15 font-medium"
+                  >
+                    <Bell className="w-3 h-3" />
+                    <span>{formatPrice(alrt.price, pane.symbol, pane.invertJpyUsd)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeAlert(alrt.id)}
+                    title="Delete Alert"
+                    aria-label="Delete alert"
+                    className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E]"
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             );
           })}
         </div>
       )}
+
+        {/* Signature TradingView Price-Scale Floating '+' Button + Quick Order/Alert Popover */}
+        {!isDrawingMode && !replayPickingBar && (axisHover || axisMenu) && (() => {
+          const anchor = axisMenu ?? axisHover!;
+          const isBelowMarket = anchor.price < currentPrice;
+          const axisWidth = Math.max(54, Math.round(chartApiRef.current?.priceScale('right').width() ?? 68));
+          return (
+            <>
+              <button
+                type="button"
+                data-testid={`price-axis-plus-${pane.id}`}
+                style={{ top: Math.max(24, anchor.y - 10), right: axisWidth + 4 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setContextMenu(null);
+                  setQuickQtyOpen(false);
+                  setAxisMenu((prev) => (prev ? null : { y: anchor.y, price: anchor.price }));
+                }}
+                title={`Quick order or alert @ ${formatPrice(anchor.price, pane.symbol, pane.invertJpyUsd)}`}
+                aria-label="Add order or alert at price"
+                className="absolute z-[9] w-5 h-5 rounded bg-[#2E2E2E] hover:bg-[#2962FF] border border-[#4A4A4A] hover:border-[#2962FF] text-[#F2F2F2] flex items-center justify-center shadow transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+              </button>
+
+              {axisMenu && (
+                <div
+                  onMouseDown={(e) => e.stopPropagation()}
+                  style={{
+                    top: Math.max(12, Math.min(axisMenu.y - 14, (containerRef.current?.clientHeight ?? 500) - 210)),
+                    right: axisWidth + 28,
+                  }}
+                  className="tv-menu absolute z-[35] w-60 text-[12.5px]"
+                >
+                  <div className="px-3.5 py-1.5 text-[11px] text-[#9598A1] border-b border-[#2E2E2E] tabular-nums flex items-center justify-between">
+                    <span>{displayTicker}</span>
+                    <span className="text-[#F2F2F2] font-medium">
+                      {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePlacePriceOrder('buy', isBelowMarket ? 'limit' : 'stop', axisMenu.price)
+                    }
+                    className="w-full flex items-center justify-between px-3.5 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <span>
+                      <span className="text-[#2962FF] font-medium">
+                        {isBelowMarket ? 'Buy Limit' : 'Buy Stop'}
+                      </span>{' '}
+                      {quickLots.toFixed(2)}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[#9598A1]">
+                      @ {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePlacePriceOrder('sell', isBelowMarket ? 'stop' : 'limit', axisMenu.price)
+                    }
+                    className="w-full flex items-center justify-between px-3.5 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <span>
+                      <span className="text-[#F23645] font-medium">
+                        {isBelowMarket ? 'Sell Stop' : 'Sell Limit'}
+                      </span>{' '}
+                      {quickLots.toFixed(2)}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[#9598A1]">
+                      @ {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
+                    </span>
+                  </button>
+                  <div className="border-t border-[#2E2E2E] my-1" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addAlert({ symbol: pane.symbol, price: axisMenu.price });
+                      setAxisMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-3.5 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <Bell className="w-3.5 h-3.5 text-[#F7A600]" />
+                    <span>Add Alert @ {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openOrderTicketWithDraft({
+                        symbol: pane.symbol,
+                        side: isBelowMarket ? 'buy' : 'sell',
+                        type: 'limit',
+                        entryPrice: Number(axisMenu.price.toFixed(decimals)),
+                        lots: quickLots,
+                      });
+                      setAxisMenu(null);
+                    }}
+                    className="w-full text-left px-3.5 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    Create New Order…
+                  </button>
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {/* Floating Jump-to-Latest Button (only appears when scrolled away into history) */}
         {isScrolledAway && (
@@ -3441,10 +3956,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           <div
             data-testid="chart-context-menu"
             style={{
-              left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 220)),
-              top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - (ctxDrawing ? 275 : 205))),
+              left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 264)),
+              top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - (ctxDrawing ? 275 : 315))),
             }}
-            className="tv-menu fixed z-50 w-52 text-[13px]"
+            className="tv-menu fixed z-50 w-64 text-[12.5px]"
           >
             {ctxDrawing ? (
               <>
@@ -3542,47 +4057,117 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   <span className="text-[10px] font-mono text-[#787B86]">Del</span>
                 </button>
               </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={resetChartView}
-                  className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
-                >
-                  Reset Chart View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    openGoToDate();
-                    setContextMenu(null);
-                  }}
-                  className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
-                >
-                  Go to Date (3Y Replay)...
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    useTradingStore.getState().setOrderPanelOpen(true);
-                    setContextMenu(null);
-                  }}
-                  className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
-                >
-                  Open Order Ticket
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    useTradingStore.getState().setActiveModal('settings');
-                    setContextMenu(null);
-                  }}
-                  className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
-                >
-                  Chart Settings...
-                </button>
-              </>
-            )}
+            ) : (() => {
+              const ctxPrice = contextMenu.price ?? currentPrice;
+              const isBelowMarket = ctxPrice < currentPrice;
+              const priceLabel = formatPrice(ctxPrice, pane.symbol, pane.invertJpyUsd);
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePlacePriceOrder('buy', isBelowMarket ? 'limit' : 'stop', ctxPrice)
+                    }
+                    className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <span>
+                      <span className="text-[#2962FF] font-medium">
+                        {isBelowMarket ? 'Buy Limit' : 'Buy Stop'}
+                      </span>{' '}
+                      {quickLots.toFixed(2)}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[#9598A1]">{priceLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePlacePriceOrder('sell', isBelowMarket ? 'stop' : 'limit', ctxPrice)
+                    }
+                    className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <span>
+                      <span className="text-[#F23645] font-medium">
+                        {isBelowMarket ? 'Sell Stop' : 'Sell Limit'}
+                      </span>{' '}
+                      {quickLots.toFixed(2)}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[#9598A1]">{priceLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openOrderTicketWithDraft({
+                        symbol: pane.symbol,
+                        side: isBelowMarket ? 'buy' : 'sell',
+                        type: 'limit',
+                        entryPrice: Number(ctxPrice.toFixed(decimals)),
+                        lots: quickLots,
+                      });
+                      setContextMenu(null);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    Create New Order…
+                  </button>
+                  <div className="border-t border-[#2E2E2E] my-1" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addAlert({ symbol: pane.symbol, price: ctxPrice });
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Bell className="w-3.5 h-3.5 text-[#F7A600]" />
+                      <span>Add Alert @ {priceLabel}</span>
+                    </span>
+                    <span className="text-[10px] text-[#787B86]">Alt+A</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(priceLabel).catch(() => {});
+                      showToast(`Copied price ${priceLabel}`);
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[#787B86]" />
+                    <span>Copy Price ({priceLabel})</span>
+                  </button>
+                  <div className="border-t border-[#2E2E2E] my-1" />
+                  <button
+                    type="button"
+                    onClick={resetChartView}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    Reset Chart View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openGoToDate();
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <span>Go to Date…</span>
+                    <span className="text-[10px] text-[#787B86]">Alt+G</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      useTradingStore.getState().setActiveModal('settings');
+                      setContextMenu(null);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    Chart Settings…
+                  </button>
+                </>
+              );
+            })()}
           </div>
         );
       })()}

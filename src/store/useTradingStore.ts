@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  AlertCondition,
   Candle,
   ChartPaneState,
   ChartSettings,
@@ -19,9 +20,11 @@ import {
   MagnetMode,
   MarketTick,
   OpenPosition,
+  OrderDraft,
   OrderSide,
   OrderType,
   PendingOrder,
+  PriceAlert,
   PriceScaleModeType,
   ReplayStepSize,
   ReplayedWindow,
@@ -212,6 +215,55 @@ const INITIAL_FRICTIONS: Record<SymbolId, InstrumentFriction> = {
   USDJPY: getDefaultFriction('USDJPY'),
 };
 
+const DEFAULT_QUICK_LOTS: Record<SymbolId, number> = {
+  'OANDA:XAUUSD': 0.1,
+  BTCUSD: 0.1,
+  USTEC: 0.1,
+  DE30: 0.1,
+  EURUSD: 0.1,
+  USDJPY: 0.1,
+};
+
+const ALERTS_STORAGE_KEY = 'quantreplay:alerts:v1';
+
+function loadSavedAlerts(): PriceAlert[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(ALERTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as PriceAlert[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAlertsToStorage(alerts: PriceAlert[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(alerts.slice(0, 100)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function didPriceCrossAlert(prevPrice: number, nextPrice: number, alert: PriceAlert): boolean {
+  if (!alert.active || !Number.isFinite(prevPrice) || !Number.isFinite(nextPrice)) return false;
+  if (prevPrice === nextPrice) return false;
+  if (alert.condition === 'crossing_up') {
+    return prevPrice < alert.price && nextPrice >= alert.price;
+  }
+  if (alert.condition === 'crossing_down') {
+    return prevPrice > alert.price && nextPrice <= alert.price;
+  }
+  return (
+    (prevPrice < alert.price && nextPrice >= alert.price) ||
+    (prevPrice > alert.price && nextPrice <= alert.price)
+  );
+}
+
+let orderDraftSeq = 1;
+
 function makeSessionId(): string {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -304,6 +356,10 @@ export interface TradingState {
   highlightedTradeId: string | null;
   frictions: Record<SymbolId, InstrumentFriction>;
   orderPanelOpen: boolean;
+  orderDraft: OrderDraft | null;
+  quickOrderLotsBySymbol: Record<SymbolId, number>;
+  quickOrderMode: 'lots' | 'risk';
+  alerts: PriceAlert[];
   checklistItems: ChecklistItem[];
   selectedChecklistIds: string[];
 
@@ -313,7 +369,7 @@ export interface TradingState {
 
   // UI Panels, Modals & Dialogs
   rightSidebarOpen: boolean;
-  rightSidebarTab: 'watchlist' | 'object_tree' | 'data_window';
+  rightSidebarTab: 'watchlist' | 'alerts' | 'object_tree' | 'data_window';
   bottomDrawerOpen: boolean;
   bottomDrawerTab: 'positions' | 'journal' | 'analytics' | 'runs' | 'strategy';
   bottomDrawerHeight: number;
@@ -441,6 +497,25 @@ export interface TradingState {
   reversePosition: (positionId: string) => void;
   flattenAllPositions: () => void;
   cancelPendingOrder: (orderId: string) => void;
+  modifyPendingOrder: (
+    orderId: string,
+    patch: { entryPrice?: number; stopLoss?: number | null; takeProfit?: number | null; lots?: number }
+  ) => void;
+  setQuickOrderLots: (symbol: SymbolId, lots: number) => void;
+  setQuickOrderMode: (mode: 'lots' | 'risk') => void;
+  openOrderTicketWithDraft: (draft: Omit<OrderDraft, 'seq'>) => void;
+  addAlert: (params: {
+    symbol: SymbolId;
+    price: number;
+    condition?: AlertCondition;
+    message?: string;
+  }) => void;
+  updateAlert: (
+    id: string,
+    patch: Partial<Pick<PriceAlert, 'price' | 'condition' | 'message' | 'active'>>
+  ) => void;
+  removeAlert: (id: string) => void;
+  clearTriggeredAlerts: () => void;
   updateTradeJournal: (
     tradeId: string,
     patch: Partial<
@@ -458,7 +533,7 @@ export interface TradingState {
 
   // UI controls
   setRightSidebarOpen: (open: boolean) => void;
-  setRightSidebarTab: (tab: 'watchlist' | 'object_tree' | 'data_window') => void;
+  setRightSidebarTab: (tab: 'watchlist' | 'alerts' | 'object_tree' | 'data_window') => void;
   setBottomDrawerOpen: (open: boolean) => void;
   setBottomDrawerTab: (tab: 'positions' | 'journal' | 'analytics' | 'runs' | 'strategy') => void;
   setBottomDrawerHeight: (h: number) => void;
@@ -673,6 +748,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   highlightedTradeId: null,
   frictions: INITIAL_MERGED_FRICTIONS,
   orderPanelOpen: INITIAL_LOCAL_WORKSPACE?.orderPanelOpen ?? false,
+  orderDraft: null,
+  quickOrderLotsBySymbol: { ...DEFAULT_QUICK_LOTS },
+  quickOrderMode: 'lots',
+  alerts: loadSavedAlerts(),
   checklistItems:
     INITIAL_LOCAL_BACKUP?.checklistItems && INITIAL_LOCAL_BACKUP.checklistItems.length > 0
       ? INITIAL_LOCAL_BACKUP.checklistItems
@@ -970,9 +1049,18 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   applyLiveTicks: (ticks) => {
     if (!ticks || ticks.length === 0) return;
+    let liveToast: string | null = null;
+    let brokerMutated = false;
+    let alertsMutated = false;
+
     set((state) => {
       let nextLiveTicks = state.liveTicks;
       let nextActivePrices = state.activePrices;
+      let nextPositions = state.positions;
+      let nextPending = state.pendingOrders;
+      let nextClosed = state.closedTrades;
+      let nextBalance = state.balance;
+      let nextAlerts = state.alerts;
       let changedTicks = false;
       let changedPrices = false;
 
@@ -980,6 +1068,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         if (!tick || !tick.symbol || !Number.isFinite(tick.price)) continue;
         const prevTick = nextLiveTicks[tick.symbol];
         const prevPriceObj = nextActivePrices[tick.symbol];
+        const prevPrice = prevPriceObj?.price ?? prevTick?.price ?? tick.price;
         const prevClose =
           Number.isFinite(tick.prevClose) && tick.prevClose > 0
             ? tick.prevClose
@@ -1044,15 +1133,92 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               prevClose,
             };
           }
+
+          // Live paper-trading execution: fill Limit/Stop orders & evaluate SL/TP in real time!
+          if (!state.replayActive) {
+            const hasSymPos = nextPositions.some((p) => p.symbol === tick.symbol);
+            const hasSymOrd = nextPending.some((o) => o.symbol === tick.symbol);
+            if (hasSymPos || hasSymOrd) {
+              const tickBar: Candle = {
+                time: barTime,
+                open: prevPrice,
+                high: Math.max(prevPrice, tick.price),
+                low: Math.min(prevPrice, tick.price),
+                close: tick.price,
+                volume: 0,
+              };
+              const prevPendingCount = nextPending.length;
+              const proc = processBarForBroker({
+                bar: tickBar,
+                symbol: tick.symbol,
+                positions: nextPositions,
+                pendingOrders: nextPending,
+                friction: state.frictions[tick.symbol],
+              });
+              const filledCount = Math.max(0, prevPendingCount - proc.pendingOrders.length);
+              if (filledCount > 0 || proc.newlyClosed.length > 0) {
+                nextPositions = proc.positions;
+                nextPending = proc.pendingOrders;
+                if (proc.newlyClosed.length > 0) {
+                  nextClosed = [...proc.newlyClosed, ...nextClosed];
+                  for (const ct of proc.newlyClosed) {
+                    nextBalance = Number((nextBalance + ct.pnlUsd).toFixed(2));
+                  }
+                  const lastCt = proc.newlyClosed[0];
+                  liveToast = `${lastCt.exitReason === 'tp' ? 'Take Profit' : 'Stop Loss'} hit on ${INSTRUMENTS[tick.symbol].ticker} (${lastCt.pnlUsd >= 0 ? '+' : ''}$${lastCt.pnlUsd.toFixed(2)})`;
+                } else if (filledCount > 0) {
+                  liveToast = `Order filled on ${INSTRUMENTS[tick.symbol].ticker} @ ${tick.price}`;
+                }
+                brokerMutated = true;
+              }
+            }
+
+            // Live Price Alerts evaluation
+            if (nextAlerts.some((a) => a.active && a.symbol === tick.symbol)) {
+              const nowMs = Date.now();
+              let hitAny = false;
+              const updatedAlerts = nextAlerts.map((a) => {
+                if (a.symbol === tick.symbol && didPriceCrossAlert(prevPrice, tick.price, a)) {
+                  hitAny = true;
+                  liveToast = `Alert triggered: ${INSTRUMENTS[a.symbol].ticker} @ ${a.price}${a.message ? ` — ${a.message}` : ''}`;
+                  return { ...a, active: false, triggeredAt: nowMs };
+                }
+                return a;
+              });
+              if (hitAny) {
+                nextAlerts = updatedAlerts;
+                alertsMutated = true;
+              }
+            }
+          }
         }
       }
 
-      if (!changedTicks && !changedPrices) return state;
+      if (!changedTicks && !changedPrices && !brokerMutated && !alertsMutated) return state;
       return {
         ...(changedTicks ? { liveTicks: nextLiveTicks } : {}),
         ...(changedPrices ? { activePrices: nextActivePrices } : {}),
+        ...(brokerMutated
+          ? {
+              positions: nextPositions,
+              pendingOrders: nextPending,
+              closedTrades: nextClosed,
+              balance: nextBalance,
+            }
+          : {}),
+        ...(alertsMutated ? { alerts: nextAlerts } : {}),
       };
     });
+
+    if (brokerMutated) {
+      persistBrokerState(get());
+    }
+    if (alertsMutated) {
+      saveAlertsToStorage(get().alerts);
+    }
+    if (liveToast) {
+      get().showToast(liveToast);
+    }
   },
 
   setCustomDataset: (symbol, candles) => {
@@ -2366,6 +2532,77 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       pendingOrders: state.pendingOrders.filter((o) => o.id !== orderId),
     }));
     persistBrokerState(get());
+    get().showToast('Pending order canceled');
+  },
+
+  modifyPendingOrder: (orderId, patch) => {
+    set((state) => ({
+      pendingOrders: state.pendingOrders.map((o) => (o.id === orderId ? { ...o, ...patch } : o)),
+    }));
+    persistBrokerState(get());
+  },
+
+  setQuickOrderLots: (symbol, lots) => {
+    const spec = INSTRUMENTS[symbol];
+    const clean = Math.max(spec.minLot, Math.min(1000, Number(lots.toFixed(2))));
+    set((state) => ({
+      quickOrderLotsBySymbol: { ...state.quickOrderLotsBySymbol, [symbol]: clean },
+    }));
+  },
+
+  setQuickOrderMode: (quickOrderMode) => set({ quickOrderMode }),
+
+  openOrderTicketWithDraft: (draft) =>
+    set({
+      orderDraft: { ...draft, seq: ++orderDraftSeq },
+      orderPanelOpen: true,
+    }),
+
+  addAlert: ({ symbol, price, condition = 'crossing', message = '' }) => {
+    const spec = INSTRUMENTS[symbol];
+    const rounded = Number(price.toFixed(spec.decimals));
+    const alert: PriceAlert = {
+      id: `alrt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      symbol,
+      price: rounded,
+      condition,
+      message: message.trim() || `${spec.ticker} crossing ${rounded.toFixed(spec.decimals)}`,
+      active: true,
+      triggeredAt: null,
+      createdAt: Date.now(),
+    };
+    set((state) => ({ alerts: [alert, ...state.alerts] }));
+    saveAlertsToStorage(get().alerts);
+    get().showToast(`Alert created: ${spec.ticker} @ ${rounded.toFixed(spec.decimals)}`);
+  },
+
+  updateAlert: (id, patch) => {
+    set((state) => ({
+      alerts: state.alerts.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              ...patch,
+              ...(patch.active === true ? { triggeredAt: null } : {}),
+            }
+          : a
+      ),
+    }));
+    saveAlertsToStorage(get().alerts);
+  },
+
+  removeAlert: (id) => {
+    set((state) => ({
+      alerts: state.alerts.filter((a) => a.id !== id),
+    }));
+    saveAlertsToStorage(get().alerts);
+  },
+
+  clearTriggeredAlerts: () => {
+    set((state) => ({
+      alerts: state.alerts.filter((a) => a.active),
+    }));
+    saveAlertsToStorage(get().alerts);
   },
 
   updateTradeJournal: (tradeId, patch) => {

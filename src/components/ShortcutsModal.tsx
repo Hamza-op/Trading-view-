@@ -15,11 +15,12 @@ const SHORTCUT_GROUPS = [
     ],
   },
   {
-    title: 'Paper Trading',
+    title: 'Paper Trading & Alerts',
     items: [
-      { keys: ['Shift', 'B'], desc: 'Quick Buy Market order' },
-      { keys: ['Shift', 'S'], desc: 'Quick Sell Market order' },
-      { keys: ['Shift', 'O'], desc: 'Toggle Order Ticket panel' },
+      { keys: ['B'], desc: 'Quick Buy Market order' },
+      { keys: ['S'], desc: 'Quick Sell Market order' },
+      { keys: ['Shift', 'O'], desc: 'Toggle Order Panel' },
+      { keys: ['Alt', 'A'], desc: 'Open Price Alerts' },
     ],
   },
   {

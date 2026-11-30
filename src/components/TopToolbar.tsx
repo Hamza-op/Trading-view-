@@ -1,7 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Activity,
+  AreaChart,
   ArrowLeftRight,
+  BarChart2,
+  Bell,
   Calendar,
   Camera,
   CandlestickChart,
@@ -19,6 +22,7 @@ import {
   Search,
   Settings,
   Star,
+  TrendingUp,
   Undo2,
 } from 'lucide-react';
 import { ChartType, LayoutMode, Timeframe } from '../data/types';
@@ -108,7 +112,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const setLayoutMode = useTradingStore((s) => s.setLayoutMode);
   const toggleSyncFlag = useTradingStore((s) => s.toggleSyncFlag);
   const setRightSidebarOpen = useTradingStore((s) => s.setRightSidebarOpen);
+  const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
   const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
+  const activeAlertsCount = useTradingStore((s) => s.alerts.filter((a) => a.active).length);
   const showToast = useTradingStore((s) => s.showToast);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
@@ -298,7 +304,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
             aria-label="Chart Type"
             className={`tv-btn tv-btn-icon ${openMenu === 'chartType' ? 'bg-[#2E2E2E]' : ''}`}
           >
-            <CandlestickChart {...ICON} />
+            {activePane.chartType === 'bars' ? (
+              <BarChart2 {...ICON} />
+            ) : activePane.chartType === 'line' || activePane.chartType === 'baseline' ? (
+              <TrendingUp {...ICON} />
+            ) : activePane.chartType === 'area' ? (
+              <AreaChart {...ICON} />
+            ) : (
+              <CandlestickChart {...ICON} />
+            )}
           </button>
 
           {openMenu === 'chartType' && (
@@ -334,6 +348,29 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
         >
           <Activity {...ICON} />
           <span className="hidden md:inline">Indicators</span>
+        </button>
+
+        <div className="tv-sep hidden sm:block" />
+
+        {/* Alert (TradingView Signature Button) */}
+        <button
+          type="button"
+          data-testid="toolbar-alert-btn"
+          onClick={() => {
+            setRightSidebarTab('alerts');
+            setRightSidebarOpen(true);
+          }}
+          title="Create or manage price alerts (Alt+A)"
+          aria-label="Price Alerts"
+          className="tv-btn shrink-0 relative"
+        >
+          <Bell className="w-[18px] h-[18px]" strokeWidth={1.5} />
+          <span className="hidden lg:inline">Alert</span>
+          {activeAlertsCount > 0 && (
+            <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#F7A600] text-[#0F0F0F] text-[10px] font-semibold tabular-nums flex items-center justify-center leading-none">
+              {activeAlertsCount}
+            </span>
+          )}
         </button>
 
         <div className="tv-sep hidden sm:block" />

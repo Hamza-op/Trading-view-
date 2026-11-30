@@ -52,7 +52,7 @@ export interface PersistedWorkspaceSnapshot {
   frictions: Record<SymbolId, InstrumentFriction>;
   selectedChecklistIds: string[];
   rightSidebarOpen: boolean;
-  rightSidebarTab: 'watchlist' | 'object_tree' | 'data_window';
+  rightSidebarTab: 'watchlist' | 'alerts' | 'object_tree' | 'data_window';
   bottomDrawerOpen: boolean;
   bottomDrawerTab: 'positions' | 'journal' | 'analytics' | 'runs' | 'strategy';
   bottomDrawerHeight: number;

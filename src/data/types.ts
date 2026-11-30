@@ -359,6 +359,30 @@ export interface PendingOrder {
   tag?: string;
 }
 
+export type AlertCondition = 'crossing' | 'crossing_up' | 'crossing_down';
+
+export interface PriceAlert {
+  id: string;
+  symbol: SymbolId;
+  price: number;
+  condition: AlertCondition;
+  message: string;
+  active: boolean;
+  triggeredAt: number | null;
+  createdAt: number;
+}
+
+export interface OrderDraft {
+  symbol: SymbolId;
+  side: OrderSide;
+  type: OrderType;
+  entryPrice?: number;
+  stopLoss?: number | null;
+  takeProfit?: number | null;
+  lots?: number;
+  seq: number;
+}
+
 export interface OpenPosition {
   id: string;
   symbol: SymbolId;

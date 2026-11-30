@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowUpDown,
   BarChart3,
+  Bell,
   BookOpen,
   Code2,
   Database,
@@ -22,6 +23,7 @@ export const RightToolRail: React.FC = () => {
   const bottomDrawerTab = useTradingStore((s) => s.bottomDrawerTab);
   const serverDatasets = useTradingStore((s) => s.serverDatasets);
   const positionsCount = useTradingStore((s) => s.positions.length + s.pendingOrders.length);
+  const activeAlertsCount = useTradingStore((s) => s.alerts.filter((a) => a.active).length);
   const savedRunsCount = useTradingStore((s) => s.savedRuns.length);
 
   const setRightSidebarOpen = useTradingStore((s) => s.setRightSidebarOpen);
@@ -33,7 +35,7 @@ export const RightToolRail: React.FC = () => {
 
   const syncedRealCount = Object.values(serverDatasets).filter((d) => (d?.barCount ?? 0) > 0).length;
 
-  const toggleRightTab = (tab: 'watchlist' | 'object_tree' | 'data_window') => {
+  const toggleRightTab = (tab: 'watchlist' | 'alerts' | 'object_tree' | 'data_window') => {
     if (rightSidebarOpen && rightSidebarTab === tab) {
       setRightSidebarOpen(false);
     } else {
@@ -74,6 +76,21 @@ export const RightToolRail: React.FC = () => {
         className={railBtn(rightSidebarOpen && rightSidebarTab === 'watchlist')}
       >
         <List {...iconProps} />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => toggleRightTab('alerts')}
+        title="Alerts (Alt+A)"
+        aria-label="Price alerts"
+        className={railBtn(rightSidebarOpen && rightSidebarTab === 'alerts')}
+      >
+        <Bell {...iconProps} />
+        {activeAlertsCount > 0 && (
+          <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#F7A600] text-[#0F0F0F] text-[9px] font-semibold tabular-nums flex items-center justify-center leading-none">
+            {activeAlertsCount}
+          </span>
+        )}
       </button>
 
       <button

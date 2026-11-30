@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Bell,
   ChevronDown,
   ChevronRight,
   Database,
@@ -12,14 +13,23 @@ import {
   Layers,
   List,
   Lock,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Settings,
   Trash2,
   Unlock,
   X,
 } from 'lucide-react';
-import { INSTRUMENT_LIST, INSTRUMENTS, formatPrice, getDisplayTicker } from '../data/instruments';
+import { AlertCondition } from '../data/types';
+import {
+  INSTRUMENT_LIST,
+  INSTRUMENTS,
+  formatPrice,
+  getDisplayTicker,
+  pipsToPrice,
+} from '../data/instruments';
 import { getChartCandles } from '../data/historicalGenerator';
 import { formatTimestampInTz } from '../chart/transforms';
 import { useTradingStore } from '../store/useTradingStore';
@@ -48,6 +58,9 @@ export const RightSidebar: React.FC = () => {
   const crosshair = useTradingStore((s) => s.crosshair);
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
   const frictions = useTradingStore((s) => s.frictions);
+  const alerts = useTradingStore((s) => s.alerts);
+  const liveTicks = useTradingStore((s) => s.liveTicks);
+  const quickOrderLotsBySymbol = useTradingStore((s) => s.quickOrderLotsBySymbol);
 
   const setRightSidebarOpen = useTradingStore((s) => s.setRightSidebarOpen);
   const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
@@ -60,6 +73,11 @@ export const RightSidebar: React.FC = () => {
   const reorderDrawing = useTradingStore((s) => s.reorderDrawing);
   const toggleIndicatorVisibility = useTradingStore((s) => s.toggleIndicatorVisibility);
   const removeIndicator = useTradingStore((s) => s.removeIndicator);
+  const addAlert = useTradingStore((s) => s.addAlert);
+  const updateAlert = useTradingStore((s) => s.updateAlert);
+  const removeAlert = useTradingStore((s) => s.removeAlert);
+  const clearTriggeredAlerts = useTradingStore((s) => s.clearTriggeredAlerts);
+  const openOrderTicketWithDraft = useTradingStore((s) => s.openOrderTicketWithDraft);
   const requestConfirm = useTradingStore((s) => s.requestConfirm);
   const showToast = useTradingStore((s) => s.showToast);
 
@@ -67,6 +85,9 @@ export const RightSidebar: React.FC = () => {
   const [renameDraft, setRenameDraft] = useState('');
   const [foldersCollapsed, setFoldersCollapsed] = useState<Record<string, boolean>>({});
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({});
+  const [alertPriceInput, setAlertPriceInput] = useState<string>('');
+  const [alertCond, setAlertCond] = useState<AlertCondition>('crossing');
+  const [alertMsg, setAlertMsg] = useState<string>('');
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const activeSpec = INSTRUMENTS[activePane.symbol];
@@ -189,7 +210,8 @@ export const RightSidebar: React.FC = () => {
       <div className="flex md:hidden items-center border-b border-[#2E2E2E] shrink-0 px-1">
         {(
           [
-            ['watchlist', 'Watchlist', List],
+            ['watchlist', 'List', List],
+            ['alerts', 'Alerts', Bell],
             ['object_tree', 'Objects', Layers],
             ['data_window', 'Data', Info],
           ] as const
@@ -439,6 +461,52 @@ export const RightSidebar: React.FC = () => {
                       <div className="mt-1.5">
                         <ProvenanceBadge symbol={activePane.symbol} />
                       </div>
+                      {/* Quick TradingView Sell / Buy Buttons in Symbol Details */}
+                      {(() => {
+                        const lt = liveTicks[activePane.symbol];
+                        const hs = pipsToPrice(frictions[activePane.symbol].spreadPips / 2, activePane.symbol);
+                        const bPx = !replayActive && lt?.bid != null ? lt.bid : activeRow.price - hs;
+                        const aPx = !replayActive && lt?.ask != null ? lt.ask : activeRow.price + hs;
+                        const qLots = quickOrderLotsBySymbol[activePane.symbol] ?? 0.1;
+                        return (
+                          <div className="grid grid-cols-2 gap-1.5 mt-2.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openOrderTicketWithDraft({
+                                  symbol: activePane.symbol,
+                                  side: 'sell',
+                                  type: 'market',
+                                  lots: qLots,
+                                })
+                              }
+                              className="py-1.5 px-2 rounded bg-[#F23645]/12 hover:bg-[#F23645] border border-[#F23645]/70 text-[#F23645] hover:text-white transition-colors text-left"
+                            >
+                              <div className="text-[10px] font-semibold leading-none">SELL</div>
+                              <div className="text-[12px] font-semibold tabular-nums mt-0.5">
+                                {formatPrice(bPx, activePane.symbol, activePane.invertJpyUsd)}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openOrderTicketWithDraft({
+                                  symbol: activePane.symbol,
+                                  side: 'buy',
+                                  type: 'market',
+                                  lots: qLots,
+                                })
+                              }
+                              className="py-1.5 px-2 rounded bg-[#2962FF]/12 hover:bg-[#2962FF] border border-[#2962FF]/70 text-[#2962FF] hover:text-white transition-colors text-right"
+                            >
+                              <div className="text-[10px] font-semibold leading-none">BUY</div>
+                              <div className="text-[12px] font-semibold tabular-nums mt-0.5">
+                                {formatPrice(aPx, activePane.symbol, activePane.invertJpyUsd)}
+                              </div>
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </>
                   ) : (
                     <div className="text-[13px] text-[#9598A1] py-1">
@@ -492,7 +560,168 @@ export const RightSidebar: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: OBJECT TREE */}
+      {/* TAB 2: PRICE ALERTS (TradingView Alerts Panel) */}
+      {tab === 'alerts' && (
+        <div className="flex-1 flex flex-col min-h-0">
+          <div className="h-[38px] px-3 flex items-center justify-between border-b border-[#2E2E2E] shrink-0">
+            <div className="flex items-center gap-1.5">
+              <Bell className="w-4 h-4 text-[#F7A600]" strokeWidth={1.6} />
+              <span className="text-[13.5px] font-semibold text-[#F2F2F2]">Alerts</span>
+              <span className="text-[11px] text-[#9598A1] tabular-nums">
+                ({alerts.filter((a) => a.active).length})
+              </span>
+            </div>
+            {alerts.some((a) => !a.active) && (
+              <button
+                type="button"
+                onClick={clearTriggeredAlerts}
+                className="text-[11px] text-[#9598A1] hover:text-[#F2F2F2]"
+              >
+                Clear log
+              </button>
+            )}
+          </div>
+
+          {/* Create Alert Form */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const targetPx = Number(alertPriceInput) || activeRow.price || activeSpec.basePrice;
+              if (!Number.isFinite(targetPx) || targetPx <= 0) return;
+              addAlert({
+                symbol: activePane.symbol,
+                price: targetPx,
+                condition: alertCond,
+                message: alertMsg,
+              });
+              setAlertMsg('');
+              setAlertPriceInput('');
+            }}
+            className="p-3 border-b border-[#2E2E2E] space-y-2 shrink-0 bg-[#131722]/40"
+          >
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-[#9598A1]">
+                Create alert on <strong className="text-[#DBDBDB]">{activeSpec.ticker}</strong>
+              </span>
+              {activeRow.price != null && (
+                <button
+                  type="button"
+                  onClick={() => setAlertPriceInput(activeRow.price!.toFixed(activeSpec.decimals))}
+                  className="text-[10.5px] text-[#60A5FA] hover:underline tabular-nums"
+                >
+                  Last: {formatPrice(activeRow.price, activePane.symbol)}
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                aria-label="Alert condition"
+                value={alertCond}
+                onChange={(e) => setAlertCond(e.target.value as AlertCondition)}
+                className="bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1.5 text-[11.5px] text-[#DBDBDB]"
+              >
+                <option value="crossing">Crossing</option>
+                <option value="crossing_up">Crossing Up</option>
+                <option value="crossing_down">Crossing Down</option>
+              </select>
+              <input
+                type="number"
+                step={activeSpec.tickSize}
+                value={alertPriceInput}
+                onChange={(e) => setAlertPriceInput(e.target.value)}
+                placeholder={
+                  activeRow.price != null
+                    ? activeRow.price.toFixed(activeSpec.decimals)
+                    : activeSpec.basePrice.toFixed(activeSpec.decimals)
+                }
+                className="bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] rounded px-2 py-1.5 text-[12px] tabular-nums text-[#F2F2F2] focus:outline-none"
+              />
+            </div>
+            <input
+              type="text"
+              value={alertMsg}
+              onChange={(e) => setAlertMsg(e.target.value)}
+              placeholder="Optional alert message…"
+              className="w-full bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] rounded px-2 py-1.5 text-[11.5px] text-[#DBDBDB] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="w-full py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[12px] font-medium transition-colors"
+            >
+              Create Alert
+            </button>
+          </form>
+
+          {/* Active & Triggered Alerts List */}
+          <div className="flex-1 overflow-y-auto divide-y divide-[#2E2E2E]/60">
+            {alerts.length === 0 ? (
+              <div className="px-4 py-8 text-center text-[12px] text-[#9598A1] space-y-1.5">
+                <Bell className="w-5 h-5 text-[#787B86] mx-auto" />
+                <div>No price alerts yet</div>
+                <div className="text-[11px] text-[#787B86]">
+                  Click the <strong>+</strong> button on the price scale or right-click the chart to add an alert.
+                </div>
+              </div>
+            ) : (
+              alerts.map((alrt) => {
+                const symSpec = INSTRUMENTS[alrt.symbol];
+                return (
+                  <div
+                    key={alrt.id}
+                    className="px-3 py-2.5 hover:bg-[#1E1E1E] transition-colors flex items-start justify-between gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPaneSymbol(activePane.id, alrt.symbol)}
+                      className="text-left min-w-0 flex-1"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            alrt.active ? 'bg-[#089981]' : 'bg-[#F7A600]'
+                          }`}
+                        />
+                        <span className="text-[12px] font-semibold text-[#F2F2F2]">
+                          {symSpec.ticker.replace('/', '')}
+                        </span>
+                        <span className="text-[11px] tabular-nums text-[#F7A600] font-medium">
+                          {formatPrice(alrt.price, alrt.symbol)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#9598A1] truncate mt-0.5">{alrt.message}</div>
+                      <div className="text-[10px] text-[#787B86] mt-0.5">
+                        {alrt.active
+                          ? `Active · ${alrt.condition.replace('_', ' ')}`
+                          : `Triggered ${alrt.triggeredAt ? new Date(alrt.triggeredAt).toLocaleTimeString() : ''}`}
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateAlert(alrt.id, { active: !alrt.active })}
+                        title={alrt.active ? 'Pause alert' : 'Restart alert'}
+                        className="p-1 rounded hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#F2F2F2]"
+                      >
+                        {alrt.active ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeAlert(alrt.id)}
+                        title="Delete alert"
+                        className="p-1 rounded hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#F23645]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: OBJECT TREE */}
       {tab === 'object_tree' && (
         <div className="flex-1 flex flex-col min-h-0">
           <div className="h-9 px-3 flex items-center justify-between border-b border-[#2E2E2E]/70 shrink-0">

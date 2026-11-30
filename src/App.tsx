@@ -218,6 +218,14 @@ export default function App() {
         return;
       }
 
+      // Price Alerts shortcut (Alt+A)
+      if (e.altKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        st.setRightSidebarTab('alerts');
+        st.setRightSidebarOpen(true);
+        return;
+      }
+
       // Delete selected drawing
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedDrawingId) {
         e.preventDefault();
@@ -256,24 +264,41 @@ export default function App() {
         }
         const spec = INSTRUMENTS[pane.symbol];
         const px = activeQuote.price;
-        const slDist = pipsToPrice(20, pane.symbol);
-        const tpDist = pipsToPrice(40, pane.symbol);
-        const sl = Number((side === 'buy' ? px - slDist : px + slDist).toFixed(spec.decimals));
-        const tp = Number((side === 'buy' ? px + tpDist : px - tpDist).toFixed(spec.decimals));
-        st.placeOrder({
-          symbol: pane.symbol,
-          side,
-          type: 'market',
-          entryPrice: px,
-          stopLoss: sl,
-          takeProfit: tp,
-          riskMode: 'percent',
-          riskValue: 1,
-          timeframe: pane.timeframe,
-          tag: 'Hotkey Entry',
-          entryScreenshot: captureActiveChart() ?? undefined,
-          checklist: st.selectedChecklistIds,
-        });
+        if (st.quickOrderMode === 'risk') {
+          const slDist = pipsToPrice(20, pane.symbol);
+          const tpDist = pipsToPrice(40, pane.symbol);
+          const sl = Number((side === 'buy' ? px - slDist : px + slDist).toFixed(spec.decimals));
+          const tp = Number((side === 'buy' ? px + tpDist : px - tpDist).toFixed(spec.decimals));
+          st.placeOrder({
+            symbol: pane.symbol,
+            side,
+            type: 'market',
+            entryPrice: px,
+            stopLoss: sl,
+            takeProfit: tp,
+            riskMode: 'percent',
+            riskValue: 1,
+            timeframe: pane.timeframe,
+            tag: 'Hotkey Entry',
+            entryScreenshot: captureActiveChart() ?? undefined,
+            checklist: st.selectedChecklistIds,
+          });
+        } else {
+          const lots = st.quickOrderLotsBySymbol[pane.symbol] ?? 0.1;
+          st.placeOrder({
+            symbol: pane.symbol,
+            side,
+            type: 'market',
+            entryPrice: px,
+            stopLoss: null,
+            takeProfit: null,
+            lots,
+            timeframe: pane.timeframe,
+            tag: 'Hotkey Entry',
+            entryScreenshot: captureActiveChart() ?? undefined,
+            checklist: st.selectedChecklistIds,
+          });
+        }
       }
     };
 

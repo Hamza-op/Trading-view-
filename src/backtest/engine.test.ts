@@ -257,3 +257,81 @@ test('indicators, FRVP, Anchored VWAP, Heikin Ashi, and Renko produce valid fini
   const lit = calcLITInducement(candles, 3);
   assert.ok(lit.length > 0, 'LIT should detect internal inducement (IDM) and Extreme POI');
 });
+
+test('splitTradingViewPrice formats FX, JPY, and Gold/Crypto prices into TradingView quote segments', async () => {
+  const { splitTradingViewPrice } = await import('../data/instruments');
+  assert.deepEqual(splitTradingViewPrice(1.09384, 'EURUSD'), { prefix: '1.09', big: '38', sup: '4' });
+  assert.deepEqual(splitTradingViewPrice(159.555, 'USDJPY'), { prefix: '159.', big: '55', sup: '5' });
+  assert.deepEqual(splitTradingViewPrice(3652.32, 'OANDA:XAUUSD'), { prefix: '3652.', big: '32', sup: '' });
+  assert.deepEqual(splitTradingViewPrice(59349.74, 'BTCUSD'), { prefix: '59349.', big: '74', sup: '' });
+});
+
+test('useTradingStore live applyLiveTicks fills pending orders, executes TP/SL, and triggers Price Alerts', async () => {
+  const { useTradingStore } = await import('../store/useTradingStore');
+  const st = useTradingStore.getState();
+  // Seed initial live price and clean state
+  st.updateActivePrice('EURUSD', 1.095, 1795800000, 1.094);
+  useTradingStore.setState({
+    replayActive: false,
+    positions: [],
+    pendingOrders: [],
+    closedTrades: [],
+    alerts: [],
+    balance: 10000,
+    startingBalance: 10000,
+  });
+
+  // Add alert @ 1.0945 and Buy Limit @ 1.0940 with TP 1.0960
+  useTradingStore.getState().addAlert({
+    symbol: 'EURUSD',
+    price: 1.0945,
+    condition: 'crossing_down',
+    message: 'Support test',
+  });
+  useTradingStore.getState().placeOrder({
+    symbol: 'EURUSD',
+    side: 'buy',
+    type: 'limit',
+    entryPrice: 1.094,
+    stopLoss: 1.092,
+    takeProfit: 1.096,
+    lots: 0.1,
+    timeframe: '15m',
+  });
+  assert.equal(useTradingStore.getState().pendingOrders.length, 1);
+  assert.equal(useTradingStore.getState().alerts.length, 1);
+  assert.equal(useTradingStore.getState().alerts[0].active, true);
+
+  // Live tick drops to 1.0938 -> triggers crossing_down alert @ 1.0945 AND fills Buy Limit @ 1.0940!
+  useTradingStore.getState().applyLiveTicks([
+    {
+      symbol: 'EURUSD',
+      price: 1.0938,
+      prevClose: 1.094,
+      candle: { time: 1795800060, open: 1.095, high: 1.095, low: 1.0938, close: 1.0938, volume: 10 },
+      isFinal: false,
+      source: 'tradingview',
+      updatedAt: Date.now(),
+    },
+  ]);
+  assert.equal(useTradingStore.getState().alerts[0].active, false, 'Alert must trigger on crossing_down');
+  assert.equal(useTradingStore.getState().pendingOrders.length, 0, 'Pending Buy Limit must fill live');
+  assert.equal(useTradingStore.getState().positions.length, 1, 'Filled limit must open live position');
+
+  // Live tick rallies to 1.0962 -> hits Take Profit @ 1.0960 and realizes profit!
+  useTradingStore.getState().applyLiveTicks([
+    {
+      symbol: 'EURUSD',
+      price: 1.0962,
+      prevClose: 1.094,
+      candle: { time: 1795800120, open: 1.0938, high: 1.0962, low: 1.0938, close: 1.0962, volume: 15 },
+      isFinal: false,
+      source: 'tradingview',
+      updatedAt: Date.now() + 1000,
+    },
+  ]);
+  assert.equal(useTradingStore.getState().positions.length, 0, 'Position must close when live TP hits');
+  assert.equal(useTradingStore.getState().closedTrades.length, 1);
+  assert.equal(useTradingStore.getState().closedTrades[0].exitReason, 'tp');
+  assert.ok(useTradingStore.getState().balance > 10000, 'Balance must increase after live TP hit');
+});

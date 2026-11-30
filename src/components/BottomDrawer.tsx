@@ -319,8 +319,12 @@ export const BottomDrawer: React.FC = () => {
   const saveStrategy = useTradingStore((s) => s.saveStrategy);
   const setActiveStrategyResult = useTradingStore((s) => s.setActiveStrategyResult);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
+  const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
+  const setPaneSymbol = useTradingStore((s) => s.setPaneSymbol);
   const requestConfirm = useTradingStore((s) => s.requestConfirm);
   const showToast = useTradingStore((s) => s.showToast);
+
+  const [tradeSubTab, setTradeSubTab] = useState<'positions' | 'orders' | 'history' | 'account'>('positions');
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
@@ -728,205 +732,360 @@ export const BottomDrawer: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 1: OPEN POSITIONS & PENDING ORDERS */}
-          {tab === 'positions' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-[#DBDBDB]">
-                  Open Positions ({positions.length})
-                </span>
-                <div className="flex items-center gap-2">
-                  {positions.length > 0 && (
+          {/* TAB 1: TRADINGVIEW PAPER TRADING PANEL (Positions / Orders / History / Account Summary) */}
+          {tab === 'positions' && (() => {
+            const realizedPnl = closedTrades.reduce((acc, t) => acc + t.pnlUsd, 0);
+            const totalReturnPct = startingBalance > 0 ? ((equity - startingBalance) / startingBalance) * 100 : 0;
+            return (
+              <div className="space-y-3">
+                {/* TradingView Paper Trading Sub-Tabs & Account Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#2E2E2E]">
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        ['positions', `Positions`, positions.length],
+                        ['orders', `Orders`, pendingOrders.length],
+                        ['history', `History`, closedTrades.length],
+                        ['account', `Account Summary`, 0],
+                      ] as const
+                    ).map(([subId, label, cnt]) => (
+                      <button
+                        key={subId}
+                        type="button"
+                        onClick={() => setTradeSubTab(subId)}
+                        className={`px-2.5 py-1 rounded text-[12px] font-medium transition-colors ${
+                          tradeSubTab === subId
+                            ? 'bg-[#2E2E2E] text-[#F2F2F2]'
+                            : 'text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#1E1E1E]'
+                        }`}
+                      >
+                        {label}
+                        {cnt > 0 && <span className="ml-1 text-[11px] tabular-nums text-[#9598A1]">{cnt}</span>}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOrderPanelOpen(true)}
+                      className="px-2.5 py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-medium transition-colors"
+                    >
+                      New Order
+                    </button>
+                    {(positions.length > 0 || pendingOrders.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          requestConfirm({
+                            title: 'Flatten All Positions?',
+                            message: `Close all ${positions.length} open position(s) and cancel ${pendingOrders.length} pending order(s)?`,
+                            confirmLabel: 'Flatten All',
+                            danger: true,
+                            onConfirm: () => flattenAllPositions(),
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-[#F23645]/15 text-[#F23645] hover:bg-[#F23645] hover:text-white text-[11px] font-medium transition-colors"
+                      >
+                        Flatten All
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
                         requestConfirm({
-                          title: 'Flatten All Positions?',
-                          message: `Close all ${positions.length} open position(s) and cancel pending orders?`,
-                          confirmLabel: 'Flatten All',
+                          title: 'Save Run & Reset Account?',
+                          message:
+                            closedTrades.length > 0
+                              ? `This archives your ${closedTrades.length} closed trade(s) to the Runs tab and resets balance to $${startingBalance.toLocaleString()}.`
+                              : `Reset account balance to $${startingBalance.toLocaleString()} and start a clean session?`,
+                          confirmLabel: closedTrades.length > 0 ? 'Save Run & Reset' : 'Reset Account',
                           danger: true,
-                          onConfirm: () => flattenAllPositions(),
+                          onConfirm: () => saveRunAndReset(),
                         })
                       }
-                      className="px-2 py-1 rounded bg-[#F23645]/15 text-[#F23645] hover:bg-[#F23645] hover:text-white text-[11px] font-medium"
+                      className="px-2 py-1 rounded bg-[#2E2E2E] text-[#DBDBDB] hover:bg-[#3D3D3D] text-[11px]"
                     >
-                      Flatten All
+                      Reset Account
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      requestConfirm({
-                        title: 'Save Run & Reset Account?',
-                        message:
-                          closedTrades.length > 0
-                            ? `This archives your ${closedTrades.length} closed trade(s) to the Runs tab and resets balance to $${startingBalance.toLocaleString()}.`
-                            : `Reset account balance to $${startingBalance.toLocaleString()} and start a clean session?`,
-                        confirmLabel: closedTrades.length > 0 ? 'Save Run & Reset' : 'Reset Account',
-                        danger: true,
-                        onConfirm: () => saveRunAndReset(),
-                      })
-                    }
-                    className="px-2 py-1 rounded bg-[#2E2E2E] text-[#DBDBDB] hover:bg-[#3D3D3D] text-[11px]"
-                  >
-                    Save Run &amp; Reset
-                  </button>
-                </div>
-              </div>
-
-              {positions.length === 0 ? (
-                <div className="py-5 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
-                  No open positions. Click <strong className="text-[#DBDBDB]">Trade</strong> in the top bar or press{' '}
-                  <kbd className="font-mono px-1 bg-[#2E2E2E] rounded">B</kbd> /{' '}
-                  <kbd className="font-mono px-1 bg-[#2E2E2E] rounded">S</kbd> to execute an order.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
-                    <thead>
-                      <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
-                        <th className="py-1.5 pr-3">Symbol</th>
-                        <th className="py-1.5 pr-3">Side</th>
-                        <th className="py-1.5 pr-3 text-right">Lots</th>
-                        <th className="py-1.5 pr-3 text-right">Entry</th>
-                        <th className="py-1.5 pr-3 text-right">Current</th>
-                        <th className="py-1.5 pr-3 text-right">SL</th>
-                        <th className="py-1.5 pr-3 text-right">TP</th>
-                        <th className="py-1.5 pr-3 text-right">Unrealized</th>
-                        <th className="py-1.5 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#2E2E2E]/60">
-                      {positions.map((pos) => {
-                        const px = activePrices[pos.symbol]?.price ?? pos.entryPrice;
-                        const { pnlUsd, rMultiple } = getPositionUnrealized(pos, px);
-                        return (
-                          <tr key={pos.id} className="hover:bg-[#2E2E2E]/30">
-                            <td className="py-1.5 pr-3 font-sans font-semibold text-[#DBDBDB]">
-                              {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[pos.symbol].ticker}
-                            </td>
-                            <td
-                              className={`py-1.5 pr-3 font-semibold uppercase ${
-                                pos.side === 'buy' ? 'text-[#089981]' : 'text-[#F23645]'
-                              }`}
-                            >
-                              {pos.side}
-                            </td>
-                            <td className="py-1.5 pr-3 text-right">{pos.lots.toFixed(2)}</td>
-                            <td className="py-1.5 pr-3 text-right">
-                              {formatPrice(pos.entryPrice, pos.symbol)}
-                            </td>
-                            <td className="py-1.5 pr-3 text-right">{formatPrice(px, pos.symbol)}</td>
-                            <td className="py-1.5 pr-3 text-right text-[#F23645]">
-                              {pos.stopLoss != null ? formatPrice(pos.stopLoss, pos.symbol) : '—'}
-                            </td>
-                            <td className="py-1.5 pr-3 text-right text-[#089981]">
-                              {pos.takeProfit != null ? formatPrice(pos.takeProfit, pos.symbol) : '—'}
-                            </td>
-                            <td
-                              className={`py-1.5 pr-3 text-right font-semibold ${
-                                pnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
-                              }`}
-                            >
-                              {pnlUsd >= 0 ? '+' : ''}${pnlUsd.toFixed(2)} ({rMultiple >= 0 ? '+' : ''}
-                              {rMultiple}R)
-                            </td>
-                            <td className="py-1.5 text-right space-x-1 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => movePositionToBreakeven(pos.id)}
-                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
-                              >
-                                BE
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => closePosition(pos.id, 0.25)}
-                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
-                              >
-                                25%
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => closePosition(pos.id, 0.5)}
-                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
-                              >
-                                50%
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => reversePosition(pos.id)}
-                                className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
-                              >
-                                Rev
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => closePosition(pos.id, 1)}
-                                className="px-1.5 py-0.5 rounded bg-[#F23645]/20 text-[#F23645] hover:bg-[#F23645] hover:text-white"
-                              >
-                                Close
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {pendingOrders.length > 0 && (
-                <div className="pt-2">
-                  <div className="font-semibold text-[#DBDBDB] mb-1.5">
-                    Pending Orders ({pendingOrders.length})
                   </div>
-                  <table className="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
-                    <thead>
-                      <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
-                        <th className="py-1">Symbol</th>
-                        <th className="py-1">Type</th>
-                        <th className="py-1 text-right">Lots</th>
-                        <th className="py-1 text-right">Trigger</th>
-                        <th className="py-1 text-right">SL</th>
-                        <th className="py-1 text-right">TP</th>
-                        <th className="py-1 text-right">Cancel</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#2E2E2E]/60">
-                      {pendingOrders.map((o) => (
-                        <tr key={o.id}>
-                          <td className="py-1.5 font-sans text-[#DBDBDB]">
-                            {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[o.symbol].ticker}
-                          </td>
-                          <td className="py-1.5 uppercase text-[#FBC02D]">
-                            {o.side} {o.type}
-                          </td>
-                          <td className="py-1.5 text-right">{o.lots.toFixed(2)}</td>
-                          <td className="py-1.5 text-right">{formatPrice(o.entryPrice, o.symbol)}</td>
-                          <td className="py-1.5 text-right text-[#F23645]">
-                            {o.stopLoss != null ? formatPrice(o.stopLoss, o.symbol) : '—'}
-                          </td>
-                          <td className="py-1.5 text-right text-[#089981]">
-                            {o.takeProfit != null ? formatPrice(o.takeProfit, o.symbol) : '—'}
-                          </td>
-                          <td className="py-1.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => cancelPendingOrder(o.id)}
-                              className="px-1.5 py-0.5 rounded text-[#F23645] hover:bg-[#F23645]/20"
-                            >
-                              Cancel
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
                 </div>
-              )}
-            </div>
-          )}
+
+                {/* Sub-Tab 1: Open Positions */}
+                {tradeSubTab === 'positions' && (
+                  positions.length === 0 ? (
+                    <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50 space-y-2">
+                      <div>No open positions in Paper Trading.</div>
+                      <div className="text-[11px] text-[#787B86]">
+                        Use the top-left <strong className="text-[#F23645]">SELL</strong> /{' '}
+                        <strong className="text-[#2962FF]">BUY</strong> buttons, click{' '}
+                        <strong className="text-[#DBDBDB]">+</strong> on the price scale, or press{' '}
+                        <kbd className="px-1 bg-[#2E2E2E] rounded text-[#DBDBDB]">B</kbd> /{' '}
+                        <kbd className="px-1 bg-[#2E2E2E] rounded text-[#DBDBDB]">S</kbd>.
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-[11.5px] tabular-nums">
+                        <thead>
+                          <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
+                            <th className="py-1.5 pr-3 font-medium">Symbol</th>
+                            <th className="py-1.5 pr-3 font-medium">Side</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Qty (Lots)</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Avg Fill</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Last</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Take Profit</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Stop Loss</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Open P&amp;L</th>
+                            <th className="py-1.5 text-right font-medium">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#2E2E2E]/60">
+                          {positions.map((pos) => {
+                            const px = activePrices[pos.symbol]?.price ?? pos.entryPrice;
+                            const { pnlUsd, rMultiple } = getPositionUnrealized(pos, px);
+                            return (
+                              <tr key={pos.id} className="hover:bg-[#1E1E1E]">
+                                <td className="py-1.5 pr-3 font-semibold text-[#F2F2F2]">
+                                  <button
+                                    type="button"
+                                    onClick={() => !isBlindHidden && setPaneSymbol(activePane.id, pos.symbol)}
+                                    className="hover:text-[#60A5FA]"
+                                  >
+                                    {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[pos.symbol].ticker}
+                                  </button>
+                                </td>
+                                <td
+                                  className={`py-1.5 pr-3 font-semibold uppercase ${
+                                    pos.side === 'buy' ? 'text-[#2962FF]' : 'text-[#F23645]'
+                                  }`}
+                                >
+                                  {pos.side === 'buy' ? 'Long' : 'Short'}
+                                </td>
+                                <td className="py-1.5 pr-3 text-right text-[#DBDBDB]">{pos.lots.toFixed(2)}</td>
+                                <td className="py-1.5 pr-3 text-right text-[#DBDBDB]">
+                                  {formatPrice(pos.entryPrice, pos.symbol)}
+                                </td>
+                                <td className="py-1.5 pr-3 text-right text-[#DBDBDB]">{formatPrice(px, pos.symbol)}</td>
+                                <td className="py-1.5 pr-3 text-right text-[#089981]">
+                                  {pos.takeProfit != null ? formatPrice(pos.takeProfit, pos.symbol) : '—'}
+                                </td>
+                                <td className="py-1.5 pr-3 text-right text-[#F23645]">
+                                  {pos.stopLoss != null ? formatPrice(pos.stopLoss, pos.symbol) : '—'}
+                                </td>
+                                <td
+                                  className={`py-1.5 pr-3 text-right font-semibold ${
+                                    pnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
+                                  }`}
+                                >
+                                  {pnlUsd >= 0 ? '+' : ''}${pnlUsd.toFixed(2)}
+                                  {pos.stopLoss != null ? ` (${rMultiple >= 0 ? '+' : ''}${rMultiple}R)` : ''}
+                                </td>
+                                <td className="py-1.5 text-right space-x-1 whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => movePositionToBreakeven(pos.id)}
+                                    className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
+                                  >
+                                    BE
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => closePosition(pos.id, 0.5)}
+                                    className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
+                                  >
+                                    50%
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => reversePosition(pos.id)}
+                                    className="px-1.5 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB]"
+                                  >
+                                    Reverse
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => closePosition(pos.id, 1)}
+                                    className="px-1.5 py-0.5 rounded bg-[#F23645]/20 text-[#F23645] hover:bg-[#F23645] hover:text-white"
+                                  >
+                                    Close
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
+
+                {/* Sub-Tab 2: Working Limit & Stop Orders */}
+                {tradeSubTab === 'orders' && (
+                  pendingOrders.length === 0 ? (
+                    <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
+                      No working orders. Click the <strong>+</strong> button on the price scale or right-click the chart to place a Limit or Stop order.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-[11.5px] tabular-nums">
+                        <thead>
+                          <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
+                            <th className="py-1.5 pr-3 font-medium">Symbol</th>
+                            <th className="py-1.5 pr-3 font-medium">Side</th>
+                            <th className="py-1.5 pr-3 font-medium">Type</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Qty</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Price</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Take Profit</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Stop Loss</th>
+                            <th className="py-1.5 text-right font-medium">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#2E2E2E]/60">
+                          {pendingOrders.map((o) => (
+                            <tr key={o.id} className="hover:bg-[#1E1E1E]">
+                              <td className="py-1.5 pr-3 font-semibold text-[#F2F2F2]">
+                                {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[o.symbol].ticker}
+                              </td>
+                              <td
+                                className={`py-1.5 pr-3 font-semibold uppercase ${
+                                  o.side === 'buy' ? 'text-[#2962FF]' : 'text-[#F23645]'
+                                }`}
+                              >
+                                {o.side}
+                              </td>
+                              <td className="py-1.5 pr-3 uppercase text-[#DBDBDB]">{o.type}</td>
+                              <td className="py-1.5 pr-3 text-right">{o.lots.toFixed(2)}</td>
+                              <td className="py-1.5 pr-3 text-right">{formatPrice(o.entryPrice, o.symbol)}</td>
+                              <td className="py-1.5 pr-3 text-right text-[#089981]">
+                                {o.takeProfit != null ? formatPrice(o.takeProfit, o.symbol) : '—'}
+                              </td>
+                              <td className="py-1.5 pr-3 text-right text-[#F23645]">
+                                {o.stopLoss != null ? formatPrice(o.stopLoss, o.symbol) : '—'}
+                              </td>
+                              <td className="py-1.5 text-right">
+                                <span className="text-[#F7A600] mr-2">Working</span>
+                                <button
+                                  type="button"
+                                  onClick={() => cancelPendingOrder(o.id)}
+                                  className="px-1.5 py-0.5 rounded bg-[#F23645]/15 text-[#F23645] hover:bg-[#F23645] hover:text-white"
+                                >
+                                  Cancel
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
+
+                {/* Sub-Tab 3: Recent Execution History */}
+                {tradeSubTab === 'history' && (
+                  closedTrades.length === 0 ? (
+                    <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
+                      No closed executions yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-[11.5px] tabular-nums">
+                        <thead>
+                          <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
+                            <th className="py-1.5 pr-3 font-medium">Symbol</th>
+                            <th className="py-1.5 pr-3 font-medium">Side</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Qty</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Entry</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Exit</th>
+                            <th className="py-1.5 pr-3 font-medium">Reason</th>
+                            <th className="py-1.5 text-right font-medium">Realized P&amp;L</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#2E2E2E]/60">
+                          {closedTrades.slice(0, 50).map((t) => (
+                            <tr key={t.id} className="hover:bg-[#1E1E1E]">
+                              <td className="py-1.5 pr-3 font-semibold text-[#F2F2F2]">
+                                {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[t.symbol].ticker}
+                              </td>
+                              <td
+                                className={`py-1.5 pr-3 font-semibold uppercase ${
+                                  t.side === 'buy' ? 'text-[#2962FF]' : 'text-[#F23645]'
+                                }`}
+                              >
+                                {t.side}
+                              </td>
+                              <td className="py-1.5 pr-3 text-right">{t.lots.toFixed(2)}</td>
+                              <td className="py-1.5 pr-3 text-right">{formatPrice(t.entryPrice, t.symbol)}</td>
+                              <td className="py-1.5 pr-3 text-right">{formatPrice(t.exitPrice, t.symbol)}</td>
+                              <td className="py-1.5 pr-3 text-[#9598A1] capitalize">
+                                {t.exitReason.replace('_', ' ')}
+                              </td>
+                              <td
+                                className={`py-1.5 text-right font-semibold ${
+                                  t.pnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
+                                }`}
+                              >
+                                {t.pnlUsd >= 0 ? '+' : ''}${t.pnlUsd.toFixed(2)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
+
+                {/* Sub-Tab 4: Paper Trading Account Summary */}
+                {tradeSubTab === 'account' && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
+                    <div className="bg-[#131722] border border-[#2E2E2E] rounded p-3">
+                      <div className="text-[11px] text-[#9598A1]">Account Balance</div>
+                      <div className="text-[16px] font-semibold text-[#F2F2F2] mt-1">
+                        ${balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                    <div className="bg-[#131722] border border-[#2E2E2E] rounded p-3">
+                      <div className="text-[11px] text-[#9598A1]">Equity</div>
+                      <div
+                        className={`text-[16px] font-semibold mt-1 ${
+                          equity >= startingBalance ? 'text-[#089981]' : 'text-[#F23645]'
+                        }`}
+                      >
+                        ${equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                      <div className="text-[10.5px] text-[#9598A1] mt-0.5">
+                        {totalReturnPct >= 0 ? '+' : ''}
+                        {totalReturnPct.toFixed(2)}% vs start
+                      </div>
+                    </div>
+                    <div className="bg-[#131722] border border-[#2E2E2E] rounded p-3">
+                      <div className="text-[11px] text-[#9598A1]">Open P&amp;L</div>
+                      <div
+                        className={`text-[16px] font-semibold mt-1 ${
+                          totalUnrealized >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
+                        }`}
+                      >
+                        {totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="bg-[#131722] border border-[#2E2E2E] rounded p-3">
+                      <div className="text-[11px] text-[#9598A1]">Realized P&amp;L</div>
+                      <div
+                        className={`text-[16px] font-semibold mt-1 ${
+                          realizedPnl >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
+                        }`}
+                      >
+                        {realizedPnl >= 0 ? '+' : ''}${realizedPnl.toFixed(2)}
+                      </div>
+                      <div className="text-[10.5px] text-[#9598A1] mt-0.5">
+                        {closedTrades.length} closed trade(s)
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 2: TRADE HISTORY & JOURNAL */}
           {tab === 'journal' && (
