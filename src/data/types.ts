@@ -154,7 +154,8 @@ export type IndicatorType =
   | 'stoch'
   | 'stoch_rsi'
   | 'atr'
-  | 'adx';
+  | 'adx'
+  | 'turtle_trend';
 
 export interface IndicatorInstance {
   id: string;
@@ -473,6 +474,7 @@ export interface StrategyParamDef {
   min: number;
   max: number;
   step: number;
+  kind?: 'number' | 'boolean';
 }
 
 export interface StrategyDefinition {
@@ -492,6 +494,21 @@ export interface StrategyTradeMarker {
   tradeId: string;
 }
 
+export interface StrategyOverlayPoint {
+  time: number;
+  value?: number; // undefined renders as Lightweight Charts WhitespaceData (line break)
+  color?: string;
+}
+
+export interface StrategyOverlaySeries {
+  id: string;
+  label: string;
+  color: string;
+  lineWidth: 1 | 2 | 3 | 4;
+  lineStyle: 'solid' | 'dashed' | 'dotted';
+  data: StrategyOverlayPoint[];
+}
+
 export interface StrategyBacktestResult {
   strategyId: string;
   strategyName: string;
@@ -506,6 +523,7 @@ export interface StrategyBacktestResult {
     exitPrice: number;
     profit: boolean;
   }>;
+  overlays?: StrategyOverlaySeries[];
   provenance?: DataProvenance;
   runAt: number;
 }

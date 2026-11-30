@@ -30,6 +30,11 @@ import {
 } from '../backtest/analytics';
 import { OptimizationRow } from '../backtest/strategyRunner';
 import { optimizeStrategyInWorker, runStrategyInWorker } from '../backtest/strategyWorkerClient';
+import {
+  TURTLE_STRATEGY_ID,
+  getTurtleMarketPreset,
+  turtleConfigToParamMap,
+} from '../strategies/turtleDonchian';
 import { useTradingStore } from '../store/useTradingStore';
 import { ProvenanceBadge } from './ProvenanceBadge';
 
@@ -389,13 +394,23 @@ export const BottomDrawer: React.FC = () => {
     const s = strategies.find((x) => x.id === id);
     if (s) {
       setCodeDraft(s.code);
-      const map: Record<string, number> = {};
-      for (const p of s.params) map[p.key] = p.value;
-      setParamValues(map);
+      if (id === TURTLE_STRATEGY_ID) {
+        setParamValues(turtleConfigToParamMap(getTurtleMarketPreset(activePane.symbol).config));
+      } else {
+        const map: Record<string, number> = {};
+        for (const p of s.params) map[p.key] = p.value;
+        setParamValues(map);
+      }
       setStrategyError(null);
       setOptRows([]);
     }
   };
+
+  useEffect(() => {
+    if (selectedStratId === TURTLE_STRATEGY_ID) {
+      setParamValues(turtleConfigToParamMap(getTurtleMarketPreset(activePane.symbol).config));
+    }
+  }, [selectedStratId, activePane.symbol]);
 
   // Current prices for unrealized P&L
   const totalUnrealized = useMemo(() => {
@@ -1717,28 +1732,91 @@ export const BottomDrawer: React.FC = () => {
                     )}
                   </div>
 
+                  {/* Market Preset Banner for Turtle Trend */}
+                  {activeStrategy && selectedStratId === TURTLE_STRATEGY_ID && (() => {
+                    const preset = getTurtleMarketPreset(activePane.symbol);
+                    return (
+                      <div
+                        data-testid="turtle-market-preset-banner"
+                        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962FF]/10 border border-[#2962FF]/30 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[#60A5FA]">
+                            Auto Market Preset · {INSTRUMENTS[activePane.symbol].ticker}:
+                          </span>{' '}
+                          <span className="text-[#DBDBDB] font-mono">
+                            {preset.config.entryPeriod}/{preset.config.exitPeriod} · {preset.config.atrMult.toFixed(1)}× ATR ·{' '}
+                            {preset.config.longOnly ? 'Long-Only' : 'Long + Short'} ·{' '}
+                            {preset.config.useAtrTrail ? 'ATR+DC Trail' : 'DC Trail'} (Best TF: {preset.recommendedTimeframe})
+                          </span>
+                          <div className="text-[10px] text-[#9598A1] mt-0.5">{preset.rationale}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setParamValues(turtleConfigToParamMap(preset.config));
+                            showToast(`Reset Turtle Trend defaults for ${INSTRUMENTS[activePane.symbol].ticker}`);
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-[10px] font-medium shrink-0"
+                        >
+                          Reset Preset
+                        </button>
+                      </div>
+                    );
+                  })()}
+
                   {/* Configurable Strategy Parameters */}
                   {activeStrategy && (
                     <div className="flex flex-wrap gap-2">
-                      {activeStrategy.params.map((p) => (
-                        <label
-                          key={p.key}
-                          className="flex items-center gap-1.5 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 text-[11px]"
-                        >
-                          <span className="text-[#9598A1]">{p.label}</span>
-                          <input
-                            type="number"
-                            min={p.min}
-                            max={p.max}
-                            step={p.step}
-                            value={paramValues[p.key] ?? p.value}
-                            onChange={(e) =>
-                              setParamValues((prev) => ({ ...prev, [p.key]: Number(e.target.value) }))
+                      {activeStrategy.params.map((p) =>
+                        p.kind === 'boolean' ? (
+                          <button
+                            key={p.key}
+                            type="button"
+                            aria-pressed={(paramValues[p.key] ?? p.value) >= 0.5}
+                            onClick={() =>
+                              setParamValues((prev) => ({
+                                ...prev,
+                                [p.key]: (prev[p.key] ?? p.value) >= 0.5 ? 0 : 1,
+                              }))
                             }
-                            className="w-14 bg-transparent text-right font-mono text-[#DBDBDB] focus:outline-none"
-                          />
-                        </label>
-                      ))}
+                            className={`flex items-center gap-1.5 border rounded px-2 py-1 text-[11px] transition-colors ${
+                              (paramValues[p.key] ?? p.value) >= 0.5
+                                ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                                : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#9598A1] hover:text-[#DBDBDB]'
+                            }`}
+                          >
+                            <span>{p.label}</span>
+                            <span
+                              className={`font-mono font-semibold text-[10px] px-1 rounded ${
+                                (paramValues[p.key] ?? p.value) >= 0.5
+                                  ? 'bg-[#2962FF] text-white'
+                                  : 'bg-[#2E2E2E] text-[#9598A1]'
+                              }`}
+                            >
+                              {(paramValues[p.key] ?? p.value) >= 0.5 ? 'ON' : 'OFF'}
+                            </span>
+                          </button>
+                        ) : (
+                          <label
+                            key={p.key}
+                            className="flex items-center gap-1.5 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 text-[11px]"
+                          >
+                            <span className="text-[#9598A1]">{p.label}</span>
+                            <input
+                              type="number"
+                              min={p.min}
+                              max={p.max}
+                              step={p.step}
+                              value={paramValues[p.key] ?? p.value}
+                              onChange={(e) =>
+                                setParamValues((prev) => ({ ...prev, [p.key]: Number(e.target.value) }))
+                              }
+                              className="w-14 bg-transparent text-right font-mono text-[#DBDBDB] focus:outline-none"
+                            />
+                          </label>
+                        )
+                      )}
                     </div>
                   )}
 

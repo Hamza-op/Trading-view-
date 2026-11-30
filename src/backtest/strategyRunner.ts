@@ -11,9 +11,48 @@ import {
   Timeframe,
 } from '../data/types';
 import { calculatePositionSize } from '../data/instruments';
-import { calcATR, calcEMA, calcRSI, calcSMA } from '../indicators/calculations';
+import { calcATR, calcDonchianChannel, calcEMA, calcRSI, calcSMA } from '../indicators/calculations';
+import {
+  TURTLE_STRATEGY_ID,
+  buildTurtleChartOverlays,
+  calcTurtleIndicators,
+  computeNextTurtleTrailingStop,
+  paramMapToTurtleConfig,
+} from '../strategies/turtleDonchian';
 import { closePositionPartialOrFull, createMarketPosition, processBarForBroker } from './broker';
 import { computePerformanceAnalytics } from './analytics';
+
+export const TURTLE_STRATEGY_DEFAULT_CODE = `// Volatility-Adjusted Donchian Breakout (Turtle Trend)
+// Shifted Donchian [i-N .. i-1] (zero repainting) + 200 SMA + 14 Wilder ATR
+const dcEntry = indicators.donchian(params.entryPeriod);
+const dcExit = indicators.donchian(params.exitPeriod);
+const sma = indicators.sma(params.smaPeriod);
+const atr = indicators.atr(params.atrPeriod);
+if (!dcEntry || !dcExit || sma == null || atr == null) return;
+
+const pos = broker.position;
+if (pos) {
+  if (pos.side === 'buy') {
+    const atrCand = params.useAtrTrail >= 0.5 ? bar.close - atr * params.atrMult : -Infinity;
+    const nextStop = Math.max(pos.stopLoss ?? -Infinity, atrCand, dcExit.lower);
+    if (bar.close <= nextStop) { broker.closeAll(); return; }
+    broker.updateStopLoss(nextStop);
+  } else {
+    const atrCand = params.useAtrTrail >= 0.5 ? bar.close + atr * params.atrMult : Infinity;
+    const nextStop = Math.min(pos.stopLoss ?? Infinity, atrCand, dcExit.upper);
+    if (bar.close >= nextStop) { broker.closeAll(); return; }
+    broker.updateStopLoss(nextStop);
+  }
+  return;
+}
+
+if (bar.close > dcEntry.upper && bar.close > sma) {
+  const sl = bar.close - atr * params.atrMult;
+  broker.buy({ sl, riskPct: params.riskPct, tag: 'Turtle Long' });
+} else if (params.longOnly < 0.5 && bar.close < dcEntry.lower && bar.close < sma) {
+  const sl = bar.close + atr * params.atrMult;
+  broker.sell({ sl, riskPct: params.riskPct, tag: 'Turtle Short' });
+}`;
 
 export const BUILT_IN_STRATEGIES: StrategyDefinition[] = [
   {
@@ -528,6 +567,23 @@ if (bullScore >= params.minConfluence && bullScore > bearScore && bar.close > ba
   broker.sell({ sl, tp, riskPct: params.riskPct, tag: 'MIX [' + bearTags.join('+') + ']' });
 }`,
   },
+  {
+    id: TURTLE_STRATEGY_ID,
+    name: '11. Volatility-Adjusted Donchian Breakout (Turtle Trend)',
+    description:
+      'Non-repainting shifted Donchian breakout filtered by 200 SMA, sized by 14-period Wilder ATR, with Long-Only Mode and adaptive ATR/Donchian trailing exits.',
+    params: [
+      { key: 'entryPeriod', label: 'Donchian Entry', value: 20, min: 5, max: 100, step: 1 },
+      { key: 'exitPeriod', label: 'Donchian Exit', value: 10, min: 3, max: 60, step: 1 },
+      { key: 'smaPeriod', label: 'Trend SMA', value: 200, min: 20, max: 300, step: 10 },
+      { key: 'atrPeriod', label: 'ATR Period', value: 14, min: 5, max: 50, step: 1 },
+      { key: 'atrMult', label: 'ATR Mult', value: 2.0, min: 1.0, max: 5.0, step: 0.5 },
+      { key: 'longOnly', label: 'Long-Only Mode', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'useAtrTrail', label: 'ATR Trail Lock', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'riskPct', label: 'Risk % / Trade', value: 1, min: 0.25, max: 5, step: 0.25 },
+    ],
+    code: TURTLE_STRATEGY_DEFAULT_CODE,
+  },
 ];
 
 export interface RunStrategyOptions {
@@ -551,6 +607,182 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
     paramsObj[p.key] = paramOverrides?.[p.key] ?? p.value;
   }
 
+  const useDedicatedTurtleEngine =
+    strategy.id === TURTLE_STRATEGY_ID &&
+    strategy.code.trim() === TURTLE_STRATEGY_DEFAULT_CODE.trim();
+
+  if (useDedicatedTurtleEngine) {
+    const cfg = paramMapToTurtleConfig(paramsObj);
+    const indicators = calcTurtleIndicators(candles, cfg);
+    const trailingStop: Array<number | null> = new Array(candles.length).fill(null);
+    const trailingStopSide: Array<'long' | 'short' | null> = new Array(candles.length).fill(null);
+
+    let balance = startingBalance;
+    let positions: OpenPosition[] = [];
+    const closedTrades: ClosedTrade[] = [];
+    const markers: StrategyTradeMarker[] = [];
+    const connectors: StrategyBacktestResult['connectors'] = [];
+
+    const recordTurtleClosed = (t: ClosedTrade) => {
+      closedTrades.push(t);
+      balance += t.pnlUsd;
+      markers.push({
+        time: t.exitTime,
+        price: t.exitPrice,
+        side: t.side === 'buy' ? 'sell' : 'buy',
+        type: t.exitReason === 'sl' ? 'sl' : 'exit',
+        label: 'EXIT',
+        tradeId: t.id,
+      });
+      connectors.push({
+        entryTime: t.entryTime,
+        entryPrice: t.entryPrice,
+        exitTime: t.exitTime,
+        exitPrice: t.exitPrice,
+        profit: t.pnlUsd >= 0,
+      });
+    };
+
+    for (let i = 0; i < candles.length; i++) {
+      const bar = candles[i];
+      let exitedThisBar = false;
+
+      if (positions.length > 0) {
+        trailingStop[i] = positions[0].stopLoss ?? null;
+        trailingStopSide[i] = positions[0].side === 'buy' ? 'long' : 'short';
+        const res = processBarForBroker({
+          symbol,
+          bar,
+          pendingOrders: [],
+          positions,
+          friction,
+        });
+        positions = res.positions;
+        for (const ct of res.newlyClosed) {
+          recordTurtleClosed(ct);
+          exitedThisBar = true;
+        }
+      }
+
+      const u = indicators.entryUpper[i];
+      const l = indicators.entryLower[i];
+      const exU = indicators.exitUpper[i];
+      const exL = indicators.exitLower[i];
+      const trend = indicators.sma[i];
+      const curAtr = indicators.atr[i];
+      if (u == null || l == null || exU == null || exL == null || trend == null || curAtr == null) {
+        continue;
+      }
+
+      if (positions.length > 0) {
+        const pos = positions[0];
+        const sideKey = pos.side === 'buy' ? 'long' : 'short';
+        const fallbackPrev = pos.side === 'buy' ? -Infinity : Infinity;
+        const nextStop = computeNextTurtleTrailingStop(
+          sideKey,
+          pos.stopLoss ?? fallbackPrev,
+          bar.close,
+          curAtr,
+          exU,
+          exL,
+          cfg.atrMult,
+          cfg.useAtrTrail
+        );
+        if (
+          (pos.side === 'buy' && bar.close <= nextStop) ||
+          (pos.side === 'sell' && bar.close >= nextStop)
+        ) {
+          const { closedTrade } = closePositionPartialOrFull({
+            position: pos,
+            exitMidPrice: bar.close,
+            exitTime: bar.time,
+            fraction: 1,
+            reason: 'strategy',
+            friction,
+          });
+          recordTurtleClosed(closedTrade);
+          positions = [];
+        } else {
+          pos.stopLoss = nextStop;
+          trailingStop[i] = nextStop;
+          trailingStopSide[i] = sideKey;
+        }
+        continue;
+      }
+
+      if (exitedThisBar) continue;
+
+      const openTurtleOrder = (side: OrderSide, sl: number, tag: string) => {
+        const lots = calculatePositionSize({
+          symbol,
+          accountBalance: Math.max(100, balance),
+          riskMode: 'percent',
+          riskValue: cfg.riskPct,
+          entryPrice: bar.close,
+          stopLossPrice: sl,
+        }).lots;
+        const pos = createMarketPosition({
+          symbol,
+          side,
+          midPrice: bar.close,
+          time: bar.time,
+          lots,
+          stopLoss: sl,
+          takeProfit: null,
+          timeframe,
+          friction,
+          tag,
+        });
+        positions.push(pos);
+        trailingStop[i] = sl;
+        trailingStopSide[i] = side === 'buy' ? 'long' : 'short';
+        markers.push({
+          time: bar.time,
+          price: pos.entryPrice,
+          side,
+          type: 'entry',
+          label: side === 'buy' ? 'LONG' : 'SHORT',
+          tradeId: pos.id,
+        });
+      };
+
+      if (bar.close > u && bar.close > trend) {
+        openTurtleOrder('buy', bar.close - cfg.atrMult * curAtr, 'Turtle Long');
+      } else if (!cfg.longOnly && bar.close < l && bar.close < trend) {
+        openTurtleOrder('sell', bar.close + cfg.atrMult * curAtr, 'Turtle Short');
+      }
+    }
+
+    if (positions.length > 0 && candles.length > 0) {
+      const lastBar = candles[candles.length - 1];
+      for (const p of positions) {
+        const { closedTrade } = closePositionPartialOrFull({
+          position: p,
+          exitMidPrice: lastBar.close,
+          exitTime: lastBar.time,
+          fraction: 1,
+          reason: 'strategy',
+          friction,
+        });
+        recordTurtleClosed(closedTrade);
+      }
+    }
+
+    return {
+      result: {
+        strategyId: strategy.id,
+        strategyName: strategy.name,
+        symbol,
+        timeframe,
+        trades: closedTrades,
+        markers,
+        connectors,
+        overlays: buildTurtleChartOverlays(candles, indicators, trailingStop, trailingStopSide, cfg),
+        runAt: Date.now(),
+      },
+    };
+  }
+
   let onBarFn: (
     bar: Candle,
     history: Candle[],
@@ -559,6 +791,7 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
       sma: (len: number, offset?: number) => number | null;
       rsi: (len: number, offset?: number) => number | null;
       atr: (len: number, offset?: number) => number | null;
+      donchian: (len: number, offset?: number) => { upper: number; lower: number } | null;
     },
     broker: {
       position: OpenPosition | null;
@@ -597,6 +830,7 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
   const smaCache = new Map<number, Array<number | null>>();
   const atrCache = new Map<number, Array<number | null>>();
   const rsiCache = new Map<number, Array<number | null>>();
+  const donchianCache = new Map<number, { upper: Array<number | null>; lower: Array<number | null> }>();
 
   const getEmaSeries = (len: number) => {
     const l = Math.max(1, Math.round(len));
@@ -612,6 +846,11 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
     const l = Math.max(1, Math.round(len));
     if (!atrCache.has(l)) atrCache.set(l, calcATR(candles, l));
     return atrCache.get(l)!;
+  };
+  const getDonchianSeries = (len: number) => {
+    const l = Math.max(1, Math.round(len));
+    if (!donchianCache.has(l)) donchianCache.set(l, calcDonchianChannel(candles, l, true));
+    return donchianCache.get(l)!;
   };
   const getRsiSeries = (len: number) => {
     const l = Math.max(2, Math.round(len));
@@ -658,6 +897,10 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
   };
 
   const history: Candle[] = [];
+  const customTrailingStop: Array<number | null> =
+    strategy.id === TURTLE_STRATEGY_ID ? new Array(candles.length).fill(null) : [];
+  const customTrailingStopSide: Array<'long' | 'short' | null> =
+    strategy.id === TURTLE_STRATEGY_ID ? new Array(candles.length).fill(null) : [];
 
   try {
     for (let i = 0; i < candles.length; i++) {
@@ -666,6 +909,10 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
 
       // 1. Evaluate SL / TP on active positions for this bar
       if (positions.length > 0) {
+        if (strategy.id === TURTLE_STRATEGY_ID) {
+          customTrailingStop[i] = positions[0].stopLoss ?? null;
+          customTrailingStopSide[i] = positions[0].side === 'buy' ? 'long' : 'short';
+        }
         const res = processBarForBroker({
           symbol,
           bar,
@@ -695,6 +942,14 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
         atr: (len: number, offset = 0) => {
           const idx = i - offset;
           return idx >= 0 ? getAtrSeries(len)[idx] : null;
+        },
+        donchian: (len: number, offset = 0) => {
+          const idx = i - offset;
+          if (idx < 0) return null;
+          const dc = getDonchianSeries(len);
+          const upper = dc.upper[idx];
+          const lower = dc.lower[idx];
+          return upper != null && lower != null ? { upper, lower } : null;
         },
       };
 
@@ -774,6 +1029,10 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
       };
 
       onBarFn(bar, history, indicatorApi, brokerApi, paramsObj);
+      if (strategy.id === TURTLE_STRATEGY_ID && positions[0]) {
+        customTrailingStop[i] = positions[0].stopLoss ?? null;
+        customTrailingStopSide[i] = positions[0].side === 'buy' ? 'long' : 'short';
+      }
     }
 
     // Close any open position at final bar for clean report
@@ -807,6 +1066,21 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
     };
   }
 
+  const overlays =
+    strategy.id === TURTLE_STRATEGY_ID
+      ? (() => {
+          const cfg = paramMapToTurtleConfig(paramsObj);
+          const turtleInd = calcTurtleIndicators(candles, cfg);
+          return buildTurtleChartOverlays(
+            candles,
+            turtleInd,
+            customTrailingStop,
+            customTrailingStopSide,
+            cfg
+          );
+        })()
+      : undefined;
+
   return {
     result: {
       strategyId: strategy.id,
@@ -816,6 +1090,7 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
       trades: closedTrades,
       markers,
       connectors,
+      ...(overlays ? { overlays } : {}),
       runAt: Date.now(),
     },
   };

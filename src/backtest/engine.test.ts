@@ -193,10 +193,10 @@ test('Acceptance Test 12: DST-aware getTradingSession shifts London & NY accurat
   assert.equal(getTradingSession(jul15_1230z), 'New York');
 });
 
-test('all 10 built-in automated strategies (incl. MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
+test('all 11 built-in automated strategies (incl. Turtle Trend, MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
   const candles = getChartCandles('OANDA:XAUUSD', '15m');
   assert.ok(candles.length >= 200);
-  assert.equal(BUILT_IN_STRATEGIES.length, 10);
+  assert.equal(BUILT_IN_STRATEGIES.length, 11);
 
   for (const strat of BUILT_IN_STRATEGIES) {
     const { result, error } = runAutomatedStrategy({

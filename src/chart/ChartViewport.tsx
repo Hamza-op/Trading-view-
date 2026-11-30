@@ -36,12 +36,14 @@ import {
   IPriceLine,
   ISeriesApi,
   ISeriesMarkersPluginApi,
+  LineData,
   LineSeries,
   LineStyle,
   PriceScaleMode,
   SeriesMarker,
   SeriesType,
   Time,
+  WhitespaceData,
   createChart,
   createSeriesMarkers,
 } from 'lightweight-charts';
@@ -112,6 +114,12 @@ import {
 } from '../drawings/math';
 import { renderChartOverlay } from '../drawings/renderer';
 import { getPositionUnrealized } from '../backtest/broker';
+import {
+  TURTLE_STRATEGY_ID,
+  buildTurtleChartOverlays,
+  getTurtleMarketPreset,
+  runTurtleSignalEngine,
+} from '../strategies/turtleDonchian';
 import { useTradingStore } from '../store/useTradingStore';
 
 interface ChartViewportProps {
@@ -155,6 +163,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const mainSeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const indicatorSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
+  const strategyOverlaySeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
   const indicatorStructKeyRef = useRef<string>('');
   const bidAskLinesRef = useRef<IPriceLine[]>([]);
   const isUpdatingRangeRef = useRef(false);
@@ -1228,6 +1237,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       mainSeriesRef.current = null;
       markersPluginRef.current = null;
       indicatorSeriesRef.current = [];
+      strategyOverlaySeriesRef.current = [];
       indicatorStructKeyRef.current = '';
     };
   }, [pane.id]);
@@ -1569,20 +1579,62 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           if (m.time < minTime || m.time > maxTime + TIMEFRAME_SECONDS[pane.timeframe]) continue;
           const snappedM = snapMarkerTimeToCandles(displayCandles, m.time);
           if (snappedM == null) continue;
+          const markerColor =
+            m.label === 'LONG'
+              ? '#089981'
+              : m.label === 'SHORT'
+              ? '#F23645'
+              : m.label === 'EXIT'
+              ? '#FBC02D'
+              : m.type === 'sl'
+              ? '#F23645'
+              : m.type === 'tp'
+              ? '#089981'
+              : m.side === 'buy'
+              ? '#2962FF'
+              : '#FF9800';
           markers.push({
             time: snappedM as Time,
             position: m.side === 'buy' ? 'belowBar' : 'aboveBar',
-            color:
-              m.type === 'sl'
-                ? '#F23645'
-                : m.type === 'tp'
-                ? '#089981'
-                : m.side === 'buy'
-                ? '#2962FF'
-                : '#FF9800',
+            color: markerColor,
             shape: m.type === 'entry' ? (m.side === 'buy' ? 'arrowUp' : 'arrowDown') : 'circle',
             text: m.label,
           });
+        }
+      }
+
+      const strategyAlreadyShowsTurtle =
+        activeStrategyResult?.strategyId === TURTLE_STRATEGY_ID &&
+        activeStrategyResult.symbol === pane.symbol &&
+        activeStrategyResult.timeframe === pane.timeframe;
+
+      if (!hideIndicators && !strategyAlreadyShowsTurtle && displayCandles.length > 0) {
+        const turtleInd = indicators.find((i) => i.visible && i.type === 'turtle_trend');
+        if (turtleInd) {
+          const turtleCfg =
+            turtleInd.params.autoMarket !== false
+              ? getTurtleMarketPreset(pane.symbol).config
+              : {
+                  entryPeriod: Number(turtleInd.params.entryPeriod) || 20,
+                  exitPeriod: Number(turtleInd.params.exitPeriod) || 10,
+                  smaPeriod: Number(turtleInd.params.smaPeriod) || 200,
+                  atrPeriod: Number(turtleInd.params.atrPeriod) || 14,
+                  atrMult: Number(turtleInd.params.atrMult) || 2,
+                  longOnly: Boolean(turtleInd.params.longOnly),
+                  useAtrTrail: turtleInd.params.useAtrTrail !== false,
+                };
+          const engineRes = runTurtleSignalEngine(displayCandles, turtleCfg);
+          for (const sig of engineRes.signals) {
+            const isLongEntry = sig.kind === 'LONG';
+            const isShortEntry = sig.kind === 'SHORT';
+            markers.push({
+              time: sig.time as Time,
+              position: isLongEntry || (sig.kind === 'EXIT' && sig.side === 'short') ? 'belowBar' : 'aboveBar',
+              color: isLongEntry ? '#089981' : isShortEntry ? '#F23645' : '#FBC02D',
+              shape: isLongEntry ? 'arrowUp' : isShortEntry ? 'arrowDown' : 'circle',
+              text: sig.kind,
+            });
+          }
         }
       }
 
@@ -1595,6 +1647,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     displayCandles,
     pane.chartType,
     pane.symbol,
+    pane.timeframe,
     pane.invertJpyUsd,
     replayActive,
     liveTick?.bid,
@@ -1604,6 +1657,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     frictions,
     closedTrades,
     hidePositions,
+    hideIndicators,
+    indicators,
     activeStrategyResult,
     baseLastCandle,
     scheduleOverlayRedraw,
@@ -1721,18 +1776,22 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     let slot = 0;
 
     const addLine = (
-      data: Array<{ time: number; value: number; color?: string }>,
+      data: Array<{ time: number; value?: number; color?: string }>,
       color: string,
       paneIndex: number,
       lineWidth: 1 | 2 | 3 | 4 = 1,
       lineStyle: LineStyle = LineStyle.Solid,
       useMarketPrecision = paneIndex === 0
     ) => {
-      const formatted = data.map((d) => ({
-        time: d.time as Time,
-        value: d.value,
-        ...(d.color ? { color: d.color } : {}),
-      }));
+      const formatted: Array<LineData<Time> | WhitespaceData<Time>> = data.map((d) =>
+        d.value != null && Number.isFinite(d.value)
+          ? {
+              time: d.time as Time,
+              value: d.value,
+              ...(d.color ? { color: d.color } : {}),
+            }
+          : { time: d.time as Time }
+      );
       if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
         const existing = indicatorSeriesRef.current[slot++];
         existing.setData(formatted);
@@ -1862,6 +1921,58 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         addLine(piv.r2, ind.colors.resistance || '#F23645', 0, 1, LineStyle.Dotted);
         addLine(piv.s1, ind.colors.support || '#089981', 0, 1, LineStyle.Dotted);
         addLine(piv.s2, ind.colors.support || '#089981', 0, 1, LineStyle.Dotted);
+      } else if (ind.type === 'turtle_trend') {
+        const turtleCfg =
+          ind.params.autoMarket !== false
+            ? getTurtleMarketPreset(pane.symbol).config
+            : {
+                entryPeriod: Number(ind.params.entryPeriod) || 20,
+                exitPeriod: Number(ind.params.exitPeriod) || 10,
+                smaPeriod: Number(ind.params.smaPeriod) || 200,
+                atrPeriod: Number(ind.params.atrPeriod) || 14,
+                atrMult: Number(ind.params.atrMult) || 2,
+                longOnly: Boolean(ind.params.longOnly),
+                useAtrTrail: ind.params.useAtrTrail !== false,
+              };
+        const engineRes = runTurtleSignalEngine(displayCandles, turtleCfg);
+        const overlays = buildTurtleChartOverlays(
+          displayCandles,
+          engineRes.indicators,
+          engineRes.trailingStop,
+          engineRes.trailingStopSide,
+          engineRes.config
+        );
+        for (const ov of overlays) {
+          const ovColor =
+            ov.id === 'turtle_dc_upper'
+              ? ind.colors.upper || ov.color
+              : ov.id === 'turtle_dc_lower'
+              ? ind.colors.lower || ov.color
+              : ov.id === 'turtle_sma_200'
+              ? ind.colors.sma || ov.color
+              : ind.colors.stopLong || ov.color;
+          const ovData =
+            ov.id === 'turtle_trailing_stop'
+              ? ov.data.map((pt) => ({
+                  ...pt,
+                  ...(pt.color
+                    ? {
+                        color:
+                          pt.color === '#F23645'
+                            ? ind.colors.stopShort || '#F23645'
+                            : ind.colors.stopLong || '#089981',
+                      }
+                    : {}),
+                }))
+              : ov.data;
+          const style =
+            ov.lineStyle === 'dashed'
+              ? LineStyle.Dashed
+              : ov.lineStyle === 'dotted'
+              ? LineStyle.Dotted
+              : LineStyle.Solid;
+          addLine(ovData, ovColor, 0, ov.lineWidth, style, true);
+        }
       } else if (ind.type === 'volume') {
         // Authentic TradingView bottom-overlay Volume inside Pane 0 (preserves 100% candlestick height!)
         const volData = displayCandles.map((c) => ({
@@ -1985,6 +2096,89 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     requestAnimationFrame(() => redrawOverlay());
     startLiveOverlaySync(350);
   }, [pane.symbol, pane.invertJpyUsd, indicators, hideIndicators, displayCandles, redrawOverlay, startLiveOverlaySync]);
+
+  // 9b. Render Strategy Backtest Overlays (Donchian channels, 200 SMA, active Trailing Stop) using Lightweight Charts v5
+  useEffect(() => {
+    const chart = chartApiRef.current;
+    if (!chart) return;
+
+    for (const s of strategyOverlaySeriesRef.current) {
+      try {
+        chart.removeSeries(s);
+      } catch {
+        // ignore
+      }
+    }
+    strategyOverlaySeriesRef.current = [];
+
+    if (
+      !activeStrategyResult ||
+      activeStrategyResult.symbol !== pane.symbol ||
+      activeStrategyResult.timeframe !== pane.timeframe ||
+      !activeStrategyResult.overlays?.length ||
+      displayCandles.length < 3
+    ) {
+      return;
+    }
+
+    const marketDecimals =
+      pane.symbol === 'USDJPY' && pane.invertJpyUsd ? 6 : INSTRUMENTS[pane.symbol].decimals;
+    const marketPriceFormat = {
+      type: 'price' as const,
+      precision: marketDecimals,
+      minMove: Math.pow(10, -marketDecimals),
+    };
+    const minTime = displayCandles[0].time;
+    const maxTime = displayCandles[displayCandles.length - 1].time;
+    const invertValue = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
+
+    for (const ov of activeStrategyResult.overlays) {
+      const formatted: Array<LineData<Time> | WhitespaceData<Time>> = [];
+      let lastTime = -Infinity;
+      let hasNumeric = false;
+
+      for (const pt of ov.data) {
+        if (pt.time < minTime || pt.time > maxTime || pt.time <= lastTime) continue;
+        lastTime = pt.time;
+        if (pt.value != null && Number.isFinite(pt.value)) {
+          hasNumeric = true;
+          const val = invertValue ? 1 / Math.max(0.000001, pt.value) : pt.value;
+          formatted.push({
+            time: pt.time as Time,
+            value: val,
+            ...(pt.color ? { color: pt.color } : {}),
+          });
+        } else {
+          formatted.push({ time: pt.time as Time });
+        }
+      }
+
+      if (!hasNumeric) continue;
+
+      const lineStyle =
+        ov.lineStyle === 'dashed'
+          ? LineStyle.Dashed
+          : ov.lineStyle === 'dotted'
+          ? LineStyle.Dotted
+          : LineStyle.Solid;
+
+      const s = chart.addSeries(
+        LineSeries,
+        {
+          color: ov.color,
+          lineWidth: ov.lineWidth,
+          lineStyle,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          priceFormat: marketPriceFormat,
+        },
+        0
+      );
+      s.setData(formatted);
+      strategyOverlaySeriesRef.current.push(s);
+    }
+  }, [activeStrategyResult, pane.symbol, pane.timeframe, pane.invertJpyUsd, displayCandles]);
 
   // 10. Redraw overlay whenever drawings, selection, visibility, or replay picking changes
   useEffect(() => {

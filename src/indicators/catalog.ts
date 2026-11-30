@@ -103,6 +103,32 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     defaultColors: { pivot: '#FBC02D', resistance: '#F23645', support: '#089981' },
   },
   {
+    type: 'turtle_trend',
+    name: 'Volatility-Adjusted Donchian (Turtle Trend)',
+    shortName: 'Turtle Trend',
+    category: 'Overlay',
+    pane: 'overlay',
+    description:
+      'Shifted Donchian Channel + 200 SMA trend filter + ATR trailing stop with LONG/SHORT/EXIT signals.',
+    defaultParams: {
+      autoMarket: true,
+      entryPeriod: 20,
+      exitPeriod: 10,
+      smaPeriod: 200,
+      atrPeriod: 14,
+      atrMult: 2,
+      longOnly: false,
+      useAtrTrail: true,
+    },
+    defaultColors: {
+      upper: 'rgba(38,166,154,0.45)',
+      lower: 'rgba(239,83,80,0.45)',
+      sma: '#FBC02D',
+      stopLong: '#089981',
+      stopShort: '#F23645',
+    },
+  },
+  {
     type: 'sessions',
     name: 'Trading Session Highlighter',
     shortName: 'Sessions',

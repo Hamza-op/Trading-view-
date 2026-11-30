@@ -93,6 +93,39 @@ export function calcBollingerBands(candles: Candle[], length = 20, mult = 2) {
   return { basis, upper, lower };
 }
 
+/**
+ * Donchian Channel.
+ * When `shifted` is true (default), computes highest high and lowest low of the
+ * previous `period` completed candles [i - period .. i - 1], strictly excluding
+ * current candle `i` so breakout signals (`close > upper`) are non-repainting.
+ */
+export function calcDonchianChannel(
+  candles: Candle[],
+  period = 20,
+  shifted = true
+): { upper: Array<number | null>; lower: Array<number | null> } {
+  const p = Math.max(1, Math.round(period));
+  const upper: Array<number | null> = new Array(candles.length).fill(null);
+  const lower: Array<number | null> = new Array(candles.length).fill(null);
+  if (candles.length === 0) return { upper, lower };
+
+  const startIdx = shifted ? p : p - 1;
+  for (let i = startIdx; i < candles.length; i++) {
+    const winStart = shifted ? i - p : i - p + 1;
+    const winEnd = shifted ? i - 1 : i;
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = winStart; j <= winEnd; j++) {
+      if (candles[j].high > hi) hi = candles[j].high;
+      if (candles[j].low < lo) lo = candles[j].low;
+    }
+    upper[i] = hi;
+    lower[i] = lo;
+  }
+
+  return { upper, lower };
+}
+
 export function calcATR(candles: Candle[], length = 14): Array<number | null> {
   const out: Array<number | null> = new Array(candles.length).fill(null);
   if (candles.length < length + 1) return out;

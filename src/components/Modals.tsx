@@ -411,7 +411,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       ) : (
                         <input
                           type="number"
-                          step={val < 1 ? 0.01 : 1}
+                          step={key.toLowerCase().includes('mult') ? 0.5 : val < 1 ? 0.01 : 1}
                           value={val}
                           onChange={(e) =>
                             updateIndicator(ind.id, {
