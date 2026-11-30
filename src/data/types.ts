@@ -328,6 +328,7 @@ export interface ChartSettings {
   showSessionBreaks: boolean;
   showBidAsk: boolean;
   showCountdown: boolean;
+  showTradeMarkers?: boolean;
   timezone: TimezoneId;
   renkoBrickSize: number; // 0 = auto ATR
 }

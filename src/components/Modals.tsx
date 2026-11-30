@@ -502,6 +502,7 @@ const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               ['showSessionBreaks', 'Show Daily Session Breaks'],
               ['showBidAsk', 'Show Bid / Ask Price Lines'],
               ['showCountdown', 'Show Countdown to Bar Close'],
+              ['showTradeMarkers', 'Show Buy / Sell Trade Markers'],
             ] as const
           ).map(([key, label]) => (
             <label
@@ -511,7 +512,7 @@ const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <span className="text-[#DBDBDB]">{label}</span>
               <input
                 type="checkbox"
-                checked={settings[key]}
+                checked={Boolean(settings[key])}
                 onChange={(e) => updateChartSettings({ [key]: e.target.checked })}
                 className="accent-[#2962FF]"
               />

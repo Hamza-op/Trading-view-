@@ -1534,7 +1534,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const minTime = displayCandles[0]?.time ?? 0;
       const maxTime = displayCandles[displayCandles.length - 1]?.time ?? Infinity;
 
-      if (!hidePositions && displayCandles.length > 0) {
+      if (Boolean(chartSettings.showTradeMarkers) && !hidePositions && displayCandles.length > 0) {
         for (const t of closedTrades) {
           if (t.symbol !== pane.symbol) continue;
           if (t.entryTime >= minTime && t.entryTime <= maxTime + TIMEFRAME_SECONDS[pane.timeframe]) {
@@ -1600,6 +1600,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     liveTick?.bid,
     liveTick?.ask,
     chartSettings.showBidAsk,
+    chartSettings.showTradeMarkers,
     frictions,
     closedTrades,
     hidePositions,
@@ -4193,6 +4194,25 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   >
                     <span>Go to Date…</span>
                     <span className="text-[10px] text-[#787B86]">Alt+G</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      useTradingStore
+                        .getState()
+                        .updateChartSettings({ showTradeMarkers: !chartSettings.showTradeMarkers });
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                  >
+                    <span>Buy / Sell Trade Markers</span>
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        chartSettings.showTradeMarkers ? 'text-[#089981]' : 'text-[#787B86]'
+                      }`}
+                    >
+                      {chartSettings.showTradeMarkers ? 'ON' : 'OFF'}
+                    </span>
                   </button>
                   <button
                     type="button"

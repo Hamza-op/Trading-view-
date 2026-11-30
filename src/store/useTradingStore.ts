@@ -133,6 +133,7 @@ const DEFAULT_CHART_SETTINGS: ChartSettings = {
   showSessionBreaks: false,
   showBidAsk: false,
   showCountdown: true,
+  showTradeMarkers: false,
   timezone: 'UTC',
   renkoBrickSize: 0,
 };
