@@ -560,6 +560,57 @@ test('NY 17:00 rollover aligns OANDA 4H, 1D, 1W, 1M in winter (EST) and summer (
   }
 });
 
+test('applyLiveCandleTick heals intermediate gaps and protects wicks from flat scanner ticks', async () => {
+  const { applyLiveCandleTick } = await import('./replayHelpers');
+  const { parseDukascopyRawRows, combineDukascopyBidAskToMid } = await import('./dukascopyBrowser');
+  const t0 = 1796035320; // 10:42:00 UTC
+
+  // 1m chart has a gap: 10:42 then 10:46 (missing 10:43, 10:44, 10:45)
+  const gapped1m: Candle[] = [
+    { time: t0, open: 3655.0, high: 3656.0, low: 3654.5, close: 3655.4, volume: 10 },
+    { time: t0 + 240, open: 3660.0, high: 3661.2, low: 3659.8, close: 3660.9, volume: 8 },
+  ];
+  const backfill1m: Candle[] = [
+    { time: t0 + 60, open: 3655.4, high: 3657.0, low: 3655.1, close: 3656.8, volume: 12 },
+    { time: t0 + 120, open: 3656.8, high: 3658.5, low: 3656.6, close: 3658.2, volume: 11 },
+    { time: t0 + 180, open: 3658.2, high: 3660.1, low: 3658.0, close: 3660.0, volume: 9 },
+    // Flat tick for 10:46 must NOT erase existing 10:46 wicks (3661.2 / 3659.8)
+    { time: t0 + 240, open: 3660.9, high: 3660.9, low: 3660.9, close: 3660.9, volume: 0 },
+  ];
+
+  const healed = applyLiveCandleTick(gapped1m, backfill1m[3], '1m', null, backfill1m);
+  assert.equal(healed.changed, true);
+  assert.equal(healed.reconciledPastBar, true);
+  assert.equal(healed.candles.length, 5);
+  assert.deepEqual(
+    healed.candles.map((c) => c.time),
+    [t0, t0 + 60, t0 + 120, t0 + 180, t0 + 240]
+  );
+  // Existing 10:46 wicks and open preserved despite flat tick
+  assert.equal(healed.candles[4].open, 3660.0);
+  assert.equal(healed.candles[4].high, 3661.2);
+  assert.equal(healed.candles[4].low, 3659.8);
+  assert.equal(healed.candles[4].volume, 8);
+
+  // Browser Dukascopy row parser & Bid+Ask -> MID combiner
+  const bid = parseDukascopyRawRows([
+    [t0 * 1000 + 60_000, 3656.0, 3657.0, 3655.5, 3656.5, 1.2],
+    [t0 * 1000, 3655.0, 3656.0, 3654.5, 3655.5, 1.0],
+  ]);
+  const ask = parseDukascopyRawRows([
+    [t0 * 1000 + 60_000, 3656.4, 3657.4, 3655.9, 3656.9, 1.4],
+    [t0 * 1000, 3655.4, 3656.4, 3654.9, 3655.9, 1.0],
+  ]);
+  const mid = combineDukascopyBidAskToMid(bid, ask, 2);
+  assert.equal(mid.length, 2);
+  assert.equal(mid[0].time, t0);
+  assert.equal(mid[0].open, 3655.2);
+  assert.equal(mid[0].close, 3655.7);
+  assert.equal(mid[1].time, t0 + 60);
+  assert.equal(mid[1].high, 3657.2);
+});
+
+
 
 
 

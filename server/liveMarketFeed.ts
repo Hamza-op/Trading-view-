@@ -226,7 +226,7 @@ export function mergeCandlesByTime(base: LiveCandleBar[], tail: LiveCandleBar[])
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
-const DUKASCOPY_MIN_INTERVAL_MS = 200;
+const DUKASCOPY_MIN_INTERVAL_MS = 260;
 const DUKASCOPY_MAX_CONCURRENT = 2;
 let dukaActive = 0;
 let dukaNextAllowedAt = 0;
@@ -272,27 +272,29 @@ async function fetchDukascopySide(
     `&limit=${safeLimit}` +
     `&jsonp=cb`;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const maxAttempts = 5;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let status = 0;
     await acquireDukascopySlot();
     try {
       const res = await fetch(url, {
         headers: DUKASCOPY_HEADERS,
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(12_000),
       });
       status = res.status;
       if (res.ok) {
         const text = await res.text();
         const parsed = parseDukascopyJsonpBars(text);
-        if (parsed.length > 0 || attempt === 2) return parsed;
+        if (parsed.length > 0 || attempt === maxAttempts - 1) return parsed;
       }
     } catch {
       // Retry on transient network / timeout error
     } finally {
       releaseDukascopySlot();
     }
-    if (attempt < 2) {
-      const backoffMs = status === 429 ? 1500 * (attempt + 1) : 400 * (attempt + 1);
+    if (attempt < maxAttempts - 1) {
+      const backoffMs =
+        status === 429 ? 2000 * (attempt + 1) : 600 * (attempt + 1);
       await new Promise((r) => setTimeout(r, backoffMs));
     }
   }
@@ -797,7 +799,10 @@ async function fetchRawSpotCandles(
   }
   const duka = await fetchDukascopyMidCandles(symbol, tf, limit, options);
   let bars = duka.bars;
-  if (bars.length === 0 && !options?.asOf && YAHOO_FALLBACK_MAP[symbol]) {
+  const isCashOnlyIndexFallback =
+    (symbol === 'USTEC' || symbol === 'DE30') &&
+    (tf === '1m' || tf === '3m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1H');
+  if (bars.length === 0 && !options?.asOf && YAHOO_FALLBACK_MAP[symbol] && !isCashOnlyIndexFallback) {
     const fallback = await fetchYahooCandlesFallback(symbol, tf, limit);
     bars = fallback.bars;
     if (options?.afterTs != null) {

@@ -1,6 +1,7 @@
 import type { Candle, SymbolId, Timeframe } from './types';
 import { getLatestRealQuote, isStaticHostingMode } from './marketClient';
 import { fetchTvScannerQuotes } from './tvScanner';
+import { fetchBrowserDukascopyMidCandles, supportsBrowserDukascopy } from './dukascopyBrowser';
 
 export interface LiveTickMessage {
   symbol: SymbolId;
@@ -22,7 +23,12 @@ const BINANCE_BROWSER_WS_URLS = [
 ];
 
 const STATIC_TV_SYMBOLS: SymbolId[] = ['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'];
+const STATIC_DUKA_SYMBOLS: SymbolId[] = ['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'USTEC', 'DE30'];
 const staticRecent1mBuffers = new Map<SymbolId, Candle[]>();
+
+function isFlatCandle(c: Candle): boolean {
+  return c.open === c.high && c.high === c.low && c.low === c.close;
+}
 
 export function recordStaticLive1mBar(symbol: SymbolId, bar: Candle): Candle[] {
   const existing = staticRecent1mBuffers.get(symbol) ?? [];
@@ -31,9 +37,52 @@ export function recordStaticLive1mBar(symbol: SymbolId, bar: Candle): Candle[] {
   if (!last || bar.time > last.time) {
     next.push({ ...bar });
   } else if (bar.time === last.time) {
-    next[next.length - 1] = { ...bar };
+    if (isFlatCandle(bar) && !isFlatCandle(last)) {
+      next[next.length - 1] = {
+        time: last.time,
+        open: last.open,
+        high: Math.max(last.high, bar.high),
+        low: Math.min(last.low, bar.low),
+        close: bar.close,
+        volume: bar.volume > 0 ? bar.volume : last.volume,
+      };
+    } else {
+      next[next.length - 1] = {
+        ...bar,
+        volume: bar.volume > 0 ? bar.volume : last.volume,
+      };
+    }
   }
   const bounded = next.length > 180 ? next.slice(next.length - 180) : next;
+  staticRecent1mBuffers.set(symbol, bounded);
+  return bounded;
+}
+
+export function recordStaticLive1mBars(symbol: SymbolId, bars: Candle[]): Candle[] {
+  if (bars.length === 0) return staticRecent1mBuffers.get(symbol) ?? [];
+  const map = new Map<number, Candle>();
+  const existing = staticRecent1mBuffers.get(symbol) ?? [];
+  for (let i = 0; i < existing.length; i++) {
+    map.set(existing[i].time, existing[i]);
+  }
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const prev = map.get(b.time);
+    if (prev && isFlatCandle(b) && !isFlatCandle(prev)) {
+      map.set(b.time, {
+        time: prev.time,
+        open: prev.open,
+        high: Math.max(prev.high, b.high),
+        low: Math.min(prev.low, b.low),
+        close: b.close,
+        volume: b.volume > 0 ? b.volume : prev.volume,
+      });
+    } else {
+      map.set(b.time, { ...b });
+    }
+  }
+  const merged = Array.from(map.values()).sort((a, b) => a.time - b.time);
+  const bounded = merged.length > 180 ? merged.slice(merged.length - 180) : merged;
   staticRecent1mBuffers.set(symbol, bounded);
   return bounded;
 }
@@ -45,11 +94,12 @@ export function getStaticLive1mBars(symbol: SymbolId): Candle[] {
 /**
  * Connects to the backend Server-Sent Events live market stream (`/api/live/stream`)
  * when running with the local Express server, and automatically falls back to direct
- * browser Binance Spot WebSocket + TradingView OANDA scanner polling on static hosts.
+ * browser Binance Spot WebSocket + TradingView OANDA scanner + Dukascopy JSONP reconciliation on static hosts.
  */
 export function startLiveFeedClient(
   onTicks: (ticks: LiveTickMessage[]) => void,
-  onStatusChange?: (connected: boolean) => void
+  onStatusChange?: (connected: boolean) => void,
+  getPrioritySymbols?: () => SymbolId[]
 ): () => void {
   if (typeof window === 'undefined') {
     return () => {};
@@ -60,6 +110,9 @@ export function startLiveFeedClient(
   let ws: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let tvPollTimer: ReturnType<typeof setInterval> | null = null;
+  let dukaPollTimer: ReturnType<typeof setInterval> | null = null;
+  let dukaInitialTimer: ReturnType<typeof setTimeout> | null = null;
+  let dukaRoundRobinIdx = 0;
   let retryAttempt = 0;
   let wsIdx = 0;
   let sseFailures = 0;
@@ -94,7 +147,7 @@ export function startLiveFeedClient(
         ask: q.ask,
         prevClose: q.prevClose,
         candle: q.candle1m,
-        recentBars: buf.slice(-4),
+        recentBars: buf.slice(-12),
         tfCandles: q.tfCandles,
         isFinal: false,
         source: 'tradingview',
@@ -106,18 +159,100 @@ export function startLiveFeedClient(
     }
   };
 
+  const pollDukascopyReconcileOnce = async () => {
+    if (closed) return;
+    const priority = (getPrioritySymbols?.() ?? []).filter((s) => supportsBrowserDukascopy(s));
+    const rrSym = STATIC_DUKA_SYMBOLS[dukaRoundRobinIdx % STATIC_DUKA_SYMBOLS.length];
+    dukaRoundRobinIdx++;
+    const targets = Array.from(new Set<SymbolId>([...priority, rrSym]));
+
+    // Reuse cached TV scanner quotes so TV-backed symbols keep their live OANDA tick price without jitter
+    const tvSymbolsToCheck = targets.filter((s) => STATIC_TV_SYMBOLS.includes(s));
+    const tvQuotes =
+      tvSymbolsToCheck.length > 0
+        ? await fetchTvScannerQuotes(tvSymbolsToCheck, 5_000)
+        : new Map();
+
+    const batch: LiveTickMessage[] = [];
+    for (const sym of targets) {
+      if (closed) return;
+      try {
+        const res = await fetchBrowserDukascopyMidCandles(sym, '1m', 16, { maxAgeMs: 10_000 });
+        if (closed || res.bars.length === 0) continue;
+        const tvQ = tvQuotes.get(sym);
+        if (tvQ) {
+          // Reconcile completed/gap 1m bars from Dukascopy while keeping TradingView's active live minute & price
+          const dukaOlder = res.bars.filter((b) => b.time < tvQ.candle1m.time);
+          const buf = recordStaticLive1mBars(sym, [...dukaOlder, tvQ.candle1m]);
+          batch.push({
+            symbol: sym,
+            price: tvQ.price,
+            bid: tvQ.bid ?? res.bid ?? undefined,
+            ask: tvQ.ask ?? res.ask ?? undefined,
+            prevClose: tvQ.prevClose,
+            candle: tvQ.candle1m,
+            recentBars: buf.slice(-16),
+            tfCandles: tvQ.tfCandles,
+            isFinal: false,
+            source: 'tradingview',
+            updatedAt: Date.now(),
+          });
+        } else {
+          const buf = recordStaticLive1mBars(sym, res.bars);
+          const latest = res.bars[res.bars.length - 1];
+          const prevClose = getLatestRealQuote(sym)?.prevClose ?? res.bars[0].open;
+          batch.push({
+            symbol: sym,
+            price: latest.close,
+            bid: res.bid ?? undefined,
+            ask: res.ask ?? undefined,
+            prevClose,
+            candle: latest,
+            recentBars: buf.slice(-16),
+            isFinal: false,
+            source: 'dukascopy',
+            updatedAt: Date.now(),
+          });
+        }
+      } catch {
+        // Ignore transient JSONP failure; next cycle retries cleanly
+      }
+    }
+    if (!closed && batch.length > 0) {
+      onTicks(batch);
+    }
+  };
+
   const startDirectTvScannerPoll = () => {
-    if (tvPollTimer != null || closed) return;
-    void pollTvScannerOnce();
-    tvPollTimer = setInterval(() => {
+    if (tvPollTimer == null && !closed) {
       void pollTvScannerOnce();
-    }, 4_000);
+      tvPollTimer = setInterval(() => {
+        void pollTvScannerOnce();
+      }, 4_000);
+    }
+    if (dukaPollTimer == null && !closed) {
+      dukaInitialTimer = setTimeout(() => {
+        dukaInitialTimer = null;
+        void pollDukascopyReconcileOnce();
+      }, 1_800);
+      dukaPollTimer = setInterval(() => {
+        void pollDukascopyReconcileOnce();
+      }, 15_000);
+    }
   };
 
   const stopDirectTvScannerPoll = () => {
     if (tvPollTimer != null) {
       clearInterval(tvPollTimer);
       tvPollTimer = null;
+    }
+    if (dukaInitialTimer != null) {
+      clearTimeout(dukaInitialTimer);
+      dukaInitialTimer = null;
+    }
+    if (dukaPollTimer != null) {
+      clearInterval(dukaPollTimer);
+      dukaPollTimer = null;
     }
   };
 

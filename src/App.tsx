@@ -76,7 +76,12 @@ export default function App() {
     void hydrateFromIndexedDB();
     const stopLiveFeed = startLiveFeedClient(
       (ticks) => useTradingStore.getState().applyLiveTicks(ticks),
-      (connected) => useTradingStore.getState().setWsConnected(connected)
+      (connected) => useTradingStore.getState().setWsConnected(connected),
+      () => {
+        const st = useTradingStore.getState();
+        const activePane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
+        return activePane ? [activePane.symbol] : [];
+      }
     );
     if (typeof window === 'undefined') {
       return () => stopLiveFeed();

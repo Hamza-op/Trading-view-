@@ -18,6 +18,10 @@ import {
 import { TIMEFRAME_SECONDS } from './instruments';
 import { fetchTvScannerQuotes, TV_SCANNER_TICKERS } from './tvScanner';
 import { getStaticLive1mBars, recordStaticLive1mBar } from './liveFeedClient';
+import {
+  fetchBrowserDukascopyMidCandles,
+  supportsBrowserDukascopy,
+} from './dukascopyBrowser';
 
 export interface ServerDatasetsResponse {
   dbExists: boolean;
@@ -252,6 +256,38 @@ async function fetchStaticTfCandles(
 
   staticFileInFlight.set(cacheKey, work);
   return work;
+}
+
+function isFlatBar(c: Candle): boolean {
+  return c.open === c.high && c.high === c.low && c.low === c.close;
+}
+
+function mergeCandlesByTimestamp(base: Candle[], overlay: Candle[]): Candle[] {
+  if (overlay.length === 0) return base;
+  if (base.length === 0) return overlay.slice().sort((a, b) => a.time - b.time);
+  const map = new Map<number, Candle>();
+  for (let i = 0; i < base.length; i++) {
+    map.set(base[i].time, base[i]);
+  }
+  for (let i = 0; i < overlay.length; i++) {
+    const inc = overlay[i];
+    const prev = map.get(inc.time);
+    if (prev && isFlatBar(inc) && !isFlatBar(prev)) {
+      map.set(inc.time, {
+        time: prev.time,
+        open: prev.open,
+        high: Math.max(prev.high, inc.high),
+        low: Math.min(prev.low, inc.low),
+        close: inc.close,
+        volume: inc.volume > 0 ? inc.volume : prev.volume,
+      });
+    } else if (prev && inc.volume <= 0 && prev.volume > 0) {
+      map.set(inc.time, { ...inc, volume: prev.volume });
+    } else {
+      map.set(inc.time, inc);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
 async function stitchStaticAsOf(
@@ -515,12 +551,80 @@ export async function fetchChartCandlesWindow(params: {
     }
 
     if (candles.length === 0) {
-      const allStatic = await fetchStaticTfCandles(symbol, tf, signal);
+      let allStatic = await fetchStaticTfCandles(symbol, tf, signal);
       if (effectiveAsOf != null) {
+        // If replay target is outside static JSON coverage, backfill via browser Dukascopy JSONP
+        if (supportsBrowserDukascopy(symbol)) {
+          const earliestStatic = allStatic[0]?.time ?? Infinity;
+          const latestStatic = allStatic.length > 0 ? allStatic[allStatic.length - 1].time : 0;
+          if (effectiveAsOf > latestStatic || effectiveAsOf < earliestStatic) {
+            try {
+              const duka = await fetchBrowserDukascopyMidCandles(
+                symbol,
+                tf,
+                Math.min(1500, limit),
+                { cursorSec: effectiveAsOf, maxAgeMs: 60_000, signal }
+              );
+              if (duka.bars.length > 0) {
+                allStatic = mergeCandlesByTimestamp(allStatic, duka.bars);
+              }
+            } catch {
+              // Keep static bars on transient error
+            }
+          }
+        }
         candles = await stitchStaticAsOf(symbol, tf, allStatic, effectiveAsOf, limit, signal);
       } else {
-        candles = allStatic.length > limit ? allStatic.slice(allStatic.length - limit) : allStatic;
-        // Overlay live TradingView OANDA candles & accumulated 1m bars in static hosting mode
+        let mergedLive = allStatic;
+
+        // Backfill EVERY candle between static snapshot end and `now` directly via Dukascopy JSONP
+        // so lower timeframes (1m/3m/5m/15m/30m/1H) and HTF never have a gap before the live candle.
+        if (supportsBrowserDukascopy(symbol)) {
+          const nowSec = Math.floor(Date.now() / 1000);
+          const tfSec = TIMEFRAME_SECONDS[tf];
+          const lastStaticTs =
+            mergedLive.length > 0 ? mergedLive[mergedLive.length - 1].time : 0;
+          const gapSec = Math.max(0, nowSec - lastStaticTs);
+          const isIntraday =
+            tf === '1m' || tf === '3m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1H';
+          const backfillLimit = isIntraday
+            ? mergedLive.length === 0 || gapSec > 12 * 3600
+              ? Math.min(1800, limit)
+              : Math.min(1800, Math.max(36, Math.ceil(gapSec / tfSec) + 24))
+            : Math.min(80, Math.max(10, Math.ceil(gapSec / tfSec) + 6));
+
+          try {
+            const duka = await fetchBrowserDukascopyMidCandles(symbol, tf, backfillLimit, {
+              maxAgeMs: isIntraday ? 8_000 : 20_000,
+              signal,
+            });
+            if (duka.bars.length > 0) {
+              // If USTEC static LTF snapshot had stale cash-only Yahoo bars, prefer clean 24/5 Dukascopy bars
+              if (symbol === 'USTEC' && isIntraday && gapSec > 6 * 3600 && duka.bars.length >= 200) {
+                const earliestDuka = duka.bars[0].time;
+                const prefix = mergedLive.filter((b) => b.time < earliestDuka);
+                mergedLive = mergeCandlesByTimestamp(prefix, duka.bars);
+              } else {
+                mergedLive = mergeCandlesByTimestamp(mergedLive, duka.bars);
+              }
+              if (symbol === 'USTEC') {
+                const lastDuka = duka.bars[duka.bars.length - 1];
+                const prevClose = latestCloseCache.get(symbol)?.prevClose ?? lastDuka.open;
+                latestCloseCache.set(symbol, {
+                  price: lastDuka.close,
+                  prevClose,
+                  time: lastDuka.time,
+                });
+              }
+            }
+          } catch {
+            // Fall back cleanly to static snapshot + TV scanner overlay
+          }
+        }
+
+        candles = mergedLive.length > limit ? mergedLive.slice(mergedLive.length - limit) : mergedLive;
+
+        // Overlay live TradingView OANDA active candle on top of the gap-free Dukascopy tail
         if (symbol !== 'BTCUSD' && TV_SCANNER_TICKERS[symbol]) {
           const quotes = await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 2500);
           const tvQ = quotes.get(symbol);
@@ -534,19 +638,11 @@ export async function fetchChartCandlesWindow(params: {
             if (tvBar) {
               const last = candles[candles.length - 1];
               if (last && last.time === tvBar.time) {
-                candles = [
-                  ...candles.slice(0, -1),
-                  { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : last.volume },
-                ];
+                candles = mergeCandlesByTimestamp(candles, [tvBar]);
               } else if (!last || tvBar.time > last.time) {
                 candles = [...candles, tvBar];
               } else if (candles.length >= 2 && candles[candles.length - 2].time === tvBar.time) {
-                const prev = candles[candles.length - 2];
-                candles = [
-                  ...candles.slice(0, -2),
-                  { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : prev.volume },
-                  candles[candles.length - 1],
-                ];
+                candles = mergeCandlesByTimestamp(candles, [tvBar]);
               }
             }
             if (candles.length > limit) {
@@ -640,8 +736,24 @@ export async function fetchChartCandlesRange(params: {
       return { candles: filtered, capped: filtered.length >= 1000 };
     }
     const allStatic = await fetchStaticTfCandles(symbol, tf, signal);
-    const filtered = allStatic.filter((c) => c.time >= from && c.time <= to);
-    return { candles: filtered, capped: false };
+    let combined = allStatic.filter((c) => c.time >= from && c.time <= to);
+    const earliestStatic = allStatic[0]?.time ?? Infinity;
+    if (supportsBrowserDukascopy(symbol) && (from < earliestStatic || combined.length < 5)) {
+      try {
+        const duka = await fetchBrowserDukascopyMidCandles(symbol, tf, 1500, {
+          cursorSec: to,
+          maxAgeMs: 120_000,
+          signal,
+        });
+        if (duka.bars.length > 0) {
+          const olderInRange = duka.bars.filter((c) => c.time >= from && c.time <= to);
+          combined = mergeCandlesByTimestamp(olderInRange, combined);
+        }
+      } catch {
+        // Keep static slice on transient network error
+      }
+    }
+    return { candles: combined, capped: false };
   }
 
   const qs = new URLSearchParams({
