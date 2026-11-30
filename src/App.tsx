@@ -360,7 +360,10 @@ export default function App() {
           <BottomDrawer />
         </main>
 
-        {/* Collapsible Right Sidebar (Watchlist / Object Tree / Data Window) */}
+        {/* Docked TradingView Order Panel (never obscures price axis or on-chart pills!) */}
+        <OrderPanel onCaptureScreenshot={captureActiveChart} />
+
+        {/* Collapsible Right Sidebar (Watchlist / Alerts / Object Tree / Data Window) */}
         <RightSidebar />
 
         {/* Far-Right Vertical Tool Rail */}
@@ -371,7 +374,6 @@ export default function App() {
       <FloatingFavoritesBar />
       <FloatingPropertiesBar />
       <ReplayBar />
-      <OrderPanel onCaptureScreenshot={captureActiveChart} />
       <Modals />
       <DataManagerModal />
       <DrawingSettingsModal />

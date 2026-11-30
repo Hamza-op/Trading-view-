@@ -44,9 +44,6 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const quickOrderLotsBySymbol = useTradingStore((s) => s.quickOrderLotsBySymbol);
   const checklistItems = useTradingStore((s) => s.checklistItems);
   const selectedChecklistIds = useTradingStore((s) => s.selectedChecklistIds);
-  const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
-  const bottomDrawerOpen = useTradingStore((s) => s.bottomDrawerOpen);
-  const bottomDrawerHeight = useTradingStore((s) => s.bottomDrawerHeight);
 
   const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
   const placeOrder = useTradingStore((s) => s.placeOrder);
@@ -235,22 +232,14 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
     setNewChecklistLabel('');
   };
 
-  const bottomClearance = bottomDrawerOpen
-    ? bottomDrawerHeight + (replayActive ? 104 : 52)
-    : replayActive
-      ? 108
-      : 64;
-
   return (
-    <div
+    <aside
       data-testid="order-panel"
-      style={{ maxHeight: `max(280px, calc(100vh - ${50 + bottomClearance}px))` }}
-      className={`fixed top-[46px] right-4 ${
-        rightSidebarOpen ? 'md:right-[340px] lg:right-[356px]' : 'md:right-[54px]'
-      } z-30 w-[312px] overflow-y-auto bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-[0_8px_30px_rgba(0,0,0,0.6)] text-xs select-none`}
+      aria-label="Order Panel"
+      className="fixed md:static right-0 top-[42px] bottom-0 md:top-auto md:bottom-auto z-30 md:z-20 w-[292px] lg:w-[304px] shrink-0 overflow-y-auto bg-[#0F0F0F] border-l border-[#2E2E2E] md:border-l-0 shadow-2xl md:shadow-none text-xs select-none flex flex-col"
     >
       {/* TradingView Order Panel Header */}
-      <div className="flex items-center justify-between px-3 py-2.5 border-b border-[#2E2E2E] bg-[#1E1E1E] sticky top-0 z-10">
+      <div className="h-[38px] flex items-center justify-between px-3 border-b border-[#2E2E2E] bg-[#0F0F0F] sticky top-0 z-10 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {!isBlindHidden && <SymbolBadge symbol={activePane.symbol} size="xs" />}
           <div className="min-w-0">
@@ -844,6 +833,6 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
           </div>
         )}
       </div>
-    </div>
+    </aside>
   );
 };

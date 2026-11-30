@@ -172,7 +172,7 @@ export const ReplayBar: React.FC = () => {
     });
   };
 
-  const bottomOffset = bottomDrawerOpen ? bottomDrawerHeight + 48 : 52;
+  const bottomOffset = bottomDrawerOpen ? bottomDrawerHeight + 52 : 88;
 
   return (
     <div

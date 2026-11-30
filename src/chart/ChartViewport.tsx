@@ -2191,9 +2191,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     if (e.button !== 0) return;
     if (e.pointerType === 'touch' && (!e.isPrimary || activeTouchIdsRef.current.size >= 2)) return;
     setActivePaneId(pane.id);
-    setContextMenu(null);
-    setAxisMenu(null);
-    setQuickQtyOpen(false);
+    const hitPopover = Boolean((e.target as HTMLElement | null)?.closest('[data-chart-popover="true"]'));
+    if (!hitPopover) {
+      setContextMenu(null);
+      setAxisMenu(null);
+      setQuickQtyOpen(false);
+    }
 
     const info = getPointerInfo(e, { allowTempMagnet: true });
     if (!info) return;
@@ -2483,9 +2486,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   // WITHOUT panning Lightweight Charts — while empty-space drags still pass straight through to LWC!
   const handleViewportPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     setActivePaneId(pane.id);
-    setContextMenu(null);
-    setAxisMenu(null);
-    setQuickQtyOpen(false);
+    const hitPopover = Boolean((e.target as HTMLElement | null)?.closest('[data-chart-popover="true"]'));
+    if (!hitPopover) {
+      setContextMenu(null);
+      setAxisMenu(null);
+      setQuickQtyOpen(false);
+    }
 
     // Track active touch pointers so 2-finger pinch zoom ALWAYS passes cleanly through to Lightweight Charts
     if (e.pointerType === 'touch') {
@@ -3253,11 +3259,16 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 </button>
 
                 {/* Center Quantity / Spread Pill (TradingView Instant Order Size) */}
-                <div className="relative flex flex-col items-center">
+                <div data-chart-popover="true" className="relative flex flex-col items-center">
                   <button
                     type="button"
                     data-testid={`instant-qty-${pane.id}`}
-                    onClick={() => setQuickQtyOpen((v) => !v)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAxisMenu(null);
+                      setContextMenu(null);
+                      setQuickQtyOpen((v) => !v);
+                    }}
                     title="Order quantity (click to change lots or switch to 1% Auto Risk)"
                     className="h-[24px] min-w-[46px] px-1.5 rounded bg-[#1E1E1E]/95 hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[11px] font-medium tabular-nums text-[#F2F2F2] flex items-center justify-center gap-0.5 transition-colors"
                   >
@@ -3494,13 +3505,27 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 ? Math.abs(priceToPips(pos.takeProfit - pos.entryPrice, pane.symbol))
                 : null;
 
+            // De-collide TP and SL badge Y coordinates vertically from the Entry pill so buttons are never occluded
+            const minGapPx = 28;
+            let tpBadgeY: number | null = tpY;
+            let slBadgeY: number | null = slY;
+            if (entryY != null && tpBadgeY != null && Math.abs(tpBadgeY - entryY) < minGapPx) {
+              tpBadgeY = pos.side === 'buy' ? entryY - minGapPx : entryY + minGapPx;
+            }
+            if (entryY != null && slBadgeY != null && Math.abs(slBadgeY - entryY) < minGapPx) {
+              slBadgeY = pos.side === 'buy' ? entryY + minGapPx : entryY - minGapPx;
+            }
+            if (tpBadgeY != null && slBadgeY != null && Math.abs(tpBadgeY - slBadgeY) < minGapPx) {
+              slBadgeY = tpBadgeY >= slBadgeY ? tpBadgeY - minGapPx : tpBadgeY + minGapPx;
+            }
+
             return (
               <React.Fragment key={pos.id}>
                 {/* Entry Price Line + TradingView Inline Controls (Qty | P&L | Drag TP | Drag SL | BE | Rev | Close) */}
                 {entryY != null && entryY > 12 && entryY < 1000 && (
                   <div
                     style={{ transform: `translateY(${entryY - 12}px)` }}
-                    className="absolute left-0 right-16 flex items-center pointer-events-none"
+                    className="absolute left-0 right-16 z-[8] hover:z-[15] flex items-center pointer-events-none"
                   >
                     <div
                       style={{ backgroundColor: sideColor }}
@@ -3570,76 +3595,86 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   </div>
                 )}
 
-                {/* Draggable Stop Loss Line with Live Projected $ Loss & Remove Button */}
-                {slY != null && slY > 8 && slY < 1000 && (
-                  <div
-                    style={{ transform: `translateY(${slY - 10}px)` }}
-                    className="absolute left-0 right-16 flex items-center pointer-events-none"
-                  >
-                    <div className="h-[1px] flex-1 border-t border-dashed border-[#F23645]" />
-                    <div className="pointer-events-auto flex items-center bg-[#131722] border border-[#F23645] rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2">
-                      <button
-                        type="button"
-                        onPointerDown={(e) => startDraggingPositionLine(e, pos, 'stopLoss')}
-                        title="Drag vertically to adjust Stop Loss"
-                        className="cursor-ns-resize flex items-center gap-1.5 px-2 py-[2px] bg-[#F23645] text-white font-semibold"
-                      >
-                        <span>SL</span>
-                        <span>{formatPrice(pos.stopLoss!, pane.symbol, pane.invertJpyUsd)}</span>
-                      </button>
-                      {slProjected != null && (
-                        <span className="px-1.5 py-[2px] text-[#F23645] font-medium">
-                          {slProjected >= 0 ? '+' : ''}${slProjected.toFixed(2)}
-                          {slDistPips != null ? ` (${slDistPips.toFixed(1)}p)` : ''}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => modifyPositionLevels(pos.id, { stopLoss: null })}
-                        title="Remove Stop Loss"
-                        aria-label="Remove Stop Loss"
-                        className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E]"
-                      >
-                        ×
-                      </button>
+                {/* Draggable Stop Loss Line (dashed at exact price; pill de-collided vertically) */}
+                {slY != null && slBadgeY != null && slY > 8 && slY < 1000 && (
+                  <>
+                    <div
+                      style={{ transform: `translateY(${slY}px)` }}
+                      className="absolute left-0 right-16 h-[1px] border-t border-dashed border-[#F23645] pointer-events-none"
+                    />
+                    <div
+                      style={{ transform: `translateY(${Math.max(8, slBadgeY - 10)}px)` }}
+                      className="absolute right-16 z-[7] hover:z-[15] flex items-center pointer-events-none"
+                    >
+                      <div className="pointer-events-auto flex items-center bg-[#131722] border border-[#F23645] rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2">
+                        <button
+                          type="button"
+                          onPointerDown={(e) => startDraggingPositionLine(e, pos, 'stopLoss')}
+                          title="Drag vertically to adjust Stop Loss"
+                          className="cursor-ns-resize flex items-center gap-1.5 px-2 py-[2px] bg-[#F23645] text-white font-semibold"
+                        >
+                          <span>SL</span>
+                          <span>{formatPrice(pos.stopLoss!, pane.symbol, pane.invertJpyUsd)}</span>
+                        </button>
+                        {slProjected != null && (
+                          <span className="px-1.5 py-[2px] text-[#F23645] font-medium">
+                            {slProjected >= 0 ? '+' : ''}${slProjected.toFixed(2)}
+                            {slDistPips != null ? ` (${slDistPips.toFixed(1)}p)` : ''}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => modifyPositionLevels(pos.id, { stopLoss: null })}
+                          title="Remove Stop Loss"
+                          aria-label="Remove Stop Loss"
+                          className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#F23645] hover:text-white border-l border-[#2E2E2E]"
+                        >
+                          ×
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  </>
                 )}
 
-                {/* Draggable Take Profit Line with Live Projected $ Profit & Remove Button */}
-                {tpY != null && tpY > 8 && tpY < 1000 && (
-                  <div
-                    style={{ transform: `translateY(${tpY - 10}px)` }}
-                    className="absolute left-0 right-16 flex items-center pointer-events-none"
-                  >
-                    <div className="h-[1px] flex-1 border-t border-dashed border-[#089981]" />
-                    <div className="pointer-events-auto flex items-center bg-[#131722] border border-[#089981] rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2">
-                      <button
-                        type="button"
-                        onPointerDown={(e) => startDraggingPositionLine(e, pos, 'takeProfit')}
-                        title="Drag vertically to adjust Take Profit"
-                        className="cursor-ns-resize flex items-center gap-1.5 px-2 py-[2px] bg-[#089981] text-white font-semibold"
-                      >
-                        <span>TP</span>
-                        <span>{formatPrice(pos.takeProfit!, pane.symbol, pane.invertJpyUsd)}</span>
-                      </button>
-                      {tpProjected != null && (
-                        <span className="px-1.5 py-[2px] text-[#089981] font-medium">
-                          {tpProjected >= 0 ? '+' : ''}${tpProjected.toFixed(2)}
-                          {tpDistPips != null ? ` (${tpDistPips.toFixed(1)}p)` : ''}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => modifyPositionLevels(pos.id, { takeProfit: null })}
-                        title="Remove Take Profit"
-                        aria-label="Remove Take Profit"
-                        className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#089981] hover:text-white border-l border-[#2E2E2E]"
-                      >
-                        ×
-                      </button>
+                {/* Draggable Take Profit Line (dashed at exact price; pill de-collided vertically) */}
+                {tpY != null && tpBadgeY != null && tpY > 8 && tpY < 1000 && (
+                  <>
+                    <div
+                      style={{ transform: `translateY(${tpY}px)` }}
+                      className="absolute left-0 right-16 h-[1px] border-t border-dashed border-[#089981] pointer-events-none"
+                    />
+                    <div
+                      style={{ transform: `translateY(${Math.max(8, tpBadgeY - 10)}px)` }}
+                      className="absolute right-16 z-[7] hover:z-[15] flex items-center pointer-events-none"
+                    >
+                      <div className="pointer-events-auto flex items-center bg-[#131722] border border-[#089981] rounded-[4px] text-[10.5px] tabular-nums shadow overflow-hidden mr-2">
+                        <button
+                          type="button"
+                          onPointerDown={(e) => startDraggingPositionLine(e, pos, 'takeProfit')}
+                          title="Drag vertically to adjust Take Profit"
+                          className="cursor-ns-resize flex items-center gap-1.5 px-2 py-[2px] bg-[#089981] text-white font-semibold"
+                        >
+                          <span>TP</span>
+                          <span>{formatPrice(pos.takeProfit!, pane.symbol, pane.invertJpyUsd)}</span>
+                        </button>
+                        {tpProjected != null && (
+                          <span className="px-1.5 py-[2px] text-[#089981] font-medium">
+                            {tpProjected >= 0 ? '+' : ''}${tpProjected.toFixed(2)}
+                            {tpDistPips != null ? ` (${tpDistPips.toFixed(1)}p)` : ''}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => modifyPositionLevels(pos.id, { takeProfit: null })}
+                          title="Remove Take Profit"
+                          aria-label="Remove Take Profit"
+                          className="px-1.5 py-[2px] text-[#9598A1] hover:bg-[#089981] hover:text-white border-l border-[#2E2E2E]"
+                        >
+                          ×
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  </>
                 )}
               </React.Fragment>
             );
@@ -3741,6 +3776,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             <>
               <button
                 type="button"
+                data-chart-popover="true"
                 data-testid={`price-axis-plus-${pane.id}`}
                 style={{ top: Math.max(24, anchor.y - 10), right: axisWidth + 4 }}
                 onClick={(e) => {
@@ -3751,13 +3787,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 }}
                 title={`Quick order or alert @ ${formatPrice(anchor.price, pane.symbol, pane.invertJpyUsd)}`}
                 aria-label="Add order or alert at price"
-                className="absolute z-[9] w-5 h-5 rounded bg-[#2E2E2E] hover:bg-[#2962FF] border border-[#4A4A4A] hover:border-[#2962FF] text-[#F2F2F2] flex items-center justify-center shadow transition-colors"
+                className="absolute z-[12] w-5 h-5 rounded bg-[#2E2E2E] hover:bg-[#2962FF] border border-[#4A4A4A] hover:border-[#2962FF] text-[#F2F2F2] flex items-center justify-center shadow transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={2} />
               </button>
 
               {axisMenu && (
                 <div
+                  data-chart-popover="true"
+                  data-testid={`price-axis-menu-${pane.id}`}
                   onMouseDown={(e) => e.stopPropagation()}
                   style={{
                     top: Math.max(12, Math.min(axisMenu.y - 14, (containerRef.current?.clientHeight ?? 500) - 210)),
@@ -3954,6 +3992,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           : null;
         return (
           <div
+            data-chart-popover="true"
             data-testid="chart-context-menu"
             style={{
               left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 264)),

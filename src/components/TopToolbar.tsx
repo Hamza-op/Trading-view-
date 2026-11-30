@@ -251,14 +251,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
 
         {/* Intervals */}
         <div className="flex items-center h-full shrink-0">
-          <div className="hidden md:flex items-center h-full">
+          <div className="hidden xl:flex items-center h-full">
             {favTfs.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => setPaneTimeframe(activePane.id, tf)}
                 title={TF_LONG_LABEL[tf]}
-                className={`tv-btn !px-[6px] !text-[13px] ${
+                className={`tv-btn !px-[5px] !text-[13px] ${
                   activePane.timeframe === tf ? '!text-[#2962FF]' : ''
                 }`}
               >
@@ -274,7 +274,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
               aria-label="Select Timeframe"
               className={`tv-btn !px-1.5 ${openMenu === 'tf' ? 'bg-[#2E2E2E]' : ''}`}
             >
-              <span className={`text-[#2962FF] ${activeIsFav ? 'md:hidden' : ''}`}>
+              <span className={`text-[#2962FF] ${activeIsFav ? 'xl:hidden' : ''}`}>
                 {TF_LABEL[activePane.timeframe]}
               </span>
               <ChevronDown className="w-4 h-4 text-[#DBDBDB]" strokeWidth={1.5} />
@@ -347,7 +347,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           className="tv-btn shrink-0"
         >
           <Activity {...ICON} />
-          <span className="hidden md:inline">Indicators</span>
+          <span className="hidden lg:inline">Indicators</span>
         </button>
 
         <div className="tv-sep hidden sm:block" />
@@ -365,7 +365,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           className="tv-btn shrink-0 relative"
         >
           <Bell className="w-[18px] h-[18px]" strokeWidth={1.5} />
-          <span className="hidden lg:inline">Alert</span>
+          <span className="hidden xl:inline">Alert</span>
           {activeAlertsCount > 0 && (
             <span className="min-w-[15px] h-[15px] px-1 rounded-full bg-[#F7A600] text-[#0F0F0F] text-[10px] font-semibold tabular-nums flex items-center justify-center leading-none">
               {activeAlertsCount}
@@ -384,7 +384,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           className={`tv-btn shrink-0 ${replayActive ? '!text-[#2962FF]' : ''}`}
         >
           <Rewind {...ICON} />
-          <span className="hidden sm:inline">Replay</span>
+          <span className="hidden lg:inline">Replay</span>
         </button>
 
         {!isBlindHidden && (
@@ -400,7 +400,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           </button>
         )}
 
-        <div className="tv-sep hidden xl:block" />
+        <div className="tv-sep hidden 2xl:block" />
 
         <button
           type="button"
@@ -408,7 +408,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           disabled={undoStack.length === 0}
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
-          className="tv-btn tv-btn-icon hidden xl:inline-flex shrink-0"
+          className="tv-btn tv-btn-icon hidden 2xl:inline-flex shrink-0"
         >
           <Undo2 {...ICON} />
         </button>
@@ -418,7 +418,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           disabled={redoStack.length === 0}
           title="Redo (Ctrl+Y)"
           aria-label="Redo"
-          className="tv-btn tv-btn-icon hidden xl:inline-flex shrink-0"
+          className="tv-btn tv-btn-icon hidden 2xl:inline-flex shrink-0"
         >
           <Redo2 {...ICON} />
         </button>
