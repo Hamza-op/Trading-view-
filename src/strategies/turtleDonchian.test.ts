@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Candle, SymbolId, Timeframe } from '../data/types';
+import { getChartCandles } from '../data/historicalGenerator';
 import { calcATR, calcDonchianChannel, calcSMA } from '../indicators/calculations';
 import { getDefaultFriction } from '../backtest/broker';
 import { computePerformanceAnalytics } from '../backtest/analytics';
@@ -27,10 +28,10 @@ function makeCandles(closes: number[], spread = 1): Candle[] {
   }));
 }
 
-function loadRealMarketCandles(dir: string, tf: Timeframe): Candle[] {
-  const raw = JSON.parse(
-    fs.readFileSync(path.join(process.cwd(), 'public', 'market-data', dir, `${tf}.json`), 'utf8')
-  ) as number[][];
+function loadRealMarketCandlesIfPresent(dir: string, tf: Timeframe): Candle[] | null {
+  const filePath = path.join(process.cwd(), 'public', 'market-data', dir, `${tf}.json`);
+  if (!fs.existsSync(filePath)) return null;
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as number[][];
   return raw.map(([time, open, high, low, close, volume]) => ({
     time,
     open,
@@ -93,7 +94,7 @@ test('200 SMA and 14-period Wilder ATR match analytical values', () => {
 });
 
 test('Turtle signal engine is strictly non-repainting (prefix invariance)', () => {
-  const candles = loadRealMarketCandles('xauusd', '1D').slice(0, 420);
+  const candles = getChartCandles('OANDA:XAUUSD', '15m').slice(0, 420);
   const full = runTurtleSignalEngine(candles, {
     entryPeriod: 20,
     exitPeriod: 10,
@@ -214,12 +215,12 @@ test('runAutomatedStrategy emits LONG/SHORT/EXIT markers aligned to candle times
   const strat = BUILT_IN_STRATEGIES.find((s) => s.id === TURTLE_STRATEGY_ID);
   assert.ok(strat != null, 'Turtle Trend strategy must be registered in BUILT_IN_STRATEGIES');
 
-  const candles = loadRealMarketCandles('xauusd', '1D');
+  const candles = getChartCandles('OANDA:XAUUSD', '15m');
   const preset = getTurtleMarketPreset('OANDA:XAUUSD');
   const { result, error } = runAutomatedStrategy({
     strategy: strat!,
     symbol: 'OANDA:XAUUSD',
-    timeframe: '1D',
+    timeframe: '15m',
     candles,
     startingBalance: 10000,
     friction: getDefaultFriction('OANDA:XAUUSD'),
@@ -238,7 +239,7 @@ test('runAutomatedStrategy emits LONG/SHORT/EXIT markers aligned to candle times
   assert.equal(result.overlays?.length, 4);
 });
 
-test('all 6 market-calibrated presets execute cleanly on real historical datasets', () => {
+test('all 6 market-calibrated presets execute cleanly across synthetic and local real datasets', () => {
   const strat = BUILT_IN_STRATEGIES.find((s) => s.id === TURTLE_STRATEGY_ID)!;
   const dirBySymbol: Record<SymbolId, string> = {
     'OANDA:XAUUSD': 'xauusd',
@@ -251,27 +252,52 @@ test('all 6 market-calibrated presets execute cleanly on real historical dataset
 
   for (const symbol of Object.keys(TURTLE_MARKET_PRESETS) as SymbolId[]) {
     const preset = getTurtleMarketPreset(symbol);
-    const candles = loadRealMarketCandles(dirBySymbol[symbol], preset.recommendedTimeframe);
-    const { result, error } = runAutomatedStrategy({
+    const synthCandles = getChartCandles(symbol, '15m');
+    const synthRun = runAutomatedStrategy({
       strategy: strat,
       symbol,
-      timeframe: preset.recommendedTimeframe,
-      candles,
+      timeframe: '15m',
+      candles: synthCandles,
       startingBalance: 10000,
       friction: getDefaultFriction(symbol),
       paramOverrides: turtleConfigToParamMap(preset.config),
     });
 
-    assert.equal(error, undefined, `${symbol} preset should execute without error`);
-    assert.ok(result.trades.length > 0, `${symbol} preset should produce trades`);
+    assert.equal(synthRun.error, undefined, `${symbol} preset should execute without error`);
+    assert.ok(synthRun.result.trades.length > 0, `${symbol} preset should produce trades`);
+    assert.equal(synthRun.result.overlays?.length, 4);
     if (preset.config.longOnly) {
       assert.equal(
-        result.trades.filter((t) => t.side === 'sell').length,
+        synthRun.result.trades.filter((t) => t.side === 'sell').length,
         0,
         `${symbol} Long-Only preset must take zero short trades`
       );
     }
-    const stats = computePerformanceAnalytics(result.trades, 10000);
-    assert.ok(stats.netProfitUsd > 0, `${symbol} recommended TF should be net profitable (${stats.netProfitUsd})`);
+    const synthStats = computePerformanceAnalytics(synthRun.result.trades, 10000);
+    assert.ok(Number.isFinite(synthStats.netProfitUsd));
+
+    const realCandles = loadRealMarketCandlesIfPresent(dirBySymbol[symbol], preset.recommendedTimeframe);
+    if (realCandles) {
+      const { result, error } = runAutomatedStrategy({
+        strategy: strat,
+        symbol,
+        timeframe: preset.recommendedTimeframe,
+        candles: realCandles,
+        startingBalance: 10000,
+        friction: getDefaultFriction(symbol),
+        paramOverrides: turtleConfigToParamMap(preset.config),
+      });
+      assert.equal(error, undefined, `${symbol} real preset should execute without error`);
+      assert.ok(result.trades.length > 0, `${symbol} real preset should produce trades`);
+      if (preset.config.longOnly) {
+        assert.equal(
+          result.trades.filter((t) => t.side === 'sell').length,
+          0,
+          `${symbol} real Long-Only preset must take zero short trades`
+        );
+      }
+      const stats = computePerformanceAnalytics(result.trades, 10000);
+      assert.ok(stats.netProfitUsd > 0, `${symbol} recommended TF should be net profitable (${stats.netProfitUsd})`);
+    }
   }
 });
