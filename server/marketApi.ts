@@ -831,7 +831,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
     }
   });
 
-  // 4. GET /api/exec-bars?symbol=&from=&to=
+  // 4. GET /api/exec-bars?symbol=&from=&to=&tf=
   app.get('/api/exec-bars', async (req: Request, res: Response) => {
     const symbol = parseSymbolParam(req.query.symbol);
     if (!symbol) {
@@ -840,6 +840,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
     }
     const fromParam = parseOptionalIntParam(req.query.from);
     const toParam = parseOptionalIntParam(req.query.to);
+    const preferredTf = parseTimeframeParam(req.query.tf ?? '1m') ?? '1m';
     if (fromParam == null || Number.isNaN(fromParam) || toParam == null || Number.isNaN(toParam)) {
       res.status(400).json({ error: 'Both from and to integer timestamps (UTC seconds) are required' });
       return;
@@ -863,7 +864,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
           .all(symbol, fromParam, toParam, MAX_EXEC_BARS) as ApiCandle[];
 
         if (toParam > ds.max_ts) {
-          const liveTail = await fetchLiveCandlesForSymbol(symbol, '1m', 1000, {
+          const liveTail = await fetchLiveCandlesForSymbol(symbol, '1m', 1500, {
             afterTs: Math.max(fromParam, ds.max_ts),
             asOf: toParam,
           });
@@ -872,11 +873,60 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
           );
         }
       } else {
-        const live1m = await fetchLiveCandlesForSymbol(symbol, '1m', 1000, {
-          afterTs: fromParam,
-          asOf: toParam,
-        });
-        bars = live1m.filter((b) => b.time > fromParam && b.time <= toParam);
+        const spanSec = Math.max(60, toParam - fromParam);
+        if (symbol === 'BTCUSD') {
+          // Paginate Binance 1m cleanly when spanning > 900 minutes (e.g. a full 1,440-minute day chunk)
+          if (spanSec <= 900 * 60) {
+            const live1m = await fetchLiveCandlesForSymbol(symbol, '1m', 1000, {
+              afterTs: fromParam + 1,
+              asOf: toParam,
+            });
+            bars = live1m.filter((b) => b.time > fromParam && b.time <= toParam);
+          } else if (spanSec <= 2 * 86400) {
+            const mid = fromParam + Math.floor(spanSec / 2);
+            const [part1, part2] = await Promise.all([
+              fetchLiveCandlesForSymbol(symbol, '1m', 1000, { afterTs: fromParam + 1, asOf: mid }),
+              fetchLiveCandlesForSymbol(symbol, '1m', 1000, { afterTs: mid + 1, asOf: toParam }),
+            ]);
+            bars = mergeCandlesByTime(part1, part2).filter(
+              (b) => b.time > fromParam && b.time <= toParam
+            );
+          } else {
+            const coarseTf: Timeframe =
+              spanSec <= 5 * 86400 ? '5m' : spanSec <= 15 * 86400 ? '15m' : '1H';
+            const liveCoarse = await fetchLiveCandlesForSymbol(symbol, coarseTf, 1000, {
+              afterTs: fromParam + 1,
+              asOf: toParam,
+            });
+            bars = liveCoarse.filter((b) => b.time > fromParam && b.time <= toParam);
+          }
+        } else {
+          // Dukascopy / OANDA: request full day capacity (up to 5,000 bars) and fall back to coarser TFs if 1m is unavailable historically
+          const tfCandidates: Timeframe[] = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
+          const startIdx =
+            spanSec > 3 * 86400
+              ? Math.max(0, tfCandidates.indexOf('5m'))
+              : 0;
+          const orderedTfs: Timeframe[] = [];
+          for (let i = startIdx; i < tfCandidates.length; i++) {
+            orderedTfs.push(tfCandidates[i]);
+          }
+          if (!orderedTfs.includes(preferredTf)) orderedTfs.unshift(preferredTf);
+
+          for (const tryTf of orderedTfs) {
+            const trySec = TF_SECONDS[tryTf];
+            const needed = Math.min(5000, Math.max(1500, Math.ceil(spanSec / trySec) + 20));
+            const liveBars = await fetchLiveCandlesForSymbol(symbol, tryTf, needed, {
+              afterTs: fromParam,
+              asOf: toParam,
+            });
+            const filtered = liveBars.filter((b) => b.time > fromParam && b.time <= toParam);
+            if (filtered.length > 0) {
+              bars = filtered;
+              break;
+            }
+          }
+        }
       }
 
       if (ds?.max_ts != null && toParam < ds.max_ts) {
@@ -935,11 +985,24 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       }
 
       if (nextTs == null) {
-        const live1m = await fetchLiveCandlesForSymbol(symbol, '1m', 1000, {
-          afterTs: afterParam + 1,
-        });
-        const found = live1m.find((b) => b.time > afterParam);
-        nextTs = found ? found.time : null;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const probeEnd = Math.min(nowSec, afterParam + 5 * 86400);
+        const preferredTf = parseTimeframeParam(req.query.tf ?? '1m') ?? '1m';
+        const tryTfs: Timeframe[] =
+          symbol === 'BTCUSD'
+            ? ['1m', '5m', '1H']
+            : Array.from(new Set<Timeframe>([preferredTf, '1m', '5m', '15m', '1H', '4H', '1D']));
+        for (const tryTf of tryTfs) {
+          const liveBars = await fetchLiveCandlesForSymbol(symbol, tryTf, 2000, {
+            afterTs: afterParam + 1,
+            asOf: probeEnd,
+          });
+          const found = liveBars.find((b) => b.time > afterParam);
+          if (found) {
+            nextTs = found.time;
+            break;
+          }
+        }
       }
 
       res.json({

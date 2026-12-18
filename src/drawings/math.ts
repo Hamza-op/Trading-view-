@@ -240,6 +240,7 @@ export function applyShiftConstraint(
 /**
  * Returns interactive anchor screen coordinates for a drawing:
  * - Rectangle: 4 corners (0=p0, 1=p1, 2=(p1.x, p0.y), 3=(p0.x, p1.y))
+ *   + 4 edge midpoints (4=(midX, p0.y), 5=(midX, p1.y), 6=(p0.x, midY), 7=(p1.x, midY))
  * - Long/Short Position: 0=Entry-Left, 1=Entry-Right (duration), 2=Stop-Center, 3=Target-Center
  * - Other tools: mapped screen coordinates of drawing.points
  */
@@ -256,11 +257,17 @@ export function getDrawingAnchors(drawing: DrawingObject, mapper: CanvasMapper):
   if (drawing.tool === 'rectangle' && pts.length >= 2) {
     const p0 = pts[0];
     const p1 = pts[1];
+    const midX = (p0.x + p1.x) / 2;
+    const midY = (p0.y + p1.y) / 2;
     return [
       p0,
       p1,
       { x: p1.x, y: p0.y },
       { x: p0.x, y: p1.y },
+      { x: midX, y: p0.y },
+      { x: midX, y: p1.y },
+      { x: p0.x, y: midY },
+      { x: p1.x, y: midY },
     ];
   }
 
@@ -301,7 +308,7 @@ export function computeResizedDrawingPoints(
   const decimals = decimalsOverride ?? spec.decimals;
   const minTick = spec.tickSize || Math.pow(10, -decimals);
 
-  // 4-corner Rectangle resizing
+  // 8-handle Rectangle resizing (4 corners + 4 edge midpoints)
   if (drawing.tool === 'rectangle' && origPoints.length >= 2) {
     const p0 = { ...origPoints[0] };
     const p1 = { ...origPoints[1] };
@@ -327,6 +334,30 @@ export function computeResizedDrawingPoints(
           { time: newPoint.time, price: p0.price },
           { time: p1.time, price: newPoint.price },
         ],
+      };
+    }
+    if (anchorIndex === 4) {
+      // Edge midpoint at p0.price (vertical resize)
+      return {
+        points: [{ time: p0.time, price: newPoint.price }, p1],
+      };
+    }
+    if (anchorIndex === 5) {
+      // Edge midpoint at p1.price (vertical resize)
+      return {
+        points: [p0, { time: p1.time, price: newPoint.price }],
+      };
+    }
+    if (anchorIndex === 6) {
+      // Edge midpoint at p0.time (horizontal resize)
+      return {
+        points: [{ time: newPoint.time, price: p0.price }, p1],
+      };
+    }
+    if (anchorIndex === 7) {
+      // Edge midpoint at p1.time (horizontal resize)
+      return {
+        points: [p0, { time: newPoint.time, price: p1.price }],
       };
     }
   }
@@ -403,6 +434,8 @@ function getAnchorCursor(drawing: DrawingObject, anchorIndex: number): string {
   if (drawing.tool === 'rectangle') {
     if (anchorIndex === 0 || anchorIndex === 1) return 'nwse-resize';
     if (anchorIndex === 2 || anchorIndex === 3) return 'nesw-resize';
+    if (anchorIndex === 4 || anchorIndex === 5) return 'ns-resize';
+    if (anchorIndex === 6 || anchorIndex === 7) return 'ew-resize';
   }
   return 'pointer';
 }
@@ -781,6 +814,180 @@ export function hitTestDrawing(
   }
 
   return { hit: false, anchorIndex: -1, cursor: 'default' };
+}
+
+function pointInBox(p: ScreenPoint, minX: number, maxX: number, minY: number, maxY: number): boolean {
+  return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
+}
+
+function segmentsIntersect(a: ScreenPoint, b: ScreenPoint, c: ScreenPoint, d: ScreenPoint): boolean {
+  const ccw = (p1: ScreenPoint, p2: ScreenPoint, p3: ScreenPoint) =>
+    (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
+  return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+}
+
+function segmentIntersectsBox(
+  a: ScreenPoint,
+  b: ScreenPoint,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number
+): boolean {
+  if (pointInBox(a, minX, maxX, minY, maxY) || pointInBox(b, minX, maxX, minY, maxY)) return true;
+  if (Math.max(a.x, b.x) < minX || Math.min(a.x, b.x) > maxX || Math.max(a.y, b.y) < minY || Math.min(a.y, b.y) > maxY) {
+    return false;
+  }
+  const tl = { x: minX, y: minY };
+  const tr = { x: maxX, y: minY };
+  const br = { x: maxX, y: maxY };
+  const bl = { x: minX, y: maxY };
+  return (
+    segmentsIntersect(a, b, tl, tr) ||
+    segmentsIntersect(a, b, tr, br) ||
+    segmentsIntersect(a, b, br, bl) ||
+    segmentsIntersect(a, b, bl, tl)
+  );
+}
+
+/**
+ * Tests whether a drawing intersects a screen-space selection marquee rectangle (Ctrl+Drag multi-select).
+ */
+export function doesDrawingIntersectRect(
+  drawing: DrawingObject,
+  rect: { x1: number; y1: number; x2: number; y2: number },
+  mapper: CanvasMapper
+): boolean {
+  const minX = Math.min(rect.x1, rect.x2);
+  const maxX = Math.max(rect.x1, rect.x2);
+  const minY = Math.min(rect.y1, rect.y2);
+  const maxY = Math.max(rect.y1, rect.y2);
+  const plotW = mapper.plotWidth ?? mapper.width;
+
+  const anchors = getDrawingAnchors(drawing, mapper);
+  if (anchors.length === 0) return false;
+
+  // 1. Any anchor inside marquee box -> immediate hit
+  for (let i = 0; i < anchors.length; i++) {
+    if (pointInBox(anchors[i], minX, maxX, minY, maxY)) return true;
+  }
+
+  // 2. Infinite / semi-infinite lines
+  if (drawing.tool === 'horizontal_line') {
+    return anchors[0].y >= minY && anchors[0].y <= maxY;
+  }
+  if (drawing.tool === 'horizontal_ray') {
+    return anchors[0].y >= minY && anchors[0].y <= maxY && maxX >= anchors[0].x;
+  }
+  if (drawing.tool === 'vertical_line') {
+    return anchors[0].x >= minX && anchors[0].x <= maxX;
+  }
+  if (drawing.tool === 'cross_line') {
+    return (anchors[0].y >= minY && anchors[0].y <= maxY) || (anchors[0].x >= minX && anchors[0].x <= maxX);
+  }
+
+  // 3. Long / Short Position boxes
+  if ((drawing.tool === 'long_position' || drawing.tool === 'short_position') && drawing.positionMeta) {
+    const x1 = anchors[0].x;
+    const x2 = anchors[1]?.x ?? x1 + 140;
+    const yEntry = anchors[0].y;
+    const yStop = mapper.priceToY(drawing.positionMeta.stopPrice) ?? yEntry;
+    const yTarget = mapper.priceToY(drawing.positionMeta.targetPrice) ?? yEntry;
+    const bMinX = Math.min(x1, x2);
+    const bMaxX = Math.max(x1, x2);
+    const bMinY = Math.min(yEntry, yStop, yTarget);
+    const bMaxY = Math.max(yEntry, yStop, yTarget);
+    return bMinX <= maxX && bMaxX >= minX && bMinY <= maxY && bMaxY >= minY;
+  }
+
+  // 4. Box-like tools (Rectangle, Fib Retracement, Ellipse, Circle, Ranges, Gann Box, FRVP)
+  if (
+    [
+      'rectangle',
+      'fib_retracement',
+      'gann_box',
+      'frvp',
+      'price_range',
+      'date_range',
+      'date_price_range',
+      'bars_pattern',
+      'ghost_feed',
+      'ellipse',
+    ].includes(drawing.tool) &&
+    anchors.length >= 2
+  ) {
+    const bMinX = drawing.style.extendLeft ? 0 : Math.min(anchors[0].x, anchors[1].x);
+    const bMaxX = drawing.style.extendRight ? plotW : Math.max(anchors[0].x, anchors[1].x);
+    const bMinY = Math.min(anchors[0].y, anchors[1].y);
+    const bMaxY = Math.max(anchors[0].y, anchors[1].y);
+    return bMinX <= maxX && bMaxX >= minX && bMinY <= maxY && bMaxY >= minY;
+  }
+
+  if (drawing.tool === 'circle' && anchors.length >= 2) {
+    const r = Math.hypot(anchors[1].x - anchors[0].x, anchors[1].y - anchors[0].y);
+    const closestX = Math.max(minX, Math.min(anchors[0].x, maxX));
+    const closestY = Math.max(minY, Math.min(anchors[0].y, maxY));
+    return Math.hypot(anchors[0].x - closestX, anchors[0].y - closestY) <= r;
+  }
+
+  // 5. Text & Annotations bounding boxes
+  if (
+    ['text', 'anchored_text', 'price_label', 'flag_mark', 'signpost', 'note', 'price_note', 'callout'].includes(
+      drawing.tool
+    )
+  ) {
+    const p0 = anchors[0];
+    const labelLen = Math.max(5, (drawing.text || 'Analysis Note').length);
+    const estW = Math.min(260, labelLen * 7.5 + 24);
+    const bMinX = p0.x - 8;
+    const bMaxX = p0.x + estW;
+    const bMinY = p0.y - 24;
+    const bMaxY = p0.y + 12;
+    return bMinX <= maxX && bMaxX >= minX && bMinY <= maxY && bMaxY >= minY;
+  }
+
+  // 6. Extended Trend Line / Ray / Extended Line
+  if (
+    (drawing.tool === 'trend_line' ||
+      drawing.tool === 'ray' ||
+      drawing.tool === 'extended_line' ||
+      drawing.tool === 'info_line' ||
+      drawing.tool === 'trend_angle') &&
+    anchors.length >= 2
+  ) {
+    const a = anchors[0];
+    const b = anchors[1];
+    const extL = drawing.tool === 'extended_line' || (drawing.tool === 'trend_line' && !!drawing.style.extendLeft);
+    const extR =
+      drawing.tool === 'ray' ||
+      drawing.tool === 'extended_line' ||
+      (drawing.tool === 'trend_line' && !!drawing.style.extendRight);
+    let pA = a;
+    let pB = b;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    if (Math.abs(dx) > 0.001) {
+      const slope = dy / dx;
+      if (extL) {
+        const tx = dx >= 0 ? 0 : plotW;
+        pA = { x: tx, y: a.y + (tx - a.x) * slope };
+      }
+      if (extR) {
+        const tx = dx >= 0 ? plotW : 0;
+        pB = { x: tx, y: a.y + (tx - a.x) * slope };
+      }
+    }
+    return segmentIntersectsBox(pA, pB, minX, maxX, minY, maxY);
+  }
+
+  // 7. Generic segments (Brush, Highlighter, Path, Polyline, Arrow, Patterns, Channels, etc.)
+  for (let i = 0; i < anchors.length - 1; i++) {
+    if (segmentIntersectsBox(anchors[i], anchors[i + 1], minX, maxX, minY, maxY)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**

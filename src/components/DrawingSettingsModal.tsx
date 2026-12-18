@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Plus, Sliders, Trash2, X } from 'lucide-react';
+import { Plus, RotateCcw, Sliders, Trash2, X } from 'lucide-react';
 import { INSTRUMENTS, TIMEFRAMES } from '../data/instruments';
-import { DEFAULT_FIB_LEVELS } from '../drawings/catalog';
+import { DEFAULT_FIB_LEVELS, createDefaultDrawingStyle } from '../drawings/catalog';
 import { useTradingStore } from '../store/useTradingStore';
 
 const COLOR_SWATCHES = [
@@ -11,7 +11,7 @@ const COLOR_SWATCHES = [
   '#FBC02D',
   '#FF9800',
   '#AB47BC',
-  '#29B6F6',
+  '#26C6DA',
   '#DBDBDB',
   '#787B86',
   '#FFFFFF',
@@ -44,6 +44,7 @@ export const DrawingSettingsModal: React.FC = () => {
 
   const spec = INSTRUMENTS[drawing.symbol];
   const isPosition = drawing.tool === 'long_position' || drawing.tool === 'short_position';
+  const isRect = drawing.tool === 'rectangle';
   const isFib = drawing.tool === 'fib_retracement';
   const supportsExtend = [
     'trend_line',
@@ -62,11 +63,35 @@ export const DrawingSettingsModal: React.FC = () => {
     drawing.tool
   );
 
+  const supportsFill = [
+    'rectangle',
+    'rotated_rectangle',
+    'circle',
+    'ellipse',
+    'triangle',
+    'arc',
+    'parallel_channel',
+    'flat_channel',
+    'disjoint_channel',
+    'fib_retracement',
+    'gann_box',
+    'price_range',
+    'date_range',
+    'date_price_range',
+  ].includes(drawing.tool);
+
   const patchStyle = (partial: Partial<typeof drawing.style>) => {
     updateDrawing(drawing.id, { style: { ...drawing.style, ...partial } }, true);
   };
 
   const fibLevels = drawing.style.fibLevels ?? DEFAULT_FIB_LEVELS;
+  const strokeAlpha = drawing.style.showBorder === false ? 0 : (drawing.style.strokeOpacity ?? 1);
+  const fillAlpha = drawing.style.showFill === false ? 0 : drawing.style.fillOpacity;
+  const midlineEnabled =
+    drawing.tool === 'rectangle'
+      ? Boolean(drawing.style.showMidline)
+      : drawing.style.showMidline !== false;
+  const midlineAlpha = drawing.style.midlineOpacity ?? 0.85;
 
   return (
     <div
@@ -78,7 +103,7 @@ export const DrawingSettingsModal: React.FC = () => {
       onClick={() => setEditingDrawingSettingsId(null)}
     >
       <div
-        className="w-full max-w-[460px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden text-xs"
+        className="w-full max-w-[490px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-lg shadow-2xl overflow-hidden text-xs"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -100,7 +125,7 @@ export const DrawingSettingsModal: React.FC = () => {
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-[#2E2E2E] px-4 gap-4 bg-[#181C27]">
+        <div className="flex border-b border-[#2E2E2E] px-4 gap-5 bg-[#181C27]">
           {(['style', 'coordinates', 'visibility'] as const).map((t) => (
             <button
               key={t}
@@ -118,19 +143,41 @@ export const DrawingSettingsModal: React.FC = () => {
         </div>
 
         {/* Tab Body */}
-        <div className="p-4 max-h-[62vh] overflow-y-auto space-y-4">
+        <div className="p-4 max-h-[65vh] overflow-y-auto space-y-4">
           {tab === 'style' && (
             <>
-              {/* Stroke Color & Quick Swatches */}
-              <div className="space-y-1.5">
+              {/* Border / Line Section (Toggle + Color + Opacity 0-100% + Width + Style) */}
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-[#9598A1]">Line / Border Color</label>
+                  <label className="flex items-center gap-2 text-[#F2F2F2] font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="settings-border-toggle"
+                      checked={drawing.style.showBorder !== false && strokeAlpha > 0}
+                      onChange={(e) =>
+                        patchStyle({
+                          showBorder: e.target.checked,
+                          strokeOpacity: e.target.checked
+                            ? Math.max(0.1, drawing.style.strokeOpacity ?? 1)
+                            : 0,
+                        })
+                      }
+                      className="accent-[#2962FF]"
+                    />
+                    <span>{isRect ? 'Border' : 'Line / Border'}</span>
+                  </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="color"
                       aria-label="Line color"
                       value={drawing.style.strokeColor}
-                      onChange={(e) => patchStyle({ strokeColor: e.target.value })}
+                      onChange={(e) =>
+                        patchStyle({
+                          strokeColor: e.target.value,
+                          showBorder: true,
+                          strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+                        })
+                      }
                       className="w-6 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
                     />
                     <span className="font-mono text-[11px] text-[#DBDBDB] uppercase">
@@ -138,13 +185,20 @@ export const DrawingSettingsModal: React.FC = () => {
                     </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 pt-0.5">
+
+                <div className="flex items-center gap-1.5">
                   {COLOR_SWATCHES.map((c) => (
                     <button
                       key={c}
                       type="button"
-                      onClick={() => patchStyle({ strokeColor: c, fillColor: c })}
-                      aria-label={`Swatch ${c}`}
+                      onClick={() =>
+                        patchStyle({
+                          strokeColor: c,
+                          showBorder: true,
+                          strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+                        })
+                      }
+                      aria-label={`Border swatch ${c}`}
                       className={`w-5 h-5 rounded-sm border ${
                         drawing.style.strokeColor.toLowerCase() === c.toLowerCase()
                           ? 'border-white scale-110'
@@ -154,124 +208,272 @@ export const DrawingSettingsModal: React.FC = () => {
                     />
                   ))}
                 </div>
-              </div>
 
-              {/* Line Width & Style */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[#9598A1] block">Line Width</label>
-                  <div className="grid grid-cols-4 gap-1">
-                    {[1, 2, 3, 4].map((w) => (
-                      <button
-                        key={w}
-                        type="button"
-                        onClick={() => patchStyle({ lineWidth: w })}
-                        className={`py-1 rounded font-mono text-[11px] border ${
-                          drawing.style.lineWidth === w
-                            ? 'bg-[#2962FF] border-[#2962FF] text-white'
-                            : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
-                        }`}
-                      >
-                        {w}px
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[#9598A1] block">Line Style</label>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(['solid', 'dashed', 'dotted'] as const).map((ls) => (
-                      <button
-                        key={ls}
-                        type="button"
-                        onClick={() => patchStyle({ lineStyle: ls })}
-                        className={`py-1 rounded capitalize text-[11px] border ${
-                          drawing.style.lineStyle === ls
-                            ? 'bg-[#2962FF] border-[#2962FF] text-white'
-                            : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
-                        }`}
-                      >
-                        {ls}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Fill Color & Opacity */}
-              <div className="grid grid-cols-2 gap-3 items-center">
-                <div className="flex items-center justify-between">
-                  <label className="text-[#9598A1]">Fill Color</label>
-                  <input
-                    type="color"
-                    aria-label="Fill color"
-                    value={drawing.style.fillColor}
-                    onChange={(e) => patchStyle({ fillColor: e.target.value })}
-                    className="w-6 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
-                  />
-                </div>
+                {/* Border Opacity 0% - 100% */}
                 <div className="space-y-1">
                   <div className="flex justify-between text-[#9598A1]">
-                    <span>Fill Opacity</span>
-                    <span className="font-mono text-[#DBDBDB]">
-                      {Math.round(drawing.style.fillOpacity * 100)}%
+                    <span>Border Opacity</span>
+                    <span data-testid="settings-border-opacity-val" className="font-mono text-[#DBDBDB]">
+                      {Math.round(strokeAlpha * 100)}%
                     </span>
                   </div>
                   <input
                     type="range"
+                    data-testid="settings-border-opacity"
+                    aria-label="Border Opacity"
                     min={0}
-                    max={0.7}
+                    max={1}
                     step={0.05}
-                    value={drawing.style.fillOpacity}
-                    onChange={(e) => patchStyle({ fillOpacity: Number(e.target.value) })}
+                    value={strokeAlpha}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      patchStyle({ strokeOpacity: v, showBorder: v > 0 });
+                    }}
                     className="w-full accent-[#2962FF]"
                   />
                 </div>
+
+                {/* Line Width & Style */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[#9598A1] block">Line Width</label>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[1, 2, 3, 4].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => patchStyle({ lineWidth: w })}
+                          className={`py-1 rounded font-mono text-[11px] border ${
+                            drawing.style.lineWidth === w
+                              ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                              : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                          }`}
+                        >
+                          {w}px
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[#9598A1] block">Line Style</label>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['solid', 'dashed', 'dotted'] as const).map((ls) => (
+                        <button
+                          key={ls}
+                          type="button"
+                          onClick={() => patchStyle({ lineStyle: ls })}
+                          className={`py-1 rounded capitalize text-[11px] border ${
+                            drawing.style.lineStyle === ls
+                              ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                              : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                          }`}
+                        >
+                          {ls}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/* Extend & Midline toggles */}
-              {(supportsExtend || supportsMidline) && (
-                <div className="flex flex-wrap gap-3 pt-1 border-t border-[#2E2E2E]">
-                  {supportsExtend && (
-                    <>
-                      <label className="flex items-center gap-2 text-[#DBDBDB] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={!!drawing.style.extendLeft}
-                          onChange={(e) => patchStyle({ extendLeft: e.target.checked })}
-                          className="accent-[#2962FF]"
-                        />
-                        <span>Extend Left</span>
-                      </label>
-                      <label className="flex items-center gap-2 text-[#DBDBDB] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={!!drawing.style.extendRight}
-                          onChange={(e) => patchStyle({ extendRight: e.target.checked })}
-                          className="accent-[#2962FF]"
-                        />
-                        <span>Extend Right</span>
-                      </label>
-                    </>
-                  )}
-                  {supportsMidline && (
-                    <label className="flex items-center gap-2 text-[#DBDBDB] cursor-pointer">
+              {/* Background / Fill Section */}
+              {supportsFill && (
+                <div className="space-y-2.5 pt-3 border-t border-[#2E2E2E]">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 text-[#F2F2F2] font-medium cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={drawing.style.showMidline !== false && !!drawing.style.showMidline}
+                        data-testid="settings-fill-toggle"
+                        checked={drawing.style.showFill !== false && fillAlpha > 0}
+                        onChange={(e) =>
+                          patchStyle({
+                            showFill: e.target.checked,
+                            fillOpacity: e.target.checked ? Math.max(0.15, drawing.style.fillOpacity) : 0,
+                          })
+                        }
+                        className="accent-[#2962FF]"
+                      />
+                      <span>Background Fill</span>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label="Fill color"
+                        value={drawing.style.fillColor}
+                        onChange={(e) =>
+                          patchStyle({
+                            fillColor: e.target.value,
+                            showFill: true,
+                            fillOpacity: fillAlpha === 0 ? 0.18 : fillAlpha,
+                          })
+                        }
+                        className="w-6 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
+                      />
+                      <span className="font-mono text-[11px] text-[#DBDBDB] uppercase">
+                        {drawing.style.fillColor}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[#9598A1]">
+                      <span>Fill Opacity</span>
+                      <span className="font-mono text-[#DBDBDB]">{Math.round(fillAlpha * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Fill Opacity"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={fillAlpha}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        patchStyle({ fillOpacity: v, showFill: v > 0 });
+                      }}
+                      className="w-full accent-[#2962FF]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Middle Line (50%) Section (Full Customization like TradingView) */}
+              {supportsMidline && (
+                <div className="space-y-2.5 pt-3 border-t border-[#2E2E2E]">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 text-[#F2F2F2] font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="settings-midline-toggle"
+                        checked={midlineEnabled}
                         onChange={(e) => patchStyle({ showMidline: e.target.checked })}
                         className="accent-[#2962FF]"
                       />
-                      <span>Show Midline (50%)</span>
+                      <span>Middle Line (50%)</span>
                     </label>
+                    {midlineEnabled && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label="Midline color"
+                          value={drawing.style.midlineColor || drawing.style.strokeColor}
+                          onChange={(e) => patchStyle({ midlineColor: e.target.value })}
+                          className="w-6 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
+                        />
+                        <span className="font-mono text-[11px] text-[#DBDBDB] uppercase">
+                          {drawing.style.midlineColor || drawing.style.strokeColor}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {midlineEnabled && (
+                    <div className="space-y-2 pl-5">
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[#9598A1]">
+                          <span>Midline Opacity</span>
+                          <span className="font-mono text-[#DBDBDB]">
+                            {Math.round(midlineAlpha * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Midline Opacity"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={midlineAlpha}
+                          onChange={(e) => patchStyle({ midlineOpacity: Number(e.target.value) })}
+                          className="w-full accent-[#2962FF]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[#9598A1] block">Midline Width</label>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[1, 2, 3, 4].map((w) => (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => patchStyle({ midlineWidth: w })}
+                                className={`py-1 rounded font-mono text-[11px] border ${
+                                  (drawing.style.midlineWidth ?? 1) === w
+                                    ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                                    : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                                }`}
+                              >
+                                {w}px
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[#9598A1] block">Midline Style</label>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(['solid', 'dashed', 'dotted'] as const).map((ls) => (
+                              <button
+                                key={ls}
+                                type="button"
+                                onClick={() => patchStyle({ midlineStyle: ls })}
+                                className={`py-1 rounded capitalize text-[11px] border ${
+                                  (drawing.style.midlineStyle ?? 'dashed') === ls
+                                    ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                                    : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                                }`}
+                              >
+                                {ls}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
 
+              {/* Extend toggles */}
+              {supportsExtend && (
+                <div className="flex flex-wrap gap-4 pt-3 border-t border-[#2E2E2E]">
+                  <label className="flex items-center gap-2 text-[#DBDBDB] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!drawing.style.extendLeft}
+                      onChange={(e) => patchStyle({ extendLeft: e.target.checked })}
+                      className="accent-[#2962FF]"
+                    />
+                    <span>Extend Left</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-[#DBDBDB] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!drawing.style.extendRight}
+                      onChange={(e) => patchStyle({ extendRight: e.target.checked })}
+                      className="accent-[#2962FF]"
+                    />
+                    <span>Extend Right</span>
+                  </label>
+                </div>
+              )}
+
               {/* Text Label & Typography */}
-              <div className="space-y-2 pt-2 border-t border-[#2E2E2E]">
-                <label className="text-[#9598A1] block">Text Label</label>
+              <div className="space-y-2.5 pt-3 border-t border-[#2E2E2E]">
+                <div className="flex items-center justify-between">
+                  <label className="text-[#F2F2F2] font-medium">Text &amp; Typography</label>
+                  <label className="flex items-center gap-1.5 text-[11px] text-[#9598A1]">
+                    <span>Color</span>
+                    <input
+                      type="color"
+                      aria-label="Text color"
+                      value={drawing.style.textColor || drawing.style.strokeColor}
+                      onChange={(e) => patchStyle({ textColor: e.target.value })}
+                      className="w-5 h-5 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
+                    />
+                  </label>
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
@@ -282,11 +484,11 @@ export const DrawingSettingsModal: React.FC = () => {
                   />
                   <select
                     aria-label="Font size"
-                    value={drawing.style.fontSize || 12}
+                    value={drawing.style.fontSize || (isFib ? 13 : 12)}
                     onChange={(e) => patchStyle({ fontSize: Number(e.target.value) })}
                     className="bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1.5 text-xs font-mono text-[#DBDBDB]"
                   >
-                    {[10, 11, 12, 14, 16, 18, 20].map((sz) => (
+                    {[10, 11, 12, 13, 14, 16, 18, 20, 24, 28].map((sz) => (
                       <option key={sz} value={sz}>
                         {sz}px
                       </option>
@@ -317,14 +519,76 @@ export const DrawingSettingsModal: React.FC = () => {
                     I
                   </button>
                 </div>
+
+                {/* Rectangle Text Alignment (Top/Middle/Bottom & Left/Center/Right) */}
+                {isRect && (
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div className="space-y-1">
+                      <span className="text-[#9598A1] block">Text Vertical Align</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['top', 'middle', 'bottom'] as const).map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => patchStyle({ textAlignV: v })}
+                            className={`py-1 rounded capitalize text-[11px] border ${
+                              (drawing.style.textAlignV ?? 'top') === v
+                                ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                                : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                            }`}
+                          >
+                            {v}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[#9598A1] block">Text Horizontal Align</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['left', 'center', 'right'] as const).map((h) => (
+                          <button
+                            key={h}
+                            type="button"
+                            onClick={() => patchStyle({ textAlignH: h })}
+                            className={`py-1 rounded capitalize text-[11px] border ${
+                              (drawing.style.textAlignH ?? 'left') === h
+                                ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                                : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                            }`}
+                          >
+                            {h}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* Fib Retracement Custom Levels Editor */}
+              {/* Fib Retracement Custom Levels & Label Options */}
               {isFib && (
-                <div className="space-y-2 pt-2 border-t border-[#2E2E2E]">
+                <div className="space-y-3 pt-3 border-t border-[#2E2E2E]">
                   <div className="flex items-center justify-between">
-                    <span className="text-[#9598A1] font-medium">Fibonacci Levels</span>
-                    <div className="flex items-center gap-3">
+                    <span className="text-[#F2F2F2] font-medium">Fibonacci Levels &amp; Labels</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="flex items-center gap-1.5 text-[#DBDBDB] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={drawing.style.showFibTrendline !== false}
+                          onChange={(e) => patchStyle({ showFibTrendline: e.target.checked })}
+                          className="accent-[#2962FF]"
+                        />
+                        <span>Trend Line</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[#DBDBDB] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={!!drawing.style.fibPercentMode}
+                          onChange={(e) => patchStyle({ fibPercentMode: e.target.checked })}
+                          className="accent-[#2962FF]"
+                        />
+                        <span>%</span>
+                      </label>
                       <label className="flex items-center gap-1.5 text-[#DBDBDB] cursor-pointer">
                         <input
                           type="checkbox"
@@ -345,6 +609,49 @@ export const DrawingSettingsModal: React.FC = () => {
                       </label>
                     </div>
                   </div>
+
+                  {/* Fib Label Alignment & Position */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <span className="text-[#9598A1] block">Label Horizontal</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['left', 'center', 'right'] as const).map((h) => (
+                          <button
+                            key={h}
+                            type="button"
+                            onClick={() => patchStyle({ fibLabelAlign: h })}
+                            className={`py-1 rounded capitalize text-[11px] border ${
+                              (drawing.style.fibLabelAlign ?? 'left') === h
+                                ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                                : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                            }`}
+                          >
+                            {h}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[#9598A1] block">Label Vertical</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['top', 'middle', 'bottom'] as const).map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => patchStyle({ fibLabelPosition: v })}
+                            className={`py-1 rounded capitalize text-[11px] border ${
+                              (drawing.style.fibLabelPosition ?? 'top') === v
+                                ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                                : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                            }`}
+                          >
+                            {v}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
                     {fibLevels.map((lv, idx) => (
                       <div
@@ -435,7 +742,7 @@ export const DrawingSettingsModal: React.FC = () => {
               {isPosition && drawing.positionMeta && (
                 <div className="space-y-2.5 pb-3 border-b border-[#2E2E2E]">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                    Position Risk & Levels
+                    Position Risk &amp; Levels
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
                     <label className="space-y-1">
@@ -520,7 +827,7 @@ export const DrawingSettingsModal: React.FC = () => {
 
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                  Anchor Points (Price & UTC Time)
+                  Anchor Points (Price &amp; UTC Time)
                 </div>
                 {drawing.points.map((pt, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center">
@@ -621,7 +928,15 @@ export const DrawingSettingsModal: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-4 py-2.5 border-t border-[#2E2E2E] bg-[#181C27]">
+        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-t border-[#2E2E2E] bg-[#181C27]">
+          <button
+            type="button"
+            onClick={() => updateDrawing(drawing.id, { style: createDefaultDrawingStyle(drawing.tool) }, true)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#2A2E39] hover:bg-[#363A45] text-[#DBDBDB] text-xs transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Style</span>
+          </button>
           <button
             type="button"
             onClick={() => setEditingDrawingSettingsId(null)}

@@ -54,6 +54,7 @@ export const RightSidebar: React.FC = () => {
   const drawings = useTradingStore((s) => s.drawings);
   const activeSessionId = useTradingStore((s) => s.activeSessionId);
   const selectedDrawingId = useTradingStore((s) => s.selectedDrawingId);
+  const selectedDrawingIds = useTradingStore((s) => s.selectedDrawingIds);
   const indicators = useTradingStore((s) => s.indicators);
   const crosshair = useTradingStore((s) => s.crosshair);
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
@@ -67,6 +68,7 @@ export const RightSidebar: React.FC = () => {
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
   const setPaneSymbol = useTradingStore((s) => s.setPaneSymbol);
   const selectDrawing = useTradingStore((s) => s.selectDrawing);
+  const toggleDrawingSelection = useTradingStore((s) => s.toggleDrawingSelection);
   const updateDrawing = useTradingStore((s) => s.updateDrawing);
   const deleteDrawing = useTradingStore((s) => s.deleteDrawing);
   const removeAllDrawings = useTradingStore((s) => s.removeAllDrawings);
@@ -828,7 +830,8 @@ export const RightSidebar: React.FC = () => {
                       {!collapsed && (
                         <div className="pl-3 mt-0.5 space-y-0.5">
                           {list.map((drw) => {
-                            const selected = drw.id === selectedDrawingId;
+                            const selected =
+                              drw.id === selectedDrawingId || selectedDrawingIds.includes(drw.id);
                             return (
                               <div
                                 key={drw.id}
@@ -857,7 +860,10 @@ export const RightSidebar: React.FC = () => {
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={() => selectDrawing(drw.id)}
+                                    onClick={(e) => {
+                                      if (e.ctrlKey || e.metaKey) toggleDrawingSelection(drw.id);
+                                      else selectDrawing(drw.id);
+                                    }}
                                     className="flex-1 text-left flex items-center gap-1.5 min-w-0"
                                   >
                                     <span

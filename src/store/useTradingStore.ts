@@ -304,8 +304,9 @@ export interface TradingState {
   crosshair: CrosshairData;
   syncedTimeRange: { from: number; to: number; sourcePaneId: string } | null;
 
-  // Favorite Timeframes & Chart Settings
+  // Favorite Timeframes, Chart Types & Chart Settings
   favoriteTimeframes: Timeframe[];
+  favoriteChartTypes: ChartType[];
   chartSettings: ChartSettings;
 
   // Indicators
@@ -324,6 +325,7 @@ export interface TradingState {
   showFavoritesBar: boolean;
   drawings: DrawingObject[];
   selectedDrawingId: string | null;
+  selectedDrawingIds: string[];
   editingDrawingSettingsId: string | null;
   drawingTemplates: DrawingTemplate[];
   undoStack: DrawingObject[][];
@@ -410,6 +412,7 @@ export interface TradingState {
   setSyncedTimeRange: (range: { from: number; to: number; sourcePaneId: string } | null) => void;
 
   toggleFavoriteTimeframe: (tf: Timeframe) => void;
+  toggleFavoriteChartType: (ct: ChartType) => void;
   updateChartSettings: (partial: Partial<ChartSettings>) => void;
 
   // Indicators
@@ -431,13 +434,22 @@ export interface TradingState {
   setShowFavoritesBar: (show: boolean) => void;
   addDrawing: (drawing: DrawingObject) => void;
   updateDrawing: (id: string, patch: Partial<DrawingObject>, recordHistory?: boolean) => void;
+  updateDrawings: (
+    ids: string[],
+    updater: Partial<DrawingObject> | ((drawing: DrawingObject) => Partial<DrawingObject>),
+    recordHistory?: boolean
+  ) => void;
   pushDrawingUndoSnapshot: (snapshot: DrawingObject[]) => void;
   deleteDrawing: (id: string) => void;
+  deleteDrawings: (ids: string[]) => void;
   duplicateDrawing: (id: string, options?: { offset?: boolean }) => string | null;
+  duplicateDrawings: (ids: string[], options?: { offset?: boolean }) => string[];
   bringDrawingToFront: (id: string) => void;
   sendDrawingToBack: (id: string) => void;
   reorderDrawing: (id: string, direction: 'up' | 'down') => void;
   selectDrawing: (id: string | null) => void;
+  selectDrawings: (ids: string[]) => void;
+  toggleDrawingSelection: (id: string) => void;
   setEditingDrawingSettingsId: (id: string | null) => void;
   removeAllDrawings: (symbolOnly?: SymbolId) => void;
   undo: () => void;
@@ -633,6 +645,7 @@ function persistPrefs(state: TradingState) {
   void persistence.savePreferences({
     chartSettings: state.chartSettings,
     favoriteTimeframes: state.favoriteTimeframes,
+    favoriteChartTypes: state.favoriteChartTypes,
     favoriteTools: state.favoriteTools,
     indicators: state.indicators,
     checklistItems: state.checklistItems,
@@ -698,6 +711,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   favoriteTimeframes:
     INITIAL_LOCAL_BACKUP?.favoriteTimeframes ?? ['1m', '5m', '15m', '30m', '1H', '4H', '1D'],
+  favoriteChartTypes: INITIAL_LOCAL_BACKUP?.favoriteChartTypes ?? ['candles', 'line'],
   chartSettings: INITIAL_LOCAL_BACKUP?.chartSettings
     ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(INITIAL_LOCAL_BACKUP.chartSettings) }
     : DEFAULT_CHART_SETTINGS,
@@ -718,6 +732,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     d.sessionId ? d : { ...d, sessionId: INITIAL_SESSION_ID }
   ),
   selectedDrawingId: null,
+  selectedDrawingIds: [],
   editingDrawingSettingsId: null,
   drawingTemplates: INITIAL_MERGED_TEMPLATES,
   undoStack: [],
@@ -870,6 +885,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             !preferLocalBackup && prefs?.favoriteTimeframes
               ? prefs.favoriteTimeframes
               : state.favoriteTimeframes,
+          favoriteChartTypes:
+            !preferLocalBackup && prefs?.favoriteChartTypes
+              ? prefs.favoriteChartTypes
+              : state.favoriteChartTypes,
           favoriteTools:
             !preferLocalBackup && prefs?.favoriteTools ? prefs.favoriteTools : state.favoriteTools,
           indicators: !preferLocalBackup && prefs?.indicators ? prefs.indicators : state.indicators,
@@ -1266,6 +1285,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         return {
           panes,
           selectedDrawingId: null,
+          selectedDrawingIds: [],
           viewingRunId: null,
           crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
           replayPlaying: false,
@@ -1277,17 +1297,23 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       return {
         panes,
         selectedDrawingId: null,
+        selectedDrawingIds: [],
         viewingRunId: null,
         crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
       };
     }),
 
   setPaneTimeframe: (paneId, timeframe) =>
-    set((state) => ({
-      panes: state.panes.map((p) => (p.id === paneId ? { ...p, timeframe } : p)),
-      replayStepEvent: null,
-      crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
-    })),
+    set((state) => {
+      if (state.replayActive) {
+        replayOpSeq++;
+      }
+      return {
+        panes: state.panes.map((p) => (p.id === paneId ? { ...p, timeframe } : p)),
+        replayStepEvent: null,
+        crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
+      };
+    }),
 
   setPaneChartType: (paneId, chartType) =>
     set((state) => ({
@@ -1322,6 +1348,17 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         ? state.favoriteTimeframes.filter((t) => t !== tf)
         : [...state.favoriteTimeframes, tf];
       return { favoriteTimeframes: next };
+    });
+    persistPrefs(get());
+  },
+
+  toggleFavoriteChartType: (ct) => {
+    set((state) => {
+      const exists = state.favoriteChartTypes.includes(ct);
+      const next = exists
+        ? state.favoriteChartTypes.filter((c) => c !== ct)
+        : [...state.favoriteChartTypes, ct];
+      return { favoriteChartTypes: next };
     });
     persistPrefs(get());
   },
@@ -1408,6 +1445,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         undoStack,
         redoStack: [],
         selectedDrawingId: stamped.id,
+        selectedDrawingIds: [stamped.id],
         activeTool: state.stayInDrawingMode ? state.activeTool : 'crosshair',
       };
     }),
@@ -1422,6 +1460,22 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       return { drawings, undoStack, redoStack: recordHistory ? [] : state.redoStack };
     }),
 
+  updateDrawings: (ids, updater, recordHistory = false) =>
+    set((state) => {
+      if (ids.length === 0) return state;
+      const idSet = new Set(ids);
+      const undoStack = recordHistory
+        ? [...state.undoStack.slice(-39), state.drawings]
+        : state.undoStack;
+      const drawings = state.drawings.map((d) => {
+        if (!idSet.has(d.id)) return d;
+        const patch = typeof updater === 'function' ? updater(d) : updater;
+        return { ...d, ...patch };
+      });
+      void persistence.saveDrawings(drawings);
+      return { drawings, undoStack, redoStack: recordHistory ? [] : state.redoStack };
+    }),
+
   pushDrawingUndoSnapshot: (snapshot) =>
     set((state) => ({
       undoStack: [...state.undoStack.slice(-39), snapshot],
@@ -1432,49 +1486,98 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set((state) => {
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
       const drawings = state.drawings.filter((d) => d.id !== id);
+      const remainingSelected = state.selectedDrawingIds.filter((sid) => sid !== id);
       void persistence.saveDrawings(drawings);
       return {
         drawings,
         undoStack,
         redoStack: [],
-        selectedDrawingId: state.selectedDrawingId === id ? null : state.selectedDrawingId,
-        editingDrawingSettingsId: state.editingDrawingSettingsId === id ? null : state.editingDrawingSettingsId,
+        selectedDrawingIds: remainingSelected,
+        selectedDrawingId:
+          state.selectedDrawingId === id
+            ? remainingSelected.length > 0
+              ? remainingSelected[remainingSelected.length - 1]
+              : null
+            : state.selectedDrawingId,
+        editingDrawingSettingsId:
+          state.editingDrawingSettingsId === id ? null : state.editingDrawingSettingsId,
+      };
+    }),
+
+  deleteDrawings: (ids) =>
+    set((state) => {
+      if (ids.length === 0) return state;
+      const idSet = new Set(ids);
+      const existingCount = state.drawings.filter((d) => idSet.has(d.id)).length;
+      if (existingCount === 0) return state;
+      const undoStack = [...state.undoStack.slice(-39), state.drawings];
+      const drawings = state.drawings.filter((d) => !idSet.has(d.id));
+      const remainingSelected = state.selectedDrawingIds.filter((sid) => !idSet.has(sid));
+      void persistence.saveDrawings(drawings);
+      return {
+        drawings,
+        undoStack,
+        redoStack: [],
+        selectedDrawingIds: remainingSelected,
+        selectedDrawingId:
+          remainingSelected.length > 0 ? remainingSelected[remainingSelected.length - 1] : null,
+        editingDrawingSettingsId:
+          state.editingDrawingSettingsId && idSet.has(state.editingDrawingSettingsId)
+            ? null
+            : state.editingDrawingSettingsId,
       };
     }),
 
   duplicateDrawing: (id, options) => {
+    const cloned = get().duplicateDrawings([id], options);
+    return cloned[0] ?? null;
+  },
+
+  duplicateDrawings: (ids, options) => {
     const state = get();
-    const orig = state.drawings.find((d) => d.id === id);
-    if (!orig) return null;
-    const maxZ = state.drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
-    const spec = INSTRUMENTS[orig.symbol];
+    const idSet = new Set(ids);
+    const targets = state.drawings.filter((d) => idSet.has(d.id));
+    if (targets.length === 0) return [];
+    let maxZ = state.drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
     const applyOffset = options?.offset !== false;
-    const priceShift = applyOffset ? spec.pipSize * 4 : 0;
-    const clone: DrawingObject = {
-      ...orig,
-      id: `drw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: `${orig.name} (Copy)`,
-      sessionId: state.activeSessionId,
-      points: orig.points.map((p) => ({ time: p.time, price: p.price + priceShift })),
-      style: {
-        ...orig.style,
-        fibLevels: orig.style.fibLevels?.map((lv) => ({ ...lv })),
-      },
-      positionMeta: orig.positionMeta
-        ? {
-            ...orig.positionMeta,
-            stopPrice: Number((orig.positionMeta.stopPrice + priceShift).toFixed(spec.decimals)),
-            targetPrice: Number((orig.positionMeta.targetPrice + priceShift).toFixed(spec.decimals)),
-          }
-        : undefined,
-      zIndex: maxZ + 1,
-      createdAt: Date.now(),
-    };
+    const now = Date.now();
+    const clones: DrawingObject[] = targets.map((orig, idx) => {
+      const spec = INSTRUMENTS[orig.symbol];
+      const priceShift = applyOffset ? spec.pipSize * 4 : 0;
+      maxZ += 1;
+      return {
+        ...orig,
+        id: `drw_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        name: `${orig.name} (Copy)`,
+        sessionId: state.activeSessionId,
+        points: orig.points.map((p) => ({ time: p.time, price: p.price + priceShift })),
+        style: {
+          ...orig.style,
+          fibLevels: orig.style.fibLevels?.map((lv) => ({ ...lv })),
+        },
+        positionMeta: orig.positionMeta
+          ? {
+              ...orig.positionMeta,
+              stopPrice: Number((orig.positionMeta.stopPrice + priceShift).toFixed(spec.decimals)),
+              targetPrice: Number((orig.positionMeta.targetPrice + priceShift).toFixed(spec.decimals)),
+            }
+          : undefined,
+        zIndex: maxZ,
+        createdAt: now + idx,
+      };
+    });
     const undoStack = [...state.undoStack.slice(-39), state.drawings];
-    const drawings = [...state.drawings, clone];
+    const drawings = [...state.drawings, ...clones];
+    const cloneIds = clones.map((c) => c.id);
     void persistence.saveDrawings(drawings);
-    set({ drawings, undoStack, redoStack: [], selectedDrawingId: clone.id });
-    return clone.id;
+    set({
+      drawings,
+      undoStack,
+      redoStack: [],
+      selectedDrawingIds: cloneIds,
+      selectedDrawingId: cloneIds[cloneIds.length - 1] ?? null,
+    });
+    return cloneIds;
   },
 
   setEditingDrawingSettingsId: (editingDrawingSettingsId) => set({ editingDrawingSettingsId }),
@@ -1509,7 +1612,31 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       return { drawings: sorted };
     }),
 
-  selectDrawing: (selectedDrawingId) => set({ selectedDrawingId }),
+  selectDrawing: (selectedDrawingId) =>
+    set({
+      selectedDrawingId,
+      selectedDrawingIds: selectedDrawingId ? [selectedDrawingId] : [],
+    }),
+
+  selectDrawings: (ids) => {
+    const unique = Array.from(new Set(ids));
+    set({
+      selectedDrawingIds: unique,
+      selectedDrawingId: unique.length > 0 ? unique[unique.length - 1] : null,
+    });
+  },
+
+  toggleDrawingSelection: (id) =>
+    set((state) => {
+      const exists = state.selectedDrawingIds.includes(id);
+      const next = exists
+        ? state.selectedDrawingIds.filter((sid) => sid !== id)
+        : [...state.selectedDrawingIds, id];
+      return {
+        selectedDrawingIds: next,
+        selectedDrawingId: next.length > 0 ? next[next.length - 1] : null,
+      };
+    }),
 
   removeAllDrawings: (symbolOnly) =>
     set((state) => {
@@ -1520,7 +1647,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           )
         : state.drawings.filter((d) => d.sessionId !== state.activeSessionId);
       void persistence.saveDrawings(drawings);
-      return { drawings, undoStack, redoStack: [], selectedDrawingId: null };
+      return { drawings, undoStack, redoStack: [], selectedDrawingId: null, selectedDrawingIds: [] };
     }),
 
   undo: () =>
@@ -1530,7 +1657,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const undoStack = state.undoStack.slice(0, -1);
       const redoStack = [...state.redoStack.slice(-39), state.drawings];
       void persistence.saveDrawings(prev);
-      return { drawings: prev, undoStack, redoStack, selectedDrawingId: null };
+      return { drawings: prev, undoStack, redoStack, selectedDrawingId: null, selectedDrawingIds: [] };
     }),
 
   redo: () =>
@@ -1540,7 +1667,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const redoStack = state.redoStack.slice(0, -1);
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
       void persistence.saveDrawings(next);
-      return { drawings: next, undoStack, redoStack, selectedDrawingId: null };
+      return { drawings: next, undoStack, redoStack, selectedDrawingId: null, selectedDrawingIds: [] };
     }),
 
   saveDrawingTemplate: (name, style, tool) =>
@@ -1713,17 +1840,34 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     let snapped = clamped;
     let snappedBar: Candle | null = null;
     if (prov === 'real') {
-      const probe = await fetchExecBarsBuffered(activePane.symbol, clamped - 3600, clamped);
+      const probeLookback = Math.max(3600, TIMEFRAME_SECONDS[activePane.timeframe]);
+      const probe = await fetchExecBarsBuffered(
+        activePane.symbol,
+        clamped - probeLookback,
+        clamped,
+        activePane.timeframe
+      );
       if (myOp !== replayOpSeq) return;
       if (probe.length > 0) {
         snappedBar = probe[probe.length - 1];
         snapped = snappedBar.time;
       } else {
-        const nextOpen = await fetchNextBarTs(activePane.symbol, clamped);
+        const nextOpen = await fetchNextBarTs(activePane.symbol, clamped, activePane.timeframe);
         if (myOp !== replayOpSeq) return;
         if (nextOpen != null) {
-          snapped = computePostGapTargetTs(nextOpen, state.replayStepSize, activePane.timeframe, bounds.maxTime);
-          const afterBars = await fetchExecBarsBuffered(activePane.symbol, nextOpen - 60, snapped);
+          snapped = computePostGapTargetTs(
+            nextOpen,
+            state.replayStepSize,
+            activePane.timeframe,
+            bounds.maxTime,
+            activePane.symbol
+          );
+          const afterBars = await fetchExecBarsBuffered(
+            activePane.symbol,
+            nextOpen - 60,
+            snapped,
+            activePane.timeframe
+          );
           if (myOp !== replayOpSeq) return;
           if (afterBars.length > 0) {
             snappedBar = afterBars[afterBars.length - 1];
@@ -1813,15 +1957,33 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         return;
       }
 
+      const stepTf: Timeframe =
+        state.replayStepSize === 'chart' ? activePane.timeframe : state.replayStepSize;
+      // Pick the finest TF across the step size & all panes displaying this symbol so multi-pane & TF switches stay exact
+      const visibleCount =
+        state.layoutMode === '1'
+          ? 1
+          : state.layoutMode === '2h' || state.layoutMode === '2v'
+          ? 2
+          : state.layoutMode === '3'
+          ? 3
+          : 4;
+      let preferredTf: Timeframe = stepTf;
+      for (const p of state.panes.slice(0, visibleCount)) {
+        if (p.symbol === activePane.symbol && TIMEFRAME_SECONDS[p.timeframe] < TIMEFRAME_SECONDS[preferredTf]) {
+          preferredTf = p.timeframe;
+        }
+      }
+
       // Skip weekend / closed-market gaps cleanly so Step Forward never stalls
       let activeExecBars: Candle[] = [];
       let jumpedGap = false;
       if (prov === 'real') {
-        activeExecBars = await fetchExecBarsBuffered(activePane.symbol, prevTs, nextTs);
+        activeExecBars = await fetchExecBarsBuffered(activePane.symbol, prevTs, nextTs, preferredTf);
         if (myOp !== replayOpSeq) return;
 
         if (activeExecBars.length === 0 && nextTs < maxTime) {
-          const nextOpen = await fetchNextBarTs(activePane.symbol, prevTs);
+          const nextOpen = await fetchNextBarTs(activePane.symbol, prevTs, preferredTf);
           if (myOp !== replayOpSeq) return;
           if (nextOpen != null && nextOpen > prevTs) {
             nextTs = computePostGapTargetTs(
@@ -1831,7 +1993,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               maxTime,
               activePane.symbol
             );
-            activeExecBars = await fetchExecBarsBuffered(activePane.symbol, prevTs, nextTs);
+            activeExecBars = await fetchExecBarsBuffered(activePane.symbol, prevTs, nextTs, preferredTf);
             if (myOp !== replayOpSeq) return;
             jumpedGap = nextTs - prevTs > stepSec * 2;
           } else {
@@ -1952,6 +2114,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         replayBarCount: s.replayBarCount + 1,
         replayPlaying: nextTs >= maxTime ? false : s.replayPlaying,
         replayStepEvent: stepEvent ?? s.replayStepEvent,
+        // If no incremental bars were produced in real mode, bump replayJumpSeq so the chart still reloads at nextTs cleanly
+        ...(prov === 'real' && !stepEvent ? { replayJumpSeq: s.replayJumpSeq + 1 } : {}),
         pendingOrders,
         positions,
         closedTrades,
@@ -2279,6 +2443,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       pendingOrders: [],
       closedTrades: [],
       selectedDrawingId: null,
+      selectedDrawingIds: [],
     }));
     persistBrokerState(get());
     state.showToast(
@@ -2693,6 +2858,7 @@ if (typeof window !== 'undefined') {
       replayedWindows: state.replayedWindows,
       chartSettings: state.chartSettings,
       favoriteTimeframes: state.favoriteTimeframes,
+      favoriteChartTypes: state.favoriteChartTypes,
       favoriteTools: state.favoriteTools,
       indicators: state.indicators,
       checklistItems: state.checklistItems,
@@ -2725,6 +2891,7 @@ if (typeof window !== 'undefined') {
       prev.replayedWindows !== state.replayedWindows ||
       prev.chartSettings !== state.chartSettings ||
       prev.favoriteTimeframes !== state.favoriteTimeframes ||
+      prev.favoriteChartTypes !== state.favoriteChartTypes ||
       prev.favoriteTools !== state.favoriteTools ||
       prev.indicators !== state.indicators ||
       prev.checklistItems !== state.checklistItems;
@@ -2744,6 +2911,7 @@ if (typeof window !== 'undefined') {
         replayedWindows: state.replayedWindows,
         chartSettings: state.chartSettings,
         favoriteTimeframes: state.favoriteTimeframes,
+        favoriteChartTypes: state.favoriteChartTypes,
         favoriteTools: state.favoriteTools,
         indicators: state.indicators,
         checklistItems: state.checklistItems,

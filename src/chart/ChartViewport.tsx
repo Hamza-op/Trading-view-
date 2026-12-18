@@ -55,6 +55,7 @@ import {
   OpenPosition,
   PendingOrder,
   PriceAlert,
+  Timeframe,
 } from '../data/types';
 import {
   INSTRUMENTS,
@@ -109,6 +110,7 @@ import {
   CanvasMapper,
   applyShiftConstraint,
   computeResizedDrawingPoints,
+  doesDrawingIntersectRect,
   hitTestDrawing,
   snapPointToOHLCWithMeta,
 } from '../drawings/math';
@@ -197,6 +199,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const draftDrawingRef = useRef<DrawingObject | null>(null);
   const measureDraftRef = useRef<DrawingObject | null>(null);
   const zoomBoxRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const selectionBoxRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const replayHoverXRef = useRef<number | null>(null);
   const hoveredDrawingRef = useRef<{ id: string | null; anchorIndex: number; cursor: string }>({
     id: null,
@@ -208,13 +211,18 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const draftClickStartRef = useRef<{ x: number; y: number } | null>(null);
   const isCursorDraggingRef = useRef(false);
   const dragStateRef = useRef<{
-    type: 'drawing' | 'anchor' | 'freehand' | 'position_sl' | 'position_tp';
+    type: 'drawing' | 'multi_drawing' | 'anchor' | 'freehand' | 'position_sl' | 'position_tp';
     drawingId?: string;
     anchorIndex?: number;
     positionId?: string;
     startPoint: DrawingPoint;
     origPoints?: DrawingPoint[];
     origMeta?: DrawingObject['positionMeta'];
+    multiOrigins?: Array<{
+      id: string;
+      points: DrawingPoint[];
+      positionMeta?: DrawingObject['positionMeta'];
+    }>;
     preDragSnapshot?: DrawingObject[];
     hasMoved?: boolean;
     cloned?: boolean;
@@ -250,6 +258,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const [candleLoadError, setCandleLoadError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
   const realLoadingOlderRef = useRef(false);
+  const mtfCandlesRef = useRef<Partial<Record<Timeframe, Candle[]>>>({});
+  const mtfStepSeqRef = useRef<number>(0);
 
   // Store selectors
   const customDataset = useTradingStore((s) => s.customDatasets[pane.symbol]);
@@ -263,6 +273,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const savedRuns = useTradingStore((s) => s.savedRuns);
   const viewingRunId = useTradingStore((s) => s.viewingRunId);
   const selectedDrawingId = useTradingStore((s) => s.selectedDrawingId);
+  const selectedDrawingIds = useTradingStore((s) => s.selectedDrawingIds);
   const activeTool = useTradingStore((s) => s.activeTool);
   const magnetMode = useTradingStore((s) => s.magnetMode);
   const hideDrawings = useTradingStore((s) => s.hideDrawings);
@@ -316,12 +327,17 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const setSyncedTimeRange = useTradingStore((s) => s.setSyncedTimeRange);
   const addDrawing = useTradingStore((s) => s.addDrawing);
   const updateDrawing = useTradingStore((s) => s.updateDrawing);
+  const updateDrawings = useTradingStore((s) => s.updateDrawings);
   const pushDrawingUndoSnapshot = useTradingStore((s) => s.pushDrawingUndoSnapshot);
   const deleteDrawing = useTradingStore((s) => s.deleteDrawing);
+  const deleteDrawings = useTradingStore((s) => s.deleteDrawings);
   const duplicateDrawing = useTradingStore((s) => s.duplicateDrawing);
+  const duplicateDrawings = useTradingStore((s) => s.duplicateDrawings);
   const bringDrawingToFront = useTradingStore((s) => s.bringDrawingToFront);
   const sendDrawingToBack = useTradingStore((s) => s.sendDrawingToBack);
   const selectDrawing = useTradingStore((s) => s.selectDrawing);
+  const selectDrawings = useTradingStore((s) => s.selectDrawings);
+  const toggleDrawingSelection = useTradingStore((s) => s.toggleDrawingSelection);
   const setEditingDrawingSettingsId = useTradingStore((s) => s.setEditingDrawingSettingsId);
   const startReplayAtTimestamp = useTradingStore((s) => s.startReplayAtTimestamp);
   const setPanePriceScaleMode = useTradingStore((s) => s.setPanePriceScaleMode);
@@ -428,21 +444,40 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     })
       .then((res) => {
         if (ac.signal.aborted) return;
-        lastProcessedStepSeqRef.current = stepSeqAtStart;
+        let loadedCandles = res.candles;
+        let processedSeq = stepSeqAtStart;
+        const latestStore = useTradingStore.getState();
+        // If user clicked Play / Step Forward while this new timeframe window was loading, fold that step immediately!
+        if (
+          replayActive &&
+          latestStore.replayStepEvent &&
+          latestStore.replayStepEvent.seq > stepSeqAtStart &&
+          latestStore.replayStepEvent.symbol === pane.symbol &&
+          latestStore.replayStepEvent.bars.length > 0
+        ) {
+          loadedCandles = mergeExecBarsIntoChartCandles(
+            loadedCandles,
+            latestStore.replayStepEvent.bars,
+            pane.timeframe,
+            pane.symbol
+          );
+          processedSeq = latestStore.replayStepEvent.seq;
+        }
+        lastProcessedStepSeqRef.current = processedSeq;
         lastLive1mRef.current = null;
         setRealCandlesState({
           symbol: pane.symbol,
           timeframe: pane.timeframe,
           replayActive,
           replayJumpSeq,
-          candles: res.candles,
+          candles: loadedCandles,
         });
         setIsLoadingCandles(false);
-        if (res.candles.length > 0) {
-          const last = res.candles[res.candles.length - 1];
-          const prev = res.candles.length > 1 ? res.candles[res.candles.length - 2] : last;
+        if (loadedCandles.length > 0) {
+          const last = loadedCandles[loadedCandles.length - 1];
+          const prev = loadedCandles.length > 1 ? loadedCandles[loadedCandles.length - 2] : last;
           const existingPrevClose = !replayActive
-            ? useTradingStore.getState().activePrices[pane.symbol]?.prevClose
+            ? latestStore.activePrices[pane.symbol]?.prevClose
             : undefined;
           updateActivePrice(pane.symbol, last.close, last.time, existingPrevClose ?? prev.close);
         }
@@ -476,9 +511,19 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     if (replayStepEvent.symbol !== pane.symbol) return;
     if (replayStepEvent.bars.length === 0) return;
 
+    // Wait until realCandlesState has loaded the current (symbol, timeframe) before consuming the step
+    if (
+      realCandlesState.symbol !== pane.symbol ||
+      realCandlesState.timeframe !== pane.timeframe ||
+      realCandlesState.replayActive !== replayActive ||
+      realCandlesState.replayJumpSeq !== replayJumpSeq
+    ) {
+      return;
+    }
+
     lastProcessedStepSeqRef.current = replayStepEvent.seq;
     setRealCandlesState((prev) => {
-      if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || prev.candles.length === 0) {
+      if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe) {
         return prev;
       }
       const merged = mergeExecBarsIntoChartCandles(prev.candles, replayStepEvent.bars, pane.timeframe, pane.symbol);
@@ -489,7 +534,18 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         candles: bounded,
       };
     });
-  }, [replayActive, provenance, replayStepEvent, pane.symbol, pane.timeframe]);
+  }, [
+    replayActive,
+    provenance,
+    replayStepEvent,
+    pane.symbol,
+    pane.timeframe,
+    replayJumpSeq,
+    realCandlesState.symbol,
+    realCandlesState.timeframe,
+    realCandlesState.replayActive,
+    realCandlesState.replayJumpSeq,
+  ]);
 
   // Real-time live candle updates from /api/live/stream (strictly disabled during Bar Replay)
   useEffect(() => {
@@ -754,6 +810,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       draftDrawing: draftDrawingRef.current,
       measureDraft: measureDraftRef.current,
       selectedDrawingId: store.selectedDrawingId,
+      selectedDrawingIds: store.selectedDrawingIds,
       hoveredDrawingId: hoveredDrawingRef.current.id,
       hoveredAnchorIndex: hoveredDrawingRef.current.anchorIndex,
       magnetSnap: magnetSnapRef.current,
@@ -764,10 +821,139 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       strategyResult: store.activeStrategyResult,
       replayHoverX: store.replayPickingBar ? replayHoverXRef.current : null,
       zoomBox: zoomBoxRef.current,
+      selectionBox: selectionBoxRef.current,
+      mtfCandles: mtfCandlesRef.current,
     });
 
     ctx.restore();
   }, [createMapper, pane.symbol, pane.timeframe]);
+
+  // Multi-Timeframe Liquidity candle loader (fetches/builds compact HTF/LTF windows ONLY when mtf_liquidity is active)
+  const mtfLiquidityTfsKey = useMemo(() => {
+    if (hideIndicators) return '';
+    const active = indicators.filter((i) => i.visible && i.type === 'mtf_liquidity');
+    if (active.length === 0) return '';
+    const tfSet = new Set<Timeframe>();
+    for (const ind of active) {
+      if (ind.params.show5m === true) tfSet.add('5m');
+      if (ind.params.show15m !== false) tfSet.add('15m');
+      if (ind.params.show1H !== false) tfSet.add('1H');
+      if (ind.params.show4H !== false) tfSet.add('4H');
+      if (ind.params.show1D !== false) tfSet.add('1D');
+      if (ind.params.show1W !== false) tfSet.add('1W');
+      if (ind.params.show1M !== false) tfSet.add('1M');
+    }
+    return Array.from(tfSet).sort().join(',');
+  }, [indicators, hideIndicators]);
+
+  useEffect(() => {
+    if (!mtfLiquidityTfsKey || provenance === 'none') {
+      mtfCandlesRef.current = {};
+      return;
+    }
+    const targetTfs = mtfLiquidityTfsKey.split(',').filter(Boolean) as Timeframe[];
+    const shouldInvert = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
+
+    if (provenance !== 'real') {
+      const nextMap: Partial<Record<Timeframe, Candle[]>> = {};
+      for (const tf of targetTfs) {
+        if (tf === pane.timeframe) continue;
+        const bars = getChartCandles(
+          pane.symbol,
+          tf,
+          replayActive ? replayTimestamp : null,
+          provenance === 'imported' ? customDataset : undefined,
+          { maxBars: 80 }
+        );
+        nextMap[tf] = shouldInvert ? invertCandles(bars) : bars;
+      }
+      mtfCandlesRef.current = nextMap;
+      requestAnimationFrame(() => redrawOverlay());
+      return;
+    }
+
+    const ac = new AbortController();
+    const storeNow = useTradingStore.getState();
+    const asOfParam = replayActive ? storeNow.replayTimestamp : null;
+    mtfStepSeqRef.current = storeNow.replayStepEvent?.seq ?? 0;
+
+    // Reset cache when switching symbol or jumping replay
+    mtfCandlesRef.current = {};
+
+    const fetchTfs = targetTfs.filter((tf) => tf !== pane.timeframe);
+    void Promise.all(
+      fetchTfs.map(async (tf) => {
+        try {
+          const res = await fetchChartCandlesWindow({
+            symbol: pane.symbol,
+            tf,
+            asOf: asOfParam,
+            limit: 60,
+            signal: ac.signal,
+          });
+          return { tf, candles: res.candles };
+        } catch {
+          return { tf, candles: [] as Candle[] };
+        }
+      })
+    ).then((results) => {
+      if (ac.signal.aborted) return;
+      const nextMap: Partial<Record<Timeframe, Candle[]>> = {};
+      for (const { tf, candles } of results) {
+        if (candles.length > 0) {
+          nextMap[tf] = shouldInvert ? invertCandles(candles) : candles;
+        }
+      }
+      mtfCandlesRef.current = nextMap;
+      requestAnimationFrame(() => redrawOverlay());
+    });
+
+    return () => {
+      ac.abort();
+    };
+  }, [
+    mtfLiquidityTfsKey,
+    provenance,
+    pane.symbol,
+    pane.timeframe,
+    pane.invertJpyUsd,
+    replayActive,
+    replayJumpSeq,
+    provenance !== 'real' ? replayTimestamp : null,
+    symbolSyncedAt,
+    customDataset,
+    redrawOverlay,
+  ]);
+
+  // Incrementally keep MTF Liquidity candles synced during Bar Replay Play / Step Forward (zero fetches)
+  useEffect(() => {
+    if (!mtfLiquidityTfsKey || !replayActive || provenance !== 'real' || !replayStepEvent) return;
+    if (replayStepEvent.seq <= mtfStepSeqRef.current) return;
+    if (replayStepEvent.symbol !== pane.symbol || replayStepEvent.bars.length === 0) return;
+
+    mtfStepSeqRef.current = replayStepEvent.seq;
+    const shouldInvert = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
+    const stepBars = shouldInvert ? invertCandles(replayStepEvent.bars) : replayStepEvent.bars;
+    const updated: Partial<Record<Timeframe, Candle[]>> = { ...mtfCandlesRef.current };
+    let changed = false;
+    for (const [tfKey, bars] of Object.entries(updated) as Array<[Timeframe, Candle[] | undefined]>) {
+      if (!bars || bars.length === 0) continue;
+      updated[tfKey] = mergeExecBarsIntoChartCandles(bars, stepBars, tfKey, pane.symbol);
+      changed = true;
+    }
+    if (changed) {
+      mtfCandlesRef.current = updated;
+      requestAnimationFrame(() => redrawOverlay());
+    }
+  }, [
+    mtfLiquidityTfsKey,
+    replayActive,
+    provenance,
+    replayStepEvent,
+    pane.symbol,
+    pane.invertJpyUsd,
+    redrawOverlay,
+  ]);
 
   // Fast 6-value transform signature (horizontal logical range + vertical price scale bounds + pane size)
   // Detects BOTH horizontal zoom/pan AND vertical price-axis drag/auto-scale changes at 60fps!
@@ -1089,11 +1275,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     chart.timeScale().subscribeVisibleTimeRangeChange(onTimeRangeChange);
     chart.timeScale().subscribeVisibleLogicalRangeChange(onLogicalRangeChange);
 
-    // TradingView Shift+Wheel smooth horizontal pan shortcut + real-time 60fps overlay sync on ANY wheel/zoom
+    // TradingView Shift+Wheel smooth horizontal pan shortcut,
+    // Mouse Wheel on Vertical Price Scale -> smooth horizontal zoom (matching TradingView!),
+    // + real-time 60fps overlay sync on ANY wheel/zoom
     const onWheel = (e: WheelEvent) => {
+      const ts = chart.timeScale();
+      const range = ts.getVisibleLogicalRange();
       if (e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        const ts = chart.timeScale();
-        const range = ts.getVisibleLogicalRange();
         if (!range) return;
         e.preventDefault();
         e.stopPropagation();
@@ -1103,10 +1291,38 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           from: range.from + deltaBars,
           to: range.to + deltaBars,
         });
+      } else if (range && Math.abs(e.deltaY) > 0) {
+        const rect = host.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        let plotW = Math.max(80, rect.width - 68);
+        let plotH = Math.max(80, rect.height - 28);
+        try {
+          const p0 = chart.paneSize(0);
+          if (p0 && p0.width > 40) plotW = p0.width;
+          if (p0 && p0.height > 20) plotH = p0.height;
+        } catch {
+          // fallback
+        }
+        // Lightweight Charts ignores wheel events over the right price axis — handle it like TradingView (horizontal zoom)
+        if (x >= plotW && y < plotH) {
+          e.preventDefault();
+          e.stopPropagation();
+          const curSpan = range.to - range.from;
+          const clampedDelta = Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 140);
+          const zoomFactor = Math.pow(1.0018, clampedDelta);
+          const nextSpan = Math.max(5, Math.min(4000, curSpan * zoomFactor));
+          ts.setVisibleLogicalRange({
+            from: range.to - nextSpan,
+            to: range.to,
+          });
+          startLiveOverlaySyncRef.current(500, true);
+          return;
+        }
       }
       startLiveOverlaySyncRef.current(500);
     };
-    host.addEventListener('wheel', onWheel, { passive: false });
+    host.addEventListener('wheel', onWheel, { passive: false, capture: true });
 
     // Real-time 60fps overlay sync during price-axis drags, time-axis drags, pinch zoom, double-click resets & kinetic glide
     const onHostPointerDown = () => {
@@ -1212,7 +1428,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     ro.observe(host);
 
     return () => {
-      host.removeEventListener('wheel', onWheel);
+      host.removeEventListener('wheel', onWheel, true);
       host.removeEventListener('pointerdown', onHostPointerDown, true);
       window.removeEventListener('pointermove', onHostPointerMove);
       window.removeEventListener('pointerup', onHostPointerUp);
@@ -1848,7 +2064,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         ind.type === 'smc_zones' ||
         ind.type === 'ict_concepts' ||
         ind.type === 'crt_ranges' ||
-        ind.type === 'lit_inducement'
+        ind.type === 'lit_inducement' ||
+        ind.type === 'wick_strategy' ||
+        ind.type === 'mtf_liquidity' ||
+        ind.type === 'liquidity_absorption'
       ) {
         continue; // Rendered on synced 60 FPS Canvas overlay
       }
@@ -2183,7 +2402,16 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   // 10. Redraw overlay whenever drawings, selection, visibility, or replay picking changes
   useEffect(() => {
     requestAnimationFrame(() => redrawOverlay());
-  }, [drawings, selectedDrawingId, hideDrawings, hideIndicators, replayPickingBar, activeStrategyResult, redrawOverlay]);
+  }, [
+    drawings,
+    selectedDrawingId,
+    selectedDrawingIds,
+    hideDrawings,
+    hideIndicators,
+    replayPickingBar,
+    activeStrategyResult,
+    redrawOverlay,
+  ]);
 
   // Clear abandoned in-progress draft when switching drawing tools
   useEffect(() => {
@@ -2330,8 +2558,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           ? { x: info.snapRes.screen.x, y: info.snapRes.screen.y, kind: info.snapRes.snapKind }
           : null;
 
-        // TradingView Shift constraint during anchor resize (0°/45°/90° lines or 1:1 square)
-        if (ev.shiftKey && current.origPoints.length >= 2) {
+        // TradingView Shift constraint during anchor resize (0°/45°/90° lines or 1:1 square for corner handles)
+        const isRectEdgeHandle = liveDrawing.tool === 'rectangle' && current.anchorIndex >= 4;
+        if (ev.shiftKey && !isRectEdgeHandle && current.origPoints.length >= 2) {
           const refIdx = current.anchorIndex === 0 ? 1 : 0;
           const refPoint = current.origPoints[refIdx];
           if (refPoint) {
@@ -2368,6 +2597,132 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         pushDrawingUndoSnapshot(finished.preDragSnapshot);
       }
       setHoverCursor('');
+      redrawOverlay();
+    };
+
+    window.addEventListener('pointermove', onWinMove);
+    window.addEventListener('pointerup', onWinUp);
+  };
+
+  // Multi-drawing drag session: dragging any selected drawing moves all unlocked selected drawings together
+  const beginMultiDrawingDragSession = (
+    targetDrawings: DrawingObject[],
+    startRawPoint: DrawingPoint,
+    preDragSnapshot: DrawingObject[]
+  ) => {
+    const unlocked = targetDrawings.filter((d) => !d.locked);
+    if (unlocked.length === 0) return;
+    isCursorDraggingRef.current = true;
+    dragStateRef.current = {
+      type: 'multi_drawing',
+      startPoint: startRawPoint,
+      multiOrigins: unlocked.map((d) => ({
+        id: d.id,
+        points: d.points.map((p) => ({ ...p })),
+        positionMeta: d.positionMeta ? { ...d.positionMeta } : undefined,
+      })),
+      preDragSnapshot,
+      hasMoved: false,
+    };
+    setHoverCursor('grabbing');
+
+    const onWinMove = (ev: PointerEvent) => {
+      const info = getPointerInfo(ev, { allowTempMagnet: false });
+      const current = dragStateRef.current;
+      if (!info || !current || current.type !== 'multi_drawing' || !current.multiOrigins) return;
+      const dt = info.rawPoint.time - current.startPoint.time;
+      const dp = info.rawPoint.price - current.startPoint.price;
+      if (Math.abs(dt) > 0 || Math.abs(dp) > 0) current.hasMoved = true;
+
+      const originMap = new Map(current.multiOrigins.map((o) => [o.id, o]));
+      updateDrawings(
+        current.multiOrigins.map((o) => o.id),
+        (d) => {
+          const orig = originMap.get(d.id);
+          if (!orig) return {};
+          const patch: Partial<DrawingObject> = {
+            points: orig.points.map((p) => ({ time: p.time + dt, price: p.price + dp })),
+          };
+          if (orig.positionMeta) {
+            patch.positionMeta = {
+              ...orig.positionMeta,
+              stopPrice: Number((orig.positionMeta.stopPrice + dp).toFixed(decimals)),
+              targetPrice: Number((orig.positionMeta.targetPrice + dp).toFixed(decimals)),
+            };
+          }
+          return patch;
+        },
+        false
+      );
+      redrawOverlay();
+    };
+
+    const onWinUp = () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      const finished = dragStateRef.current;
+      dragStateRef.current = null;
+      isCursorDraggingRef.current = false;
+      if (finished?.hasMoved && finished.preDragSnapshot) {
+        pushDrawingUndoSnapshot(finished.preDragSnapshot);
+      }
+      setHoverCursor('');
+      redrawOverlay();
+    };
+
+    window.addEventListener('pointermove', onWinMove);
+    window.addEventListener('pointerup', onWinUp);
+  };
+
+  // TradingView Ctrl + Left-Click & Drag marquee multi-selection + Ctrl + Click toggle
+  const beginMarqueeSelection = (
+    startX: number,
+    startY: number,
+    additive: boolean,
+    initialSelectedIds: string[],
+    clickedDrawingId: string | null
+  ) => {
+    isCursorDraggingRef.current = true;
+    let didDrag = false;
+    setHoverCursor('crosshair');
+
+    const onWinMove = (ev: PointerEvent) => {
+      const canvas = overlayCanvasRef.current;
+      const mapper = createMapper();
+      if (!canvas || !mapper) return;
+      const rect = canvas.getBoundingClientRect();
+      const cx = Math.max(0, Math.min(mapper.plotWidth ?? rect.width, ev.clientX - rect.left));
+      const cy = Math.max(0, Math.min(mapper.plotHeight ?? rect.height, ev.clientY - rect.top));
+
+      if (!didDrag && Math.hypot(cx - startX, cy - startY) < 4) return;
+      didDrag = true;
+
+      const box = { x1: startX, y1: startY, x2: cx, y2: cy };
+      selectionBoxRef.current = box;
+
+      const symbolDrawings = getInteractiveSymbolDrawings();
+      const matchedIds = symbolDrawings
+        .filter((d) => doesDrawingIntersectRect(d, box, mapper))
+        .map((d) => d.id);
+
+      selectDrawings(additive ? [...initialSelectedIds, ...matchedIds] : matchedIds);
+      redrawOverlay();
+    };
+
+    const onWinUp = () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      selectionBoxRef.current = null;
+      isCursorDraggingRef.current = false;
+      setHoverCursor('');
+
+      if (!didDrag) {
+        if (clickedDrawingId) {
+          toggleDrawingSelection(clickedDrawingId);
+        } else if (!additive) {
+          selectDrawings([]);
+        }
+      }
       redrawOverlay();
     };
 
@@ -2756,17 +3111,42 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       return;
     }
 
-    // 3. Hit-test existing drawings (selected drawing checked first so its handles win)
-    const symbolDrawings = getInteractiveSymbolDrawings();
-    if (symbolDrawings.length === 0) return;
+    // 3. Ctrl/Cmd + Left-Click & Drag -> TradingView Marquee Multi-Selection (or Ctrl+Click toggle)
+    if (e.ctrlKey || e.metaKey) {
+      e.stopPropagation();
+      e.preventDefault();
+      const symbolDrawings = getInteractiveSymbolDrawings();
+      const hitTol = e.pointerType === 'touch' ? 16 : 8;
+      let clickedId: string | null = null;
+      for (const d of symbolDrawings) {
+        if (hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol).hit) {
+          clickedId = d.id;
+          break;
+        }
+      }
+      const existingSelected = useTradingStore.getState().selectedDrawingIds;
+      beginMarqueeSelection(info.x, info.y, e.shiftKey, existingSelected, clickedId);
+      return;
+    }
 
-    const selectedId = useTradingStore.getState().selectedDrawingId;
-    const ordered = selectedId
-      ? [
-          ...symbolDrawings.filter((d) => d.id === selectedId),
-          ...symbolDrawings.filter((d) => d.id !== selectedId),
-        ]
-      : symbolDrawings;
+    // 4. Hit-test existing drawings (selected drawings checked first so their handles win)
+    const symbolDrawings = getInteractiveSymbolDrawings();
+    const stNow = useTradingStore.getState();
+    const currentSelectedIds = stNow.selectedDrawingIds;
+    const selectedSet = new Set(currentSelectedIds);
+
+    if (symbolDrawings.length === 0) {
+      if (currentSelectedIds.length > 0) selectDrawings([]);
+      return;
+    }
+
+    const ordered =
+      selectedSet.size > 0
+        ? [
+            ...symbolDrawings.filter((d) => selectedSet.has(d.id)),
+            ...symbolDrawings.filter((d) => !selectedSet.has(d.id)),
+          ]
+        : symbolDrawings;
 
     const hitTol = e.pointerType === 'touch' ? 16 : 8;
     for (const d of ordered) {
@@ -2776,7 +3156,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         e.stopPropagation();
         e.preventDefault();
 
-        const preDragSnapshot = useTradingStore.getState().drawings;
+        const preDragSnapshot = stNow.drawings;
+
+        // If clicking the body of a drawing that is already part of a multi-selection, drag ALL selected drawings together!
+        if (selectedSet.has(d.id) && currentSelectedIds.length > 1 && hit.anchorIndex === -1) {
+          const selectedObjs = symbolDrawings.filter((item) => selectedSet.has(item.id));
+          beginMultiDrawingDragSession(selectedObjs, info.rawPoint, preDragSnapshot);
+          return;
+        }
+
         selectDrawing(d.id);
 
         if (d.locked) {
@@ -2784,8 +3172,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           return;
         }
 
-        // Ctrl+Drag / Cmd+Drag clones drawing in-place and immediately drags the clone
-        if (e.ctrlKey || e.metaKey) {
+        // Alt+Drag clones drawing in-place and immediately drags the clone
+        if (e.altKey) {
           const cloneId = duplicateDrawing(d.id, { offset: false });
           const cloned = cloneId
             ? useTradingStore.getState().drawings.find((item) => item.id === cloneId)
@@ -2801,8 +3189,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
     }
 
-    if (selectedId) {
-      selectDrawing(null);
+    if (currentSelectedIds.length > 0) {
+      selectDrawings([]);
     }
   };
 
@@ -3191,10 +3579,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         let hitDrawingId: string | null = null;
         if (info) {
           const symbolDrawings = getInteractiveSymbolDrawings();
+          const currentSel = useTradingStore.getState().selectedDrawingIds;
           for (const d of symbolDrawings) {
             if (hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper).hit) {
               hitDrawingId = d.id;
-              selectDrawing(d.id);
+              if (!currentSel.includes(d.id)) {
+                selectDrawing(d.id);
+              }
               break;
             }
           }
@@ -3329,7 +3720,16 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             } else {
               const rect = canvas.getBoundingClientRect();
               const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-              const anchor = ts.coordinateToLogical(x) ?? (range.from + range.to) / 2;
+              let plotW = Math.max(80, rect.width - 68);
+              try {
+                const p0 = chart.paneSize(0);
+                if (p0 && p0.width > 40) plotW = p0.width;
+              } catch {
+                // fallback
+              }
+              // Scrolling on right price scale zooms horizontally anchored on the right edge (TradingView behavior)
+              const anchor =
+                x >= plotW ? range.to : ts.coordinateToLogical(x) ?? (range.from + range.to) / 2;
               const zoomFactor = e.deltaY > 0 ? 1.12 : 0.89;
               const nextFrom = anchor - (anchor - range.from) * zoomFactor;
               const nextTo = anchor + (range.to - anchor) * zoomFactor;
@@ -4185,6 +4585,11 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         const ctxDrawing = contextMenu.drawingId
           ? drawings.find((d) => d.id === contextMenu.drawingId) ?? null
           : null;
+        const isMultiCtx =
+          Boolean(ctxDrawing) &&
+          selectedDrawingIds.length > 1 &&
+          selectedDrawingIds.includes(ctxDrawing!.id);
+        const ctxIds = isMultiCtx ? selectedDrawingIds : ctxDrawing ? [ctxDrawing.id] : [];
         return (
           <div
             data-chart-popover="true"
@@ -4198,37 +4603,41 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             {ctxDrawing ? (
               <>
                 <div className="px-4 py-1.5 text-[11px] text-[#787B86] border-b border-[#2E2E2E] truncate">
-                  {ctxDrawing.name}
+                  {isMultiCtx ? `${ctxIds.length} Drawings Selected` : ctxDrawing.name}
                 </div>
+                {!isMultiCtx && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDrawingSettingsId(ctxDrawing.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#F2F2F2]"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-[#787B86]" />
+                    <span>Settings…</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
-                    setEditingDrawingSettingsId(ctxDrawing.id);
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#F2F2F2]"
-                >
-                  <Settings className="w-3.5 h-3.5 text-[#787B86]" />
-                  <span>Settings…</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    duplicateDrawing(ctxDrawing.id);
+                    if (isMultiCtx) duplicateDrawings(ctxIds);
+                    else duplicateDrawing(ctxDrawing.id);
                     setContextMenu(null);
                   }}
                   className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                 >
                   <span className="flex items-center gap-2">
                     <Copy className="w-3.5 h-3.5 text-[#787B86]" />
-                    <span>Clone</span>
+                    <span>{isMultiCtx ? `Clone (${ctxIds.length})` : 'Clone'}</span>
                   </span>
                   <span className="text-[10px] font-mono text-[#787B86]">Ctrl+D</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    updateDrawing(ctxDrawing.id, { locked: !ctxDrawing.locked }, true);
+                    if (isMultiCtx) updateDrawings(ctxIds, { locked: !ctxDrawing.locked }, true);
+                    else updateDrawing(ctxDrawing.id, { locked: !ctxDrawing.locked }, true);
                     setContextMenu(null);
                   }}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
@@ -4238,55 +4647,64 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   ) : (
                     <Lock className="w-3.5 h-3.5 text-[#787B86]" />
                   )}
-                  <span>{ctxDrawing.locked ? 'Unlock' : 'Lock'}</span>
+                  <span>
+                    {ctxDrawing.locked ? 'Unlock' : 'Lock'}
+                    {isMultiCtx ? ` (${ctxIds.length})` : ''}
+                  </span>
                 </button>
-                <div className="border-t border-[#2E2E2E] my-1" />
+                {!isMultiCtx && (
+                  <>
+                    <div className="border-t border-[#2E2E2E] my-1" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        bringDrawingToFront(ctxDrawing.id);
+                        setContextMenu(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                    >
+                      <ArrowUpToLine className="w-3.5 h-3.5 text-[#787B86]" />
+                      <span>Bring to Front</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sendDrawingToBack(ctxDrawing.id);
+                        setContextMenu(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
+                    >
+                      <ArrowDownToLine className="w-3.5 h-3.5 text-[#787B86]" />
+                      <span>Send to Back</span>
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => {
-                    bringDrawingToFront(ctxDrawing.id);
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
-                >
-                  <ArrowUpToLine className="w-3.5 h-3.5 text-[#787B86]" />
-                  <span>Bring to Front</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    sendDrawingToBack(ctxDrawing.id);
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
-                >
-                  <ArrowDownToLine className="w-3.5 h-3.5 text-[#787B86]" />
-                  <span>Send to Back</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateDrawing(ctxDrawing.id, { visible: false }, true);
-                    selectDrawing(null);
+                    if (isMultiCtx) updateDrawings(ctxIds, { visible: false }, true);
+                    else updateDrawing(ctxDrawing.id, { visible: false }, true);
+                    selectDrawings([]);
                     setContextMenu(null);
                   }}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                 >
                   <EyeOff className="w-3.5 h-3.5 text-[#787B86]" />
-                  <span>Hide</span>
+                  <span>{isMultiCtx ? `Hide (${ctxIds.length})` : 'Hide'}</span>
                 </button>
                 <div className="border-t border-[#2E2E2E] my-1" />
                 <button
                   type="button"
                   onClick={() => {
-                    deleteDrawing(ctxDrawing.id);
+                    if (isMultiCtx) deleteDrawings(ctxIds);
+                    else deleteDrawing(ctxDrawing.id);
                     setContextMenu(null);
                   }}
                   className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#F23645]"
                 >
                   <span className="flex items-center gap-2">
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Remove</span>
+                    <span>{isMultiCtx ? `Remove (${ctxIds.length})` : 'Remove'}</span>
                   </span>
                   <span className="text-[10px] font-mono text-[#787B86]">Del</span>
                 </button>

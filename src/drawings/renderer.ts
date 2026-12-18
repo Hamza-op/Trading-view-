@@ -7,11 +7,15 @@ import {
 } from '../data/types';
 import { calcMarketStructure } from '../indicators/calculations';
 import {
+  MTF_LIQUIDITY_TIMEFRAMES,
   calcCRTRanges,
   calcICTConcepts,
   calcLITInducement,
+  calcLiquidityAbsorption,
   calcMSNR,
+  calcMTFLiquidity,
   calcSMCZones,
+  calcWickStrategy,
 } from '../indicators/priceAction';
 import { ALL_DRAWING_TOOLS } from './catalog';
 import { CanvasMapper, ScreenPoint, getDrawingAnchors, hexToRgba } from './math';
@@ -32,6 +36,7 @@ export interface OverlayRenderParams {
   draftDrawing: DrawingObject | null;
   measureDraft: DrawingObject | null;
   selectedDrawingId: string | null;
+  selectedDrawingIds?: string[];
   hoveredDrawingId?: string | null;
   hoveredAnchorIndex?: number;
   magnetSnap?: { x: number; y: number; kind?: 'O' | 'H' | 'L' | 'C' } | null;
@@ -42,6 +47,8 @@ export interface OverlayRenderParams {
   strategyResult: StrategyBacktestResult | null;
   replayHoverX: number | null;
   zoomBox: { x1: number; y1: number; x2: number; y2: number } | null;
+  selectionBox?: { x1: number; y1: number; x2: number; y2: number } | null;
+  mtfCandles?: Partial<Record<Timeframe, Candle[]>>;
 }
 
 function renderSingleDrawing(
@@ -85,9 +92,31 @@ function renderSingleDrawing(
   if (isSelected || isHovered) {
     const anchors = getDrawingAnchors(drawing, mapper);
     ctx.save();
-    for (let i = 0; i < anchors.length; i++) {
+
+    // Text selection box frame (matches TradingView text multi-select)
+    if ((drawing.tool === 'text' || drawing.tool === 'anchored_text') && anchors[0] && isSelected) {
+      const p0 = anchors[0];
+      const fontSize = drawing.style.fontSize || 12;
+      const weight = drawing.style.bold ? '700' : '500';
+      const italic = drawing.style.italic ? 'italic ' : '';
+      ctx.font = `${italic}${weight} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+      const tw = ctx.measureText(drawing.text || 'Note').width;
+      ctx.strokeStyle = drawing.locked ? '#787B86' : '#2962FF';
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(p0.x - 5, p0.y - fontSize - 2, tw + 10, fontSize + 8);
+    }
+
+    // For dense freehand brush/highlighter strokes, draw clean start/mid/end handles instead of every sampled point
+    const isDenseFreehand =
+      (drawing.tool === 'brush' || drawing.tool === 'highlighter') && anchors.length > 6;
+    const handleIndices: number[] = isDenseFreehand
+      ? [0, Math.floor(anchors.length / 2), anchors.length - 1]
+      : anchors.map((_, idx) => idx);
+
+    for (const i of handleIndices) {
       const a = anchors[i];
       const isHotAnchor = isHovered && hoveredAnchorIndex === i;
+      const isRectEdgeMid = drawing.tool === 'rectangle' && i >= 4 && i <= 7;
       const radius = isHotAnchor ? 6 : isSelected ? 4.8 : 4;
 
       if (isHotAnchor) {
@@ -100,10 +129,24 @@ function renderSingleDrawing(
       ctx.fillStyle = '#0F0F0F';
       ctx.strokeStyle = drawing.locked ? '#787B86' : isSelected || isHotAnchor ? '#2962FF' : '#9598A1';
       ctx.lineWidth = isSelected || isHotAnchor ? 2 : 1.5;
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+
+      if (isRectEdgeMid) {
+        // TradingView-style rounded-square edge-midpoint resize handles
+        const half = isHotAnchor ? 5 : 4.2;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(a.x - half, a.y - half, half * 2, half * 2, 2);
+        } else {
+          ctx.rect(a.x - half, a.y - half, half * 2, half * 2);
+        }
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -877,6 +920,445 @@ function renderLITOverlay(
   ctx.restore();
 }
 
+function renderWickStrategyOverlay(
+  ctx: CanvasRenderingContext2D,
+  mapper: CanvasMapper,
+  ind: IndicatorInstance,
+  layout: PAOverlayLayout
+) {
+  const minWickRatio = Math.min(0.85, Math.max(0.25, Number(ind.params.minWickRatio) || 0.45));
+  const minWickAtr = Math.min(4, Math.max(0.3, Number(ind.params.minWickAtr) || 0.85));
+  const lookback = Math.max(25, Number(ind.params.lookback) || 100);
+  const showMidline = ind.params.showMidline !== false;
+  const showSignals = ind.params.showSignals !== false;
+  const showMitigated = Boolean(ind.params.showMitigated);
+
+  const { zones, signals } = memoizeCandleCalc(
+    mapper.candles,
+    `wick:${minWickRatio}:${minWickAtr}:${lookback}:${showMitigated}`,
+    () =>
+      calcWickStrategy(mapper.candles, {
+        minWickRatio,
+        minWickAtr,
+        lookback,
+        showMitigated,
+      })
+  );
+
+  if (zones.length === 0 && signals.length === 0) return;
+
+  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
+  const bullCol = ind.colors.bull || '#089981';
+  const bearCol = ind.colors.bear || '#F23645';
+  const ceCol = ind.colors.ce || '#FBC02D';
+
+  const lastClose = mapper.candles[mapper.candles.length - 1]?.close ?? 0;
+  const zoneCap = isCompact || fillScale < 0.6 ? 4 : 7;
+  const visibleZones = [...zones]
+    .sort((a, b) => Math.abs(a.ce - lastClose) - Math.abs(b.ce - lastClose))
+    .slice(0, zoneCap);
+
+  ctx.save();
+
+  // 1. Wick Zones & 50% CE Equilibrium entry lines
+  for (const z of visibleZones) {
+    const x1 = mapper.timeToX(z.time);
+    const x2Raw = z.mitigated ? mapper.timeToX(z.endTime) : plotRight;
+    const yTop = mapper.priceToY(z.top);
+    const yBot = mapper.priceToY(z.bottom);
+    const yCe = mapper.priceToY(z.ce);
+    if (yTop == null || yBot == null) continue;
+    const left = Math.max(0, x1 ?? 0);
+    const right = Math.min(plotRight, x2Raw ?? plotRight);
+    if (right <= left + 2 || left >= plotRight - 6) continue;
+
+    const col = z.side === 'bull' ? bullCol : bearCol;
+    const top = Math.min(yTop, yBot);
+    const h = Math.max(3, Math.abs(yBot - yTop));
+    const alphaBase = z.mitigated ? 0.06 : 0.14;
+
+    ctx.fillStyle = hexToRgba(col, alphaBase * fillScale);
+    ctx.fillRect(left, top, right - left, h);
+
+    ctx.strokeStyle = hexToRgba(col, z.mitigated ? 0.28 : 0.55);
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(left, top, right - left, h);
+
+    // Highlight origin wick spine on the left edge
+    if (x1 != null && x1 >= 0 && x1 <= plotRight) {
+      ctx.strokeStyle = hexToRgba(col, 0.9);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x1, top);
+      ctx.lineTo(x1, top + h);
+      ctx.stroke();
+    }
+
+    // 50% Wick CE entry line
+    if (showMidline && yCe != null && yCe >= 8 && yCe <= plotH - 8) {
+      ctx.strokeStyle = hexToRgba(ceCol, z.mitigated ? 0.35 : 0.78);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(left, yCe);
+      ctx.lineTo(right, yCe);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const pct = Math.round(z.wickRatio * 100);
+    const tag = isCompact
+      ? z.side === 'bull'
+        ? 'WICK+'
+        : 'WICK-'
+      : `${z.side === 'bull' ? 'WICK+' : 'WICK-'} 50% (${pct}%)${z.ceTouched && !z.mitigated ? ' ✓' : ''}`;
+    if (!z.mitigated) {
+      placer.drawRightTag(ctx, tag, col, plotRight - 2, (yCe ?? top + h / 2) - 3, plotH, 0.32);
+    }
+  }
+
+  // 2. Rejection Wick Signals (▲ WICK / ▼ WICK)
+  if (showSignals) {
+    const recentSignals = isCompact ? signals.slice(-6) : signals.slice(-12);
+    for (const sig of recentSignals) {
+      const sx = mapper.timeToX(sig.time);
+      const sy = mapper.priceToY(sig.side === 'bull' ? sig.bottom : sig.top);
+      if (sx == null || sy == null || sx < 4 || sx > plotRight - 4 || sy < 6 || sy > plotH - 6) {
+        continue;
+      }
+      const isBull = sig.side === 'bull';
+      const col = isBull ? bullCol : bearCol;
+      const tipY = isBull ? sy + 4 : sy - 4;
+      const baseY = isBull ? sy + 11 : sy - 11;
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(sx, tipY);
+      ctx.lineTo(sx - 4.5, baseY);
+      ctx.lineTo(sx + 4.5, baseY);
+      ctx.closePath();
+      ctx.fill();
+
+      const lbl = sig.sweptPrior
+        ? isCompact
+          ? 'WICK'
+          : 'WICK SWEEP'
+        : 'WICK';
+      placer.drawInlineTag(
+        ctx,
+        lbl,
+        col,
+        sx,
+        isBull ? baseY + 10 : baseY - 4,
+        'center',
+        plotRight,
+        plotH,
+        0.28
+      );
+    }
+  }
+
+  ctx.restore();
+}
+
+function renderMTFLiquidityOverlay(
+  ctx: CanvasRenderingContext2D,
+  mapper: CanvasMapper,
+  ind: IndicatorInstance,
+  timeframe: Timeframe,
+  mtfCandles: Partial<Record<Timeframe, Candle[]>> | undefined,
+  layout: PAOverlayLayout
+) {
+  const enabledTimeframes: Timeframe[] = [];
+  if (ind.params.show5m === true) enabledTimeframes.push('5m');
+  if (ind.params.show15m !== false) enabledTimeframes.push('15m');
+  if (ind.params.show1H !== false) enabledTimeframes.push('1H');
+  if (ind.params.show4H !== false) enabledTimeframes.push('4H');
+  if (ind.params.show1D !== false) enabledTimeframes.push('1D');
+  if (ind.params.show1W !== false) enabledTimeframes.push('1W');
+  if (ind.params.show1M !== false) enabledTimeframes.push('1M');
+
+  if (enabledTimeframes.length === 0) return;
+
+  const showSwept = Boolean(ind.params.showSwept);
+  const swingLength = Math.max(2, Math.min(6, Number(ind.params.swingLength) || 3));
+
+  const htfSig = MTF_LIQUIDITY_TIMEFRAMES.map((tf) => {
+    const arr = mtfCandles?.[tf];
+    if (!arr || arr.length === 0) return `${tf}:0`;
+    const last = arr[arr.length - 1];
+    return `${tf}:${arr.length}:${last.time}:${last.high}:${last.low}`;
+  }).join('|');
+
+  const levels = memoizeCandleCalc(
+    mapper.candles,
+    `mtf_liq:${timeframe}:${enabledTimeframes.join(',')}:${showSwept}:${swingLength}:${htfSig}`,
+    () =>
+      calcMTFLiquidity(mapper.candles, timeframe, mapper.symbol, mtfCandles, {
+        enabledTimeframes,
+        showSwept,
+        swingLength,
+      })
+  );
+
+  if (levels.length === 0) return;
+
+  const { placer, plotRight, plotH, isCompact } = layout;
+  const colBsl = ind.colors.bsl || '#F23645';
+  const colSsl = ind.colors.ssl || '#089981';
+  const colHtf = ind.colors.htf || '#FBC02D';
+  const colSwept = ind.colors.swept || '#787B86';
+
+  ctx.save();
+
+  for (const lv of levels) {
+    const y = mapper.priceToY(lv.price);
+    if (y == null || y < 10 || y > plotH - 10) continue;
+
+    const rawStartX = mapper.timeToX(lv.originTime);
+    const startX = Math.max(0, rawStartX ?? 0);
+    const rawEndX = lv.swept && lv.sweptTime != null ? mapper.timeToX(lv.sweptTime) : plotRight;
+    const endX = Math.min(plotRight, rawEndX ?? plotRight);
+    if (endX <= startX + 4 || startX > plotRight - 14) continue;
+
+    const isMajorHtf = lv.timeframe === '1D' || lv.timeframe === '1W' || lv.timeframe === '1M';
+    const baseCol = lv.swept
+      ? colSwept
+      : lv.side === 'bsl'
+      ? colBsl
+      : colSsl;
+    const strokeCol = lv.swept
+      ? hexToRgba(colSwept, 0.48)
+      : isMajorHtf && lv.kind === 'prev_period'
+      ? hexToRgba(colHtf, 0.85)
+      : hexToRgba(baseCol, lv.timeframe === '4H' || isMajorHtf ? 0.8 : 0.62);
+
+    const lineWidth = lv.swept
+      ? 0.9
+      : lv.timeframe === '1M' || lv.timeframe === '1W'
+      ? 1.5
+      : lv.timeframe === '1D'
+      ? 1.25
+      : 1.0;
+
+    const dash = lv.swept
+      ? [2, 3]
+      : lv.timeframe === '1M' || lv.timeframe === '1W'
+      ? [8, 4]
+      : lv.timeframe === '1D'
+      ? [5, 3]
+      : lv.timeframe === '4H'
+      ? [4, 3]
+      : [2, 2];
+
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = lineWidth;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.moveTo(startX, y);
+    ctx.lineTo(endX, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Small origin anchor dot when inside viewport
+    if (rawStartX != null && rawStartX >= 2 && rawStartX <= plotRight - 6) {
+      ctx.fillStyle = strokeCol;
+      ctx.beginPath();
+      ctx.arc(rawStartX, y, isMajorHtf ? 2.6 : 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Sweep marker (✕) when level was swept
+    if (lv.swept && rawEndX != null && rawEndX >= 4 && rawEndX <= plotRight - 4) {
+      ctx.strokeStyle = baseCol;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(rawEndX - 3, y - 3);
+      ctx.lineTo(rawEndX + 3, y + 3);
+      ctx.moveTo(rawEndX + 3, y - 3);
+      ctx.lineTo(rawEndX - 3, y + 3);
+      ctx.stroke();
+    }
+
+    const tagCol = lv.swept
+      ? colSwept
+      : isMajorHtf && lv.kind === 'prev_period'
+      ? colHtf
+      : baseCol;
+    const prefix = lv.swept ? '' : '$$$ ';
+    const suffix = lv.swept ? (lv.sweepKind === 'wick' ? ' ✕' : ' ✓') : '';
+    const tagText = isCompact ? `${lv.label}${suffix}` : `${prefix}${lv.label}${suffix}`;
+
+    if (lv.swept) {
+      placer.drawInlineTag(
+        ctx,
+        tagText,
+        tagCol,
+        Math.max(24, Math.min(endX - 18, plotRight - 28)),
+        lv.side === 'bsl' ? y - 4 : y + 11,
+        'center',
+        plotRight,
+        plotH,
+        0.25
+      );
+    } else {
+      placer.drawRightTag(ctx, tagText, tagCol, plotRight - 2, y - 3, plotH, 0.34);
+    }
+  }
+
+  ctx.restore();
+}
+
+function renderLiquidityAbsorptionOverlay(
+  ctx: CanvasRenderingContext2D,
+  mapper: CanvasMapper,
+  ind: IndicatorInstance,
+  layout: PAOverlayLayout
+) {
+  const swingLength = Math.max(2, Math.min(8, Number(ind.params.swingLength) || 4));
+  const volMult = Math.max(1.0, Math.min(4.0, Number(ind.params.volMult) || 1.35));
+  const minWickRatio = Math.max(0.2, Math.min(0.8, Number(ind.params.minWickRatio) || 0.35));
+  const lookback = Math.max(40, Number(ind.params.lookback) || 120);
+  const showZones = ind.params.showZones !== false;
+  const showMitigated = Boolean(ind.params.showMitigated);
+
+  const events = memoizeCandleCalc(
+    mapper.candles,
+    `liq_abs:${swingLength}:${volMult}:${minWickRatio}:${lookback}:${showMitigated}`,
+    () =>
+      calcLiquidityAbsorption(mapper.candles, {
+        swingLength,
+        volMult,
+        minWickRatio,
+        lookback,
+        showMitigated,
+      })
+  );
+
+  if (events.length === 0) return;
+
+  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
+  const colBull = ind.colors.bull || '#00E5FF';
+  const colBear = ind.colors.bear || '#FF4081';
+  const colSweep = ind.colors.sweep || '#FBC02D';
+
+  const visibleEvents = isCompact ? events.slice(-5) : events.slice(-9);
+
+  ctx.save();
+
+  for (const ev of visibleEvents) {
+    const isBull = ev.side === 'bull';
+    const col = isBull ? colBull : colBear;
+    const sx = mapper.timeToX(ev.time);
+    const ySweep = mapper.priceToY(ev.sweptLevelPrice);
+    const yTop = mapper.priceToY(ev.zoneTop);
+    const yBot = mapper.priceToY(ev.zoneBottom);
+
+    // 1. Dotted swept liquidity level line from origin swing to absorption candle
+    if (ev.kind === 'sweep' && ySweep != null && sx != null && ySweep >= 8 && ySweep <= plotH - 8) {
+      const originX = mapper.timeToX(ev.sweptOriginTime);
+      const x1 = Math.max(0, originX ?? Math.max(0, sx - 60));
+      const x2 = Math.min(plotRight, sx);
+      if (x2 > x1 + 4 && x1 <= plotRight) {
+        ctx.strokeStyle = hexToRgba(colSweep, 0.78);
+        ctx.lineWidth = 1.05;
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.moveTo(x1, ySweep);
+        ctx.lineTo(x2, ySweep);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Sweep intersection ✕ mark
+        if (sx >= 4 && sx <= plotRight - 4) {
+          ctx.strokeStyle = colSweep;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(sx - 3.5, ySweep - 3.5);
+          ctx.lineTo(sx + 3.5, ySweep + 3.5);
+          ctx.moveTo(sx + 3.5, ySweep - 3.5);
+          ctx.lineTo(sx - 3.5, ySweep + 3.5);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 2. Institutional Absorption Zone box
+    if (showZones && yTop != null && yBot != null) {
+      const left = Math.max(0, sx ?? 0);
+      const rawRight = ev.mitigated ? mapper.timeToX(ev.endTime) : plotRight;
+      const right = Math.min(plotRight, rawRight ?? plotRight);
+      if (right > left + 4 && left < plotRight - 8) {
+        const top = Math.min(yTop, yBot);
+        const h = Math.max(4, Math.abs(yBot - yTop));
+        const fillAlpha = (ev.mitigated ? 0.06 : 0.14 + (ev.strength - 1) * 0.03) * fillScale;
+        ctx.fillStyle = hexToRgba(col, fillAlpha);
+        ctx.fillRect(left, top, right - left, h);
+        ctx.strokeStyle = hexToRgba(col, ev.mitigated ? 0.28 : 0.62);
+        ctx.lineWidth = ev.strength === 3 ? 1.25 : 0.95;
+        ctx.strokeRect(left, top, right - left, h);
+
+        if (!ev.mitigated) {
+          const zTag = isCompact
+            ? isBull
+              ? 'ABS ↑'
+              : 'ABS ↓'
+            : `${ev.kind === 'sweep' ? 'ABSORB' : 'WALL'} ${isBull ? '↑' : '↓'}`;
+          placer.drawRightTag(ctx, zTag, col, plotRight - 2, top + Math.min(10, h / 2 + 3), plotH, 0.34);
+        }
+      }
+    }
+
+    // 3. Absorption Pulse Diamond Marker + Volume Ratio Badge
+    if (sx != null && sx >= 6 && sx <= plotRight - 6) {
+      const extremeY = mapper.priceToY(isBull ? ev.zoneBottom : ev.zoneTop);
+      if (extremeY != null && extremeY >= 8 && extremeY <= plotH - 8) {
+        const dy = isBull ? extremeY + 7 : extremeY - 7;
+        const r = ev.strength === 3 ? 5.2 : 4.2;
+
+        // Outer glow ring for strong 3-star absorption
+        if (ev.strength >= 2) {
+          ctx.fillStyle = hexToRgba(col, 0.22);
+          ctx.beginPath();
+          ctx.arc(sx, dy, r + 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Diamond marker
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(sx, dy - r);
+        ctx.lineTo(sx + r, dy);
+        ctx.lineTo(sx, dy + r);
+        ctx.lineTo(sx - r, dy);
+        ctx.closePath();
+        ctx.fill();
+
+        const volTag = ev.volRatio >= 1.2 ? ` ${ev.volRatio.toFixed(1)}x` : '';
+        const lbl = isCompact
+          ? isBull
+            ? 'ABS ↑'
+            : 'ABS ↓'
+          : `${ev.kind === 'sweep' ? 'ABS' : 'WALL'} ${isBull ? '↑' : '↓'}${volTag}`;
+
+        placer.drawInlineTag(
+          ctx,
+          lbl,
+          col,
+          sx,
+          isBull ? dy + r + 11 : dy - r - 4,
+          'center',
+          plotRight,
+          plotH,
+          0.34
+        );
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
 export function renderChartOverlay(params: OverlayRenderParams) {
   const {
     ctx,
@@ -886,6 +1368,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     draftDrawing,
     measureDraft,
     selectedDrawingId,
+    selectedDrawingIds,
     hoveredDrawingId = null,
     hoveredAnchorIndex = -1,
     magnetSnap = null,
@@ -896,7 +1379,12 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     strategyResult,
     replayHoverX,
     zoomBox,
+    selectionBox = null,
+    mtfCandles,
   } = params;
+
+  const selectedSet = new Set<string>(selectedDrawingIds ?? (selectedDrawingId ? [selectedDrawingId] : []));
+  if (selectedDrawingId) selectedSet.add(selectedDrawingId);
 
   ctx.clearRect(0, 0, mapper.width, mapper.height);
 
@@ -932,9 +1420,18 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     ctx.restore();
   }
 
-  // 2. Overlay Canvas Indicators (Sessions + Market Structure + MSNR/SMC/ICT/CRT/LIT)
+  // 2. Overlay Canvas Indicators (Sessions + Market Structure + MSNR/SMC/ICT/CRT/LIT/Wick/MTF Liq/Absorption)
   if (!hideIndicators) {
-    const paTypes = new Set(['msnr', 'smc_zones', 'ict_concepts', 'crt_ranges', 'lit_inducement']);
+    const paTypes = new Set([
+      'msnr',
+      'smc_zones',
+      'ict_concepts',
+      'crt_ranges',
+      'lit_inducement',
+      'wick_strategy',
+      'mtf_liquidity',
+      'liquidity_absorption',
+    ]);
     const activePaCount = indicators.filter((i) => i.visible && paTypes.has(i.type)).length;
     const paLayout: PAOverlayLayout = {
       placer: new OverlayLabelPlacer(),
@@ -960,6 +1457,12 @@ export function renderChartOverlay(params: OverlayRenderParams) {
         renderCRTOverlay(ctx, mapper, ind, paLayout);
       } else if (ind.type === 'lit_inducement') {
         renderLITOverlay(ctx, mapper, ind, paLayout);
+      } else if (ind.type === 'wick_strategy') {
+        renderWickStrategyOverlay(ctx, mapper, ind, paLayout);
+      } else if (ind.type === 'mtf_liquidity') {
+        renderMTFLiquidityOverlay(ctx, mapper, ind, timeframe, mtfCandles, paLayout);
+      } else if (ind.type === 'liquidity_absorption') {
+        renderLiquidityAbsorptionOverlay(ctx, mapper, ind, paLayout);
       }
     }
   }
@@ -996,7 +1499,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
       ctx,
       d,
       mapper,
-      d.id === selectedDrawingId,
+      selectedSet.has(d.id),
       d.id === hoveredDrawingId,
       d.id === hoveredDrawingId ? hoveredAnchorIndex : -1
     );
@@ -1047,6 +1550,22 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     const y = Math.min(zoomBox.y1, zoomBox.y2);
     const w = Math.abs(zoomBox.x2 - zoomBox.x1);
     const h = Math.abs(zoomBox.y2 - zoomBox.y1);
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  // 8b. Multi-Select Marquee Box (Ctrl + Left-Click & Drag)
+  if (selectionBox) {
+    ctx.save();
+    const x = Math.min(selectionBox.x1, selectionBox.x2);
+    const y = Math.min(selectionBox.y1, selectionBox.y2);
+    const w = Math.abs(selectionBox.x2 - selectionBox.x1);
+    const h = Math.abs(selectionBox.y2 - selectionBox.y1);
+    ctx.fillStyle = 'rgba(41, 98, 255, 0.14)';
+    ctx.strokeStyle = '#2962FF';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 3]);
     ctx.fillRect(x, y, w, h);
     ctx.strokeRect(x, y, w, h);
     ctx.restore();
@@ -1105,7 +1624,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
       ) {
         drawAxisPriceTag(d.points[0].price, d.style.strokeColor);
       } else if (
-        d.id === selectedDrawingId &&
+        selectedSet.has(d.id) &&
         (d.tool === 'long_position' || d.tool === 'short_position') &&
         d.positionMeta &&
         d.points[0]

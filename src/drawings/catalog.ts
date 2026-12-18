@@ -306,24 +306,46 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
   if (tool === 'rectangle') {
     return {
       strokeColor: '#2962FF',
+      strokeOpacity: 1,
+      showBorder: true,
       fillColor: '#2962FF',
       fillOpacity: 0.15,
+      showFill: true,
       lineWidth: 1,
       lineStyle: 'solid',
       fontSize: 12,
-      showMidline: true,
+      textAlignH: 'left',
+      textAlignV: 'top',
+      showMidline: false,
+      midlineColor: '#2962FF',
+      midlineOpacity: 0.85,
+      midlineWidth: 1,
+      midlineStyle: 'dashed',
       extendRight: false,
     };
   }
-  if (tool === 'fib_retracement' || tool === 'fib_extension' || tool === 'fib_channel') {
+  if (
+    tool === 'fib_retracement' ||
+    tool === 'fib_extension' ||
+    tool === 'fib_channel' ||
+    tool === 'fib_time_zone' ||
+    tool === 'gann_fan'
+  ) {
     return {
       strokeColor: '#787B86',
+      strokeOpacity: 1,
+      showBorder: true,
       fillColor: '#2962FF',
       fillOpacity: 0.08,
+      showFill: true,
       lineWidth: 1,
       lineStyle: 'solid',
-      fontSize: 11,
+      fontSize: 13,
       showPrices: true,
+      showFibTrendline: true,
+      fibLabelAlign: 'left',
+      fibLabelPosition: 'top',
+      fibPercentMode: false,
       reverseFib: false,
       fibLevels: DEFAULT_FIB_LEVELS.map((l) => ({ ...l })),
     };

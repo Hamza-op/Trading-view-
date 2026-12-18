@@ -138,6 +138,8 @@ export default function App() {
         }
         if (st.activeTool !== 'crosshair') {
           st.setActiveTool('crosshair');
+        } else if (st.selectedDrawingIds.length > 0 || st.selectedDrawingId) {
+          st.selectDrawings([]);
         }
         return;
       }
@@ -184,11 +186,19 @@ export default function App() {
         return;
       }
 
-      // Clone selected drawing (Ctrl+D / Cmd+D)
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && st.selectedDrawingId) {
-        e.preventDefault();
-        st.duplicateDrawing(st.selectedDrawingId);
-        return;
+      // Clone selected drawing(s) (Ctrl+D / Cmd+D)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        const selIds =
+          st.selectedDrawingIds.length > 0
+            ? st.selectedDrawingIds
+            : st.selectedDrawingId
+            ? [st.selectedDrawingId]
+            : [];
+        if (selIds.length > 0) {
+          e.preventDefault();
+          st.duplicateDrawings(selIds);
+          return;
+        }
       }
 
       // TradingView Drawing Hotkeys: Alt+T/H/J/V/C/F/R/P/L/S
@@ -231,11 +241,19 @@ export default function App() {
         return;
       }
 
-      // Delete selected drawing
-      if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedDrawingId) {
-        e.preventDefault();
-        st.deleteDrawing(st.selectedDrawingId);
-        return;
+      // Delete selected drawing(s)
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const selIds =
+          st.selectedDrawingIds.length > 0
+            ? st.selectedDrawingIds
+            : st.selectedDrawingId
+            ? [st.selectedDrawingId]
+            : [];
+        if (selIds.length > 0) {
+          e.preventDefault();
+          st.deleteDrawings(selIds);
+          return;
+        }
       }
 
       // Bar Replay playback hotkeys (strictly forward-only — no ArrowLeft!)

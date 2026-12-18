@@ -115,6 +115,8 @@ const execDayLru = new Map<string, Candle[]>();
 const inFlightDayFetches = new Map<string, Promise<Candle[]>>();
 const staticFileCache = new Map<string, Candle[]>();
 const staticFileInFlight = new Map<string, Promise<Candle[]>>();
+const staticExecBufferCache = new Map<string, Candle[]>();
+const staticExecBufferInFlight = new Map<string, Promise<Candle[]>>();
 
 function getBasePath(): string {
   const base =
@@ -364,6 +366,7 @@ export function getSymbolProvenance(
 export function clearMarketClientCaches(): void {
   windowLru.clear();
   execDayLru.clear();
+  staticExecBufferCache.clear();
 }
 
 export async function fetchServerDatasets(): Promise<ServerDatasetsResponse> {
@@ -803,7 +806,10 @@ async function loadExecDayChunk(symbol: SymbolId, dayStart: number): Promise<Can
       }
       const data = (await res.json()) as { bars: Candle[] };
       const bars = data.bars ?? [];
-      lruSet(execDayLru, key, bars, MAX_DAY_CHUNK_CACHE);
+      // Only cache non-empty day chunks so a transient live fetch hiccup never permanently poisons a day
+      if (bars.length > 0) {
+        lruSet(execDayLru, key, bars, MAX_DAY_CHUNK_CACHE);
+      }
 
       const maxDayStart = ds?.maxTs != null ? Math.floor(ds.maxTs / 86400) * 86400 : 0;
       if (bars.length > 0 && dayStart < maxDayStart) {
@@ -836,33 +842,166 @@ export function prefetchExecDaysAhead(symbol: SymbolId, currentTs: number, days 
   }
 }
 
+const ORDERED_EXEC_TFS: Timeframe[] = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
+
+function pickStaticBufferFetchTf(preferredTf: Timeframe, spanSec: number): Timeframe {
+  const prefSec = TIMEFRAME_SECONDS[preferredTf];
+  // Choose finest resolution that fits comfortably in one ~1500-bar forward buffer
+  if (prefSec <= 300 && spanSec <= 12 * 3600) return '1m';
+  if (prefSec <= 900 && spanSec <= 2 * 86400) return '5m';
+  if (prefSec <= 1800 && spanSec <= 5 * 86400) return '15m';
+  if (prefSec <= 3600 && spanSec <= 10 * 86400) return '15m';
+  if (prefSec <= 14400 && spanSec <= 30 * 86400) return '1H';
+  return '1H';
+}
+
+async function fetchStaticBufferedExecBars(
+  symbol: SymbolId,
+  fromExclusive: number,
+  toInclusive: number,
+  preferredTf: Timeframe = '1m'
+): Promise<Candle[]> {
+  const spanSec = Math.max(60, toInclusive - fromExclusive);
+  const prefSec = TIMEFRAME_SECONDS[preferredTf];
+  const fetchTf = pickStaticBufferFetchTf(preferredTf, spanSec);
+  const fetchTfSec = TIMEFRAME_SECONDS[fetchTf];
+  const cacheKey = `${symbol}:${fetchTf}`;
+
+  // 1. Check in-memory forward buffer first (0ms hit during Play / Step Forward!)
+  const cached = staticExecBufferCache.get(cacheKey);
+  if (cached && cached.length > 0) {
+    const firstTs = cached[0].time;
+    const lastTs = cached[cached.length - 1].time;
+    if (firstTs <= fromExclusive + fetchTfSec && lastTs >= toInclusive - fetchTfSec) {
+      const hit = cached.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
+      if (hit.length > 0) return hit;
+    }
+  }
+
+  // 2. Check static JSON files ONLY at resolution <= preferredTf so fine steps (e.g. 15m after 4H) never stall on coarser files
+  const fineStaticTfs = ORDERED_EXEC_TFS.filter((tf) => TIMEFRAME_SECONDS[tf] <= Math.max(60, prefSec));
+  for (const tf of fineStaticTfs) {
+    const bars = await fetchStaticTfCandles(symbol, tf);
+    if (bars.length === 0) continue;
+    if (bars[0].time <= toInclusive && bars[bars.length - 1].time >= fromExclusive + 1) {
+      const match = bars.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
+      if (match.length > 0) return match;
+    }
+  }
+
+  // 3. Fetch a generous forward-buffered chunk directly from Binance (BTCUSD) or Dukascopy JSONP (FX/Gold/Indices)
+  const ds = datasetRegistry.get(symbol);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const maxBound = Math.max(ds?.maxTs ?? nowSec, toInclusive);
+
+  if (symbol === 'BTCUSD') {
+    const binanceTf: Timeframe =
+      spanSec <= 600 * 60 ? '1m' : spanSec <= 2 * 86400 ? '5m' : spanSec <= 7 * 86400 ? '15m' : '1H';
+    const bKey = `${symbol}:${binanceTf}`;
+    const bCached = staticExecBufferCache.get(bKey);
+    if (bCached && bCached.length > 0) {
+      const bTfSec = TIMEFRAME_SECONDS[binanceTf];
+      if (bCached[0].time <= fromExclusive + bTfSec && bCached[bCached.length - 1].time >= toInclusive - bTfSec) {
+        const hit = bCached.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
+        if (hit.length > 0) return hit;
+      }
+    }
+    const startSec = Math.max(0, fromExclusive - TIMEFRAME_SECONDS[binanceTf] * 5);
+    const live = await fetchDirectBinanceKlines(binanceTf, 1000, {
+      startTimeSec: startSec,
+    });
+    if (live.length > 0) {
+      const merged = mergeCandlesByTimestamp(bCached ?? [], live);
+      staticExecBufferCache.set(bKey, merged.length > 6000 ? merged.slice(merged.length - 6000) : merged);
+      const out = merged.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
+      if (out.length > 0) return out;
+    }
+  } else if (supportsBrowserDukascopy(symbol)) {
+    const inflightKey = `${cacheKey}:${Math.floor(toInclusive / Math.max(3600, fetchTfSec * 60))}`;
+    let pending = staticExecBufferInFlight.get(inflightKey);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          // Fetch ~1,500 bars ending well ahead of toInclusive so subsequent Play ticks hit RAM
+          const forwardPad = Math.min(fetchTfSec * 900, Math.max(fetchTfSec * 200, spanSec * 6));
+          const cursorSec = Math.min(maxBound, toInclusive + forwardPad);
+          const duka = await fetchBrowserDukascopyMidCandles(symbol, fetchTf, 1500, {
+            cursorSec,
+            maxAgeMs: 120_000,
+          });
+          if (duka.bars.length > 0) {
+            const prevBuf = staticExecBufferCache.get(cacheKey) ?? [];
+            const merged = mergeCandlesByTimestamp(prevBuf, duka.bars);
+            staticExecBufferCache.set(
+              cacheKey,
+              merged.length > 6000 ? merged.slice(merged.length - 6000) : merged
+            );
+            return merged;
+          }
+          return prevBufFallback(cacheKey);
+        } catch {
+          return prevBufFallback(cacheKey);
+        } finally {
+          staticExecBufferInFlight.delete(inflightKey);
+        }
+      })();
+      staticExecBufferInFlight.set(inflightKey, pending);
+    }
+    const buf = await pending;
+    const hit = buf.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
+    if (hit.length > 0) return hit;
+
+    // If fetchTf wasn't available that far back (e.g. 1m older than Dukascopy's 1m archive), try coarser TFs up to preferredTf
+    const fallbackTfs = ORDERED_EXEC_TFS.filter(
+      (tf) => TIMEFRAME_SECONDS[tf] > fetchTfSec && TIMEFRAME_SECONDS[tf] <= Math.max(fetchTfSec, prefSec)
+    );
+    for (const fbTf of fallbackTfs) {
+      try {
+        const fbSec = TIMEFRAME_SECONDS[fbTf];
+        const cursorSec = Math.min(maxBound, toInclusive + fbSec * 400);
+        const dukaFb = await fetchBrowserDukascopyMidCandles(symbol, fbTf, 1500, {
+          cursorSec,
+          maxAgeMs: 120_000,
+        });
+        if (dukaFb.bars.length > 0) {
+          const fbKey = `${symbol}:${fbTf}`;
+          const mergedFb = mergeCandlesByTimestamp(staticExecBufferCache.get(fbKey) ?? [], dukaFb.bars);
+          staticExecBufferCache.set(fbKey, mergedFb.length > 6000 ? mergedFb.slice(mergedFb.length - 6000) : mergedFb);
+          const fbHit = mergedFb.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
+          if (fbHit.length > 0) return fbHit;
+        }
+      } catch {
+        // try next fallback TF
+      }
+    }
+  }
+
+  // 4. Final fallback: check any remaining coarser static files
+  for (const tf of ORDERED_EXEC_TFS) {
+    const bars = await fetchStaticTfCandles(symbol, tf);
+    if (bars.length === 0) continue;
+    if (bars[0].time <= toInclusive) {
+      const match = bars.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
+      if (match.length > 0) return match;
+    }
+  }
+  return [];
+}
+
+function prevBufFallback(cacheKey: string): Candle[] {
+  return staticExecBufferCache.get(cacheKey) ?? [];
+}
+
 export async function fetchExecBarsBuffered(
   symbol: SymbolId,
   fromExclusive: number,
-  toInclusive: number
+  toInclusive: number,
+  preferredTf: Timeframe = '1m'
 ): Promise<Candle[]> {
   if (toInclusive <= fromExclusive) return [];
 
   if (staticHostingMode) {
-    if (symbol === 'BTCUSD') {
-      const live1m = await fetchDirectBinanceKlines('1m', 1000, {
-        startTimeSec: fromExclusive + 1,
-        endTimeSec: toInclusive,
-      });
-      const out = live1m.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
-      if (out.length > 0) return out;
-    }
-    // Check finest static TF covering the requested replay range
-    const tfs: Timeframe[] = ['1m', '5m', '15m', '1H', '4H', '1D'];
-    for (const tf of tfs) {
-      const bars = await fetchStaticTfCandles(symbol, tf);
-      if (bars.length === 0) continue;
-      if (bars[0].time <= toInclusive) {
-        const match = bars.filter((b) => b.time > fromExclusive && b.time <= toInclusive);
-        if (match.length > 0) return match;
-      }
-    }
-    return [];
+    return fetchStaticBufferedExecBars(symbol, fromExclusive, toInclusive, preferredTf);
   }
 
   const spanDays = Math.ceil((toInclusive - fromExclusive) / 86400);
@@ -872,6 +1011,7 @@ export async function fetchExecBarsBuffered(
       symbol,
       from: String(Math.floor(fromExclusive)),
       to: String(Math.floor(toInclusive)),
+      tf: preferredTf,
     });
     const res = await fetch(`/api/exec-bars?${qs.toString()}`);
     if (!res.ok) throw new Error(`GET /api/exec-bars failed (HTTP ${res.status})`);
@@ -897,11 +1037,36 @@ export async function fetchExecBarsBuffered(
     }
   }
 
+  // Fallback query with preferredTf hint if 1m day chunks had no bars in this window
+  if (out.length === 0) {
+    try {
+      const qs = new URLSearchParams({
+        symbol,
+        from: String(Math.floor(fromExclusive)),
+        to: String(Math.floor(toInclusive)),
+        tf: preferredTf,
+      });
+      const res = await fetch(`/api/exec-bars?${qs.toString()}`);
+      if (res.ok) {
+        const data = (await res.json()) as { bars: Candle[] };
+        if (data.bars && data.bars.length > 0) {
+          return data.bars;
+        }
+      }
+    } catch {
+      // ignore fallback error
+    }
+  }
+
   prefetchExecDaysAhead(symbol, toInclusive, 2);
   return out;
 }
 
-export async function fetchNextBarTs(symbol: SymbolId, afterTs: number): Promise<number | null> {
+export async function fetchNextBarTs(
+  symbol: SymbolId,
+  afterTs: number,
+  preferredTf: Timeframe = '1m'
+): Promise<number | null> {
   const ds = datasetRegistry.get(symbol);
   if (!ds || ds.maxTs == null || afterTs >= ds.maxTs) return null;
 
@@ -911,13 +1076,45 @@ export async function fetchNextBarTs(symbol: SymbolId, afterTs: number): Promise
       const found = live1m.find((b) => b.time > afterTs);
       if (found) return found.time;
     }
-    const tfs: Timeframe[] = ['1m', '5m', '15m', '1H', '4H', '1D'];
-    for (const tf of tfs) {
+
+    // Check in-memory staticExecBufferCache first
+    let earliest: number | null = null;
+    for (const [k, buf] of staticExecBufferCache.entries()) {
+      if (!k.startsWith(`${symbol}:`)) continue;
+      const found = buf.find((b) => b.time > afterTs);
+      if (found && (earliest == null || found.time < earliest)) {
+        earliest = found.time;
+      }
+    }
+
+    // Scan ALL static TF files and pick the true earliest bar > afterTs (never jump weeks ahead to 1m.json[0]!)
+    for (const tf of ORDERED_EXEC_TFS) {
       const bars = await fetchStaticTfCandles(symbol, tf);
       const found = bars.find((b) => b.time > afterTs);
-      if (found) return found.time;
+      if (found && (earliest == null || found.time < earliest)) {
+        earliest = found.time;
+      }
     }
-    return null;
+
+    // If browser Dukascopy is supported and no nearby bar was found in static files, probe Dukascopy forward
+    if (supportsBrowserDukascopy(symbol) && (earliest == null || earliest - afterTs > 4 * 3600)) {
+      try {
+        const probeTf: Timeframe = TIMEFRAME_SECONDS[preferredTf] <= 900 ? '5m' : '15m';
+        const probeEnd = Math.min(ds.maxTs, afterTs + 5 * 86400);
+        const duka = await fetchBrowserDukascopyMidCandles(symbol, probeTf, 1500, {
+          cursorSec: probeEnd,
+          maxAgeMs: 120_000,
+        });
+        const found = duka.bars.find((b) => b.time > afterTs);
+        if (found && (earliest == null || found.time < earliest)) {
+          earliest = found.time;
+        }
+      } catch {
+        // keep static earliest
+      }
+    }
+
+    return earliest;
   }
 
   const dayStart = Math.floor(afterTs / 86400) * 86400;
@@ -934,6 +1131,7 @@ export async function fetchNextBarTs(symbol: SymbolId, afterTs: number): Promise
   const qs = new URLSearchParams({
     symbol,
     after: String(Math.floor(afterTs)),
+    tf: preferredTf,
   });
   const res = await fetch(`/api/next-bar?${qs.toString()}`);
   if (!res.ok) return null;

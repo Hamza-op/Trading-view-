@@ -4,10 +4,12 @@ import {
   applyShiftConstraint,
   CanvasMapper,
   computeResizedDrawingPoints,
+  doesDrawingIntersectRect,
   getDrawingAnchors,
   hitTestDrawing,
   snapPointToOHLCWithMeta,
 } from './math';
+import { createDefaultDrawingStyle } from './catalog';
 import { Candle, DrawingObject, DrawingStyle, DrawingToolId } from '../data/types';
 
 function makeCandles(count = 20): Candle[] {
@@ -175,7 +177,7 @@ test('applyShiftConstraint snaps trend lines to 0/45/90 deg and squares rectangl
   assert.equal(none, null);
 });
 
-test('rectangle exposes 4 corner anchors and resizes all 4 corners cleanly', () => {
+test('rectangle exposes 8 anchors (4 corners + 4 edge midpoints) and resizes all cleanly', () => {
   const mapper = makeMapper();
   const t0 = mapper.candles[2].time;
   const t1 = mapper.candles[8].time;
@@ -185,9 +187,16 @@ test('rectangle exposes 4 corner anchors and resizes all 4 corners cleanly', () 
   ]);
 
   const anchors = getDrawingAnchors(rect, mapper);
-  assert.equal(anchors.length, 4);
+  assert.equal(anchors.length, 8);
   assert.deepEqual(anchors[2], { x: anchors[1].x, y: anchors[0].y });
   assert.deepEqual(anchors[3], { x: anchors[0].x, y: anchors[1].y });
+  // 4 edge midpoints (top/p0-y, bottom/p1-y, left/p0-x, right/p1-x)
+  const midX = (anchors[0].x + anchors[1].x) / 2;
+  const midY = (anchors[0].y + anchors[1].y) / 2;
+  assert.deepEqual(anchors[4], { x: midX, y: anchors[0].y });
+  assert.deepEqual(anchors[5], { x: midX, y: anchors[1].y });
+  assert.deepEqual(anchors[6], { x: anchors[0].x, y: midY });
+  assert.deepEqual(anchors[7], { x: anchors[1].x, y: midY });
 
   // Drag corner 2 (top-right: p1.time, p0.price) -> updates p0.price and p1.time
   const resized2 = computeResizedDrawingPoints(
@@ -213,7 +222,29 @@ test('rectangle exposes 4 corner anchors and resizes all 4 corners cleanly', () 
     { time: t1, price: 130 },
   ]);
 
-  // Hit-testing corners yields diagonal resize cursors
+  // Drag edge midpoints 4..7 (single-axis height/width resize)
+  const resizedTop = computeResizedDrawingPoints(rect, 4, { time: mapper.candles[5].time, price: 175 }, rect.points);
+  assert.deepEqual(resizedTop.points, [
+    { time: t0, price: 175 },
+    { time: t1, price: 140 },
+  ]);
+  const resizedBot = computeResizedDrawingPoints(rect, 5, { time: mapper.candles[5].time, price: 125 }, rect.points);
+  assert.deepEqual(resizedBot.points, [
+    { time: t0, price: 160 },
+    { time: t1, price: 125 },
+  ]);
+  const resizedLeft = computeResizedDrawingPoints(rect, 6, { time: mapper.candles[1].time, price: 150 }, rect.points);
+  assert.deepEqual(resizedLeft.points, [
+    { time: mapper.candles[1].time, price: 160 },
+    { time: t1, price: 140 },
+  ]);
+  const resizedRight = computeResizedDrawingPoints(rect, 7, { time: mapper.candles[12].time, price: 150 }, rect.points);
+  assert.deepEqual(resizedRight.points, [
+    { time: t0, price: 160 },
+    { time: mapper.candles[12].time, price: 140 },
+  ]);
+
+  // Hit-testing corners yields diagonal resize cursors; edge midpoints yield ns/ew resize cursors
   const hitCorner0 = hitTestDrawing(rect, anchors[0], mapper);
   assert.equal(hitCorner0.hit, true);
   assert.equal(hitCorner0.anchorIndex, 0);
@@ -223,6 +254,16 @@ test('rectangle exposes 4 corner anchors and resizes all 4 corners cleanly', () 
   assert.equal(hitCorner2.hit, true);
   assert.equal(hitCorner2.anchorIndex, 2);
   assert.equal(hitCorner2.cursor, 'nesw-resize');
+
+  const hitEdge4 = hitTestDrawing(rect, anchors[4], mapper);
+  assert.equal(hitEdge4.hit, true);
+  assert.equal(hitEdge4.anchorIndex, 4);
+  assert.equal(hitEdge4.cursor, 'ns-resize');
+
+  const hitEdge7 = hitTestDrawing(rect, anchors[7], mapper);
+  assert.equal(hitEdge7.hit, true);
+  assert.equal(hitEdge7.anchorIndex, 7);
+  assert.equal(hitEdge7.cursor, 'ew-resize');
 
   // Extend right enables hit-testing past p1.x
   const extRect = makeDrawing(
@@ -438,6 +479,130 @@ test('hitTestDrawing accurately handles trend lines (extended), single-axis line
     hitTestDrawing(callout, { x: mapper.timeToX(t6)! + 30, y: mapper.priceToY(160)! }, mapper).hit,
     true
   );
+});
+
+test('doesDrawingIntersectRect supports Ctrl+Drag marquee multi-selection across shapes, lines, brushes, and text', () => {
+  const candles = makeCandles(20);
+  const mapper = makeMapper(candles);
+  const t2 = candles[2].time;
+  const t6 = candles[6].time;
+  const t12 = candles[12].time;
+
+  const lineInside = makeDrawing('trend_line', [
+    { time: t2, price: 160 },
+    { time: t6, price: 150 },
+  ]);
+  const rectCrossing = makeDrawing('rectangle', [
+    { time: t6, price: 165 },
+    { time: t12, price: 145 },
+  ]);
+  const brushInside = makeDrawing('brush', [
+    { time: candles[3].time, price: 156 },
+    { time: candles[4].time, price: 154 },
+    { time: candles[5].time, price: 152 },
+  ]);
+  const textFarAway = makeDrawing('text', [{ time: candles[16].time, price: 110 }], {
+    text: 'Far Note',
+  });
+
+  // Selection marquee covering x:[t1..t8], y:[price 170..140]
+  const marquee = {
+    x1: mapper.timeToX(candles[1].time)!,
+    y1: mapper.priceToY(170)!,
+    x2: mapper.timeToX(candles[8].time)!,
+    y2: mapper.priceToY(140)!,
+  };
+
+  assert.equal(doesDrawingIntersectRect(lineInside, marquee, mapper), true);
+  assert.equal(doesDrawingIntersectRect(rectCrossing, marquee, mapper), true);
+  assert.equal(doesDrawingIntersectRect(brushInside, marquee, mapper), true);
+  assert.equal(doesDrawingIntersectRect(textFarAway, marquee, mapper), false);
+});
+
+test('default styles provide readable Fib fontSize (13px) and clean Rectangle border/midline options', () => {
+  const fibStyle = createDefaultDrawingStyle('fib_retracement');
+  assert.ok(fibStyle.fontSize >= 13, 'Fib default fontSize should be >= 13px for readability');
+  assert.equal(fibStyle.showFibTrendline, true);
+
+  const rectStyle = createDefaultDrawingStyle('rectangle');
+  assert.equal(rectStyle.showBorder, true);
+  assert.equal(rectStyle.strokeOpacity, 1);
+  assert.equal(rectStyle.showMidline, false);
+});
+
+test('store multi-select batch delete/update, favorite chart types, and Replay across timeframe switches', async () => {
+  const { useTradingStore } = await import('../store/useTradingStore');
+  const store = useTradingStore.getState();
+
+  // 1. Favorite chart types toggle
+  const initFavs = [...store.favoriteChartTypes];
+  store.toggleFavoriteChartType('hollow_candles');
+  assert.equal(
+    useTradingStore.getState().favoriteChartTypes.includes('hollow_candles'),
+    !initFavs.includes('hollow_candles')
+  );
+  store.toggleFavoriteChartType('hollow_candles');
+  assert.deepEqual(useTradingStore.getState().favoriteChartTypes, initFavs);
+
+  // 2. Multi-select drawings + batch update + batch delete with single undo
+  const d1 = makeDrawing('brush', [{ time: 1700000000, price: 150 }], { id: 'ms-1' });
+  const d2 = makeDrawing('brush', [{ time: 1700003600, price: 152 }], { id: 'ms-2' });
+  const d3 = makeDrawing('trend_line', [
+    { time: 1700000000, price: 148 },
+    { time: 1700007200, price: 155 },
+  ], { id: 'ms-3' });
+  store.addDrawing(d1);
+  store.addDrawing(d2);
+  store.addDrawing(d3);
+
+  store.selectDrawings(['ms-1', 'ms-2']);
+  assert.deepEqual(useTradingStore.getState().selectedDrawingIds, ['ms-1', 'ms-2']);
+  store.toggleDrawingSelection('ms-3');
+  assert.deepEqual(useTradingStore.getState().selectedDrawingIds, ['ms-1', 'ms-2', 'ms-3']);
+
+  // Batch delete all 3 selected drawings at once
+  store.deleteDrawings(['ms-1', 'ms-2', 'ms-3']);
+  assert.equal(
+    useTradingStore.getState().drawings.some((d) => ['ms-1', 'ms-2', 'ms-3'].includes(d.id)),
+    false
+  );
+  assert.deepEqual(useTradingStore.getState().selectedDrawingIds, []);
+
+  // Single Undo restores all 3!
+  store.undo();
+  assert.equal(
+    useTradingStore.getState().drawings.filter((d) => ['ms-1', 'ms-2', 'ms-3'].includes(d.id)).length,
+    3
+  );
+  // Clean up test drawings
+  store.deleteDrawings(['ms-1', 'ms-2', 'ms-3']);
+
+  // 3. Replay Play/Forward after changing timeframe (4H -> 15m -> 1H -> 1D) in synthetic demo mode
+  store.setDemoModeEnabled(true);
+  const paneId = useTradingStore.getState().activePaneId;
+  store.setPaneTimeframe(paneId, '4H');
+  if (!useTradingStore.getState().replayActive) {
+    store.toggleReplayMode();
+  }
+  const tsAfterStart = useTradingStore.getState().replayTimestamp!;
+  assert.ok(tsAfterStart > 0);
+
+  // Switch from 4H to 15m mid-replay and verify stepReplayForward advances cleanly!
+  store.setPaneTimeframe(paneId, '15m');
+  await useTradingStore.getState().stepReplayForward();
+  const tsAfter15mStep = useTradingStore.getState().replayTimestamp!;
+  assert.ok(tsAfter15mStep > tsAfterStart, 'Replay step forward must advance after switching 4H -> 15m');
+
+  // Switch to 1H and step forward again
+  store.setPaneTimeframe(paneId, '1H');
+  await useTradingStore.getState().stepReplayForward();
+  const tsAfter1hStep = useTradingStore.getState().replayTimestamp!;
+  assert.ok(tsAfter1hStep > tsAfter15mStep, 'Replay step forward must advance after switching 15m -> 1H');
+
+  // Exit replay cleanly
+  if (useTradingStore.getState().replayActive) {
+    store.toggleReplayMode();
+  }
 });
 
 function t8Or(candles: Candle[], idx: number): number {

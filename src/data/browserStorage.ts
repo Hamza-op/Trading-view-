@@ -1,6 +1,7 @@
 import type {
   ChartPaneState,
   ChartSettings,
+  ChartType,
   ChecklistItem,
   ClosedTrade,
   DrawingObject,
@@ -74,6 +75,7 @@ export interface LocalCoreBackup {
   replayedWindows?: ReplayedWindow[];
   chartSettings?: ChartSettings;
   favoriteTimeframes?: Timeframe[];
+  favoriteChartTypes?: ChartType[];
   favoriteTools?: DrawingToolId[];
   indicators?: IndicatorInstance[];
   checklistItems?: ChecklistItem[];
@@ -243,6 +245,7 @@ export function saveLocalCoreBackup(
       closedTrades: backup.closedTrades?.slice(0, 300),
       chartSettings: backup.chartSettings,
       favoriteTimeframes: backup.favoriteTimeframes,
+      favoriteChartTypes: backup.favoriteChartTypes,
       favoriteTools: backup.favoriteTools,
       indicators: backup.indicators,
       checklistItems: backup.checklistItems,

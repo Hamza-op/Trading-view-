@@ -78,8 +78,11 @@ export function renderTrendDrawing(
   const plotW = mapper.plotWidth ?? mapper.width;
   const plotH = mapper.plotHeight ?? mapper.height;
 
+  const strokeAlpha = style.showBorder === false ? 0 : (style.strokeOpacity ?? 1);
+  const fillAlpha = style.showFill === false ? 0 : style.fillOpacity;
+
   ctx.save();
-  ctx.strokeStyle = style.strokeColor;
+  ctx.strokeStyle = hexToRgba(style.strokeColor, strokeAlpha);
   ctx.lineWidth = style.lineWidth;
   applyLineStyle(ctx, style.lineStyle);
 
@@ -202,22 +205,30 @@ export function renderTrendDrawing(
         ? { x: p1.x, y: p1.y - offsetY }
         : { x: p1.x, y: p1.y + offsetY };
 
-    ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
-    ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.lineTo(c1.x, c1.y);
-    ctx.lineTo(c0.x, c0.y);
-    ctx.closePath();
-    ctx.fill();
+    if (fillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(c1.x, c1.y);
+      ctx.lineTo(c0.x, c0.y);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // Borders (supporting extendLeft / extendRight like TradingView)
-    drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight);
-    drawExtendedSegment(ctx, c0, c1, plotW, !!style.extendLeft, !!style.extendRight);
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight);
+      drawExtendedSegment(ctx, c0, c1, plotW, !!style.extendLeft, !!style.extendRight);
+    }
 
-    // Dashed midline
-    if (style.showMidline !== false) {
-      ctx.setLineDash([4, 4]);
+    // Customizable midline
+    const midAlpha = style.midlineOpacity ?? 0.85;
+    if (style.showMidline !== false && midAlpha > 0) {
+      ctx.save();
+      applyLineStyle(ctx, style.midlineStyle ?? 'dashed');
+      ctx.strokeStyle = hexToRgba(style.midlineColor || style.strokeColor, midAlpha);
+      ctx.lineWidth = style.midlineWidth ?? 1;
       drawExtendedSegment(
         ctx,
         { x: (p0.x + c0.x) / 2, y: (p0.y + c0.y) / 2 },
@@ -226,6 +237,7 @@ export function renderTrendDrawing(
         !!style.extendLeft,
         !!style.extendRight
       );
+      ctx.restore();
     }
   } else if ((tool === 'pitchfork' || tool === 'schiff_pitchfork' || tool === 'mod_schiff_pitchfork') && p1) {
     const anchor2 = p2 ?? { x: p1.x + 30, y: p0.y + (p0.y - p1.y) * 0.5 };

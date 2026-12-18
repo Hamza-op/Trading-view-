@@ -198,7 +198,9 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     (item) =>
       !query.trim() ||
       item.name.toLowerCase().includes(query.toLowerCase()) ||
-      item.category.toLowerCase().includes(query.toLowerCase())
+      item.shortName.toLowerCase().includes(query.toLowerCase()) ||
+      item.category.toLowerCase().includes(query.toLowerCase()) ||
+      item.description.toLowerCase().includes(query.toLowerCase())
   );
 
   return (
@@ -258,25 +260,34 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search indicators (MSNR, SMC, ICT, EMA, RSI...)"
+                placeholder="Search indicators (Wick, MTF Liquidity, Absorption, MSNR, SMC, ICT...)"
                 className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-xs text-[#DBDBDB] placeholder:text-[#787B86] focus:outline-none focus:border-[#2962FF]"
               />
             </div>
 
-            {/* One-Click Price Action Strategy Overlays (MSNR / SMC / ICT / CRT / LIT) */}
+            {/* One-Click Price Action Strategy Overlays (MSNR / SMC / ICT / CRT / LIT / Wick / MTF Liquidity / Absorption) */}
             {(() => {
-              const paTypes = ['msnr', 'smc_zones', 'ict_concepts', 'crt_ranges', 'lit_inducement'] as const;
-              const allFiveActive = paTypes.every((t) => indicators.some((i) => i.type === t));
+              const paTypes = [
+                'msnr',
+                'smc_zones',
+                'ict_concepts',
+                'crt_ranges',
+                'lit_inducement',
+                'wick_strategy',
+                'mtf_liquidity',
+                'liquidity_absorption',
+              ] as const;
+              const allActive = paTypes.every((t) => indicators.some((i) => i.type === t));
               return (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
-                      Price Action Stack
+                      Price Action &amp; Liquidity Stack
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        if (allFiveActive) {
+                        if (allActive) {
                           for (const t of paTypes) {
                             const found = indicators.find((i) => i.type === t);
                             if (found) removeIndicator(found.id);
@@ -288,17 +299,20 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                         }
                       }}
                       className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
-                        allFiveActive
+                        allActive
                           ? 'bg-[#F23645]/12 hover:bg-[#F23645]/22 border-[#F23645]/45 text-[#F23645]'
                           : 'bg-[#089981]/15 hover:bg-[#089981]/25 border-[#089981]/50 text-[#089981]'
                       }`}
                     >
-                      {allFiveActive ? 'Clear 5' : '+ All 5 Mix'}
+                      {allActive ? 'Clear All' : '+ All 8 Mix'}
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
+                        { type: 'wick_strategy', label: 'Wick Strategy' },
+                        { type: 'mtf_liquidity', label: 'MTF Liquidity' },
+                        { type: 'liquidity_absorption', label: 'Liq Absorption' },
                         { type: 'msnr', label: 'MSNR' },
                         { type: 'smc_zones', label: 'SMC OB/FVG' },
                         { type: 'ict_concepts', label: 'ICT OTE/PO3' },
@@ -411,7 +425,17 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       ) : (
                         <input
                           type="number"
-                          step={key.toLowerCase().includes('mult') ? 0.5 : val < 1 ? 0.01 : 1}
+                          step={
+                            key.toLowerCase().includes('ratio') ||
+                            key.toLowerCase().includes('atr') ||
+                            key.toLowerCase().includes('volmult')
+                              ? 0.05
+                              : key.toLowerCase().includes('mult')
+                              ? 0.5
+                              : val < 1
+                              ? 0.01
+                              : 1
+                          }
                           value={val}
                           onChange={(e) =>
                             updateIndicator(ind.id, {

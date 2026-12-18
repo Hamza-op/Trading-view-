@@ -81,10 +81,56 @@ const TF_LONG_LABEL: Record<Timeframe, string> = {
 
 const ICON = { className: 'w-[20px] h-[20px]', strokeWidth: 1.5 } as const;
 
+function renderChartTypeIcon(ct: ChartType, className = 'w-[18px] h-[18px]') {
+  switch (ct) {
+    case 'bars':
+      return <BarChart2 className={className} strokeWidth={1.5} />;
+    case 'line':
+      return <TrendingUp className={className} strokeWidth={1.5} />;
+    case 'area':
+      return <AreaChart className={className} strokeWidth={1.5} />;
+    case 'baseline':
+      return (
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className={className}>
+          <path d="M2 10h16" strokeDasharray="2 2" opacity="0.55" />
+          <path d="M2 13l4-6 3 4 4-6 5 8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'hollow_candles':
+      return (
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" className={className}>
+          <path d="M6 3v3M6 14v3M14 2v3M14 13v4" strokeLinecap="round" />
+          <rect x="4" y="6" width="4" height="8" rx="0.5" />
+          <rect x="12" y="5" width="4" height="8" rx="0.5" fill="currentColor" fillOpacity="0.25" />
+        </svg>
+      );
+    case 'heikin_ashi':
+      return (
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" className={className}>
+          <path d="M6 4v12M14 3v12" strokeLinecap="round" />
+          <rect x="4" y="7" width="4" height="6" rx="0.5" fill="currentColor" fillOpacity="0.35" />
+          <rect x="12" y="5" width="4" height="7" rx="0.5" fill="currentColor" fillOpacity="0.85" />
+        </svg>
+      );
+    case 'renko':
+      return (
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" className={className}>
+          <rect x="3" y="11" width="4.5" height="5" rx="0.5" />
+          <rect x="7.5" y="7" width="4.5" height="5" rx="0.5" fill="currentColor" fillOpacity="0.3" />
+          <rect x="12" y="3" width="4.5" height="5" rx="0.5" />
+        </svg>
+      );
+    case 'candles':
+    default:
+      return <CandlestickChart className={className} strokeWidth={1.5} />;
+  }
+}
+
 export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const favoriteTimeframes = useTradingStore((s) => s.favoriteTimeframes);
+  const favoriteChartTypes = useTradingStore((s) => s.favoriteChartTypes);
   const layoutMode = useTradingStore((s) => s.layoutMode);
   const syncSymbol = useTradingStore((s) => s.syncSymbol);
   const syncCrosshair = useTradingStore((s) => s.syncCrosshair);
@@ -103,6 +149,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
   const setPaneTimeframe = useTradingStore((s) => s.setPaneTimeframe);
   const toggleFavoriteTimeframe = useTradingStore((s) => s.toggleFavoriteTimeframe);
+  const toggleFavoriteChartType = useTradingStore((s) => s.toggleFavoriteChartType);
   const setPaneChartType = useTradingStore((s) => s.setPaneChartType);
   const togglePaneInvertJpyUsd = useTradingStore((s) => s.togglePaneInvertJpyUsd);
   const toggleReplayMode = useTradingStore((s) => s.toggleReplayMode);
@@ -165,6 +212,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
 
   const favTfs = TIMEFRAMES.filter((tf) => favoriteTimeframes.includes(tf));
   const activeIsFav = favoriteTimeframes.includes(activePane.timeframe);
+  const favChartTypes = CHART_TYPES.filter((ct) => favoriteChartTypes.includes(ct.id));
+  const activeChartTypeIsFav = favoriteChartTypes.includes(activePane.chartType);
 
   const renderTfRow = (tf: Timeframe) => (
     <div key={tf} className="tv-menu-item group">
@@ -295,45 +344,89 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
 
         <div className="tv-sep hidden sm:block" />
 
-        {/* Chart style */}
-        <div className="relative hidden sm:flex items-center h-full shrink-0">
-          <button
-            type="button"
-            onClick={() => setOpenMenu(openMenu === 'chartType' ? null : 'chartType')}
-            title="Chart type"
-            aria-label="Chart Type"
-            className={`tv-btn tv-btn-icon ${openMenu === 'chartType' ? 'bg-[#2E2E2E]' : ''}`}
-          >
-            {activePane.chartType === 'bars' ? (
-              <BarChart2 {...ICON} />
-            ) : activePane.chartType === 'line' || activePane.chartType === 'baseline' ? (
-              <TrendingUp {...ICON} />
-            ) : activePane.chartType === 'area' ? (
-              <AreaChart {...ICON} />
-            ) : (
-              <CandlestickChart {...ICON} />
-            )}
-          </button>
+        {/* Chart style (pinned favorites + dropdown with star toggles like TradingView) */}
+        <div className="hidden sm:flex items-center h-full shrink-0">
+          <div className="hidden lg:flex items-center h-full">
+            {favChartTypes.map((ct) => (
+              <button
+                key={ct.id}
+                type="button"
+                data-testid={`fav-chart-type-${ct.id}`}
+                onClick={() => setPaneChartType(activePane.id, ct.id)}
+                title={ct.label}
+                aria-label={ct.label}
+                className={`tv-btn tv-btn-icon !w-[32px] ${
+                  activePane.chartType === ct.id ? '!text-[#2962FF]' : ''
+                }`}
+              >
+                {renderChartTypeIcon(ct.id, 'w-[19px] h-[19px]')}
+              </button>
+            ))}
+          </div>
 
-          {openMenu === 'chartType' && (
-            <div className="tv-menu absolute top-full left-0 mt-1 w-52 z-50">
-              {CHART_TYPES.map((ct) => (
-                <button
-                  key={ct.id}
-                  type="button"
-                  onClick={() => {
-                    setPaneChartType(activePane.id, ct.id);
-                    setOpenMenu(null);
-                  }}
-                  className={`tv-menu-item ${
-                    activePane.chartType === ct.id ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
-                  }`}
-                >
-                  {ct.label}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="relative h-full flex items-center">
+            <button
+              type="button"
+              data-testid="toolbar-chart-type-btn"
+              onClick={() => setOpenMenu(openMenu === 'chartType' ? null : 'chartType')}
+              title="Chart type"
+              aria-label="Chart Type"
+              className={`tv-btn !px-1.5 ${openMenu === 'chartType' ? 'bg-[#2E2E2E]' : ''}`}
+            >
+              <span className={activeChartTypeIsFav ? 'lg:hidden' : 'inline-flex items-center text-[#2962FF]'}>
+                {renderChartTypeIcon(activePane.chartType, 'w-[19px] h-[19px]')}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#DBDBDB]" strokeWidth={1.5} />
+            </button>
+
+            {openMenu === 'chartType' && (
+              <div
+                data-testid="chart-type-menu"
+                className="tv-menu absolute top-full left-0 mt-1 w-56 z-50"
+              >
+                {CHART_TYPES.map((ct) => {
+                  const isFav = favoriteChartTypes.includes(ct.id);
+                  return (
+                    <div key={ct.id} className="tv-menu-item group">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaneChartType(activePane.id, ct.id);
+                          setOpenMenu(null);
+                        }}
+                        className={`flex-1 text-left h-full flex items-center gap-2.5 ${
+                          activePane.chartType === ct.id ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
+                        }`}
+                      >
+                        {renderChartTypeIcon(ct.id, 'w-[17px] h-[17px] shrink-0')}
+                        <span>{ct.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`star-chart-type-${ct.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavoriteChartType(ct.id);
+                        }}
+                        title={isFav ? `Remove ${ct.label} from favorites` : `Add ${ct.label} to favorites`}
+                        aria-label={`Favorite ${ct.label}`}
+                        className={`p-0.5 shrink-0 transition-opacity ${
+                          isFav
+                            ? 'text-[#F7A600] opacity-100'
+                            : 'text-[#787B86] opacity-0 group-hover:opacity-100 hover:text-[#DBDBDB]'
+                        }`}
+                      >
+                        <Star
+                          className={`w-4 h-4 ${isFav ? 'fill-[#F7A600]' : ''}`}
+                          strokeWidth={1.5}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="tv-sep hidden sm:block" />

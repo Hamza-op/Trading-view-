@@ -112,7 +112,8 @@ export const LeftDrawingToolbar: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveTool(currentDef.id)}
-              title={`${currentDef.label}${currentDef.shortcut ? ` (${currentDef.shortcut})` : ''}`}
+              onDoubleClick={(e) => openMenuAt(group.category, e)}
+              title={`${currentDef.label}${currentDef.shortcut ? ` (${currentDef.shortcut})` : ''} · Double-click for more tools`}
               aria-label={group.label}
               className={toolBtn(isGroupActive)}
             >

@@ -148,6 +148,9 @@ export type IndicatorType =
   | 'ict_concepts'
   | 'crt_ranges'
   | 'lit_inducement'
+  | 'wick_strategy'
+  | 'mtf_liquidity'
+  | 'liquidity_absorption'
   | 'volume'
   | 'rsi'
   | 'macd'
@@ -265,19 +268,32 @@ export interface FibLevelConfig {
 
 export interface DrawingStyle {
   strokeColor: string;
+  strokeOpacity?: number;
+  showBorder?: boolean;
   fillColor: string;
   fillOpacity: number;
+  showFill?: boolean;
   lineWidth: number;
   lineStyle: 'solid' | 'dashed' | 'dotted';
   fontSize: number;
   bold?: boolean;
   italic?: boolean;
   textColor?: string;
+  textAlignH?: 'left' | 'center' | 'right';
+  textAlignV?: 'top' | 'middle' | 'bottom';
   showMidline?: boolean;
+  midlineColor?: string;
+  midlineOpacity?: number;
+  midlineWidth?: number;
+  midlineStyle?: 'solid' | 'dashed' | 'dotted';
   extendRight?: boolean;
   extendLeft?: boolean;
   reverseFib?: boolean;
   showPrices?: boolean;
+  showFibTrendline?: boolean;
+  fibLabelAlign?: 'left' | 'center' | 'right';
+  fibLabelPosition?: 'top' | 'middle' | 'bottom';
+  fibPercentMode?: boolean;
   fibLevels?: FibLevelConfig[];
 }
 

@@ -24,8 +24,11 @@ export function renderShapeDrawing(
   const p2 = pts[2];
   const plotW = mapper.plotWidth ?? mapper.width;
 
+  const strokeAlpha = style.showBorder === false ? 0 : (style.strokeOpacity ?? 1);
+  const fillAlpha = style.showFill === false ? 0 : style.fillOpacity;
+
   ctx.save();
-  ctx.strokeStyle = style.strokeColor;
+  ctx.strokeStyle = hexToRgba(style.strokeColor, strokeAlpha);
   ctx.lineWidth = style.lineWidth;
   applyLineStyle(ctx, style.lineStyle);
 
@@ -34,17 +37,22 @@ export function renderShapeDrawing(
     const x2 = style.extendRight ? plotW : Math.max(p0.x, p1.x);
     const y1 = Math.min(p0.y, p1.y);
     const y2 = Math.max(p0.y, p1.y);
-    ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
-    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
-    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    if (fillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
+      ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    }
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    }
 
-    // Optional midline for Order Blocks & FVGs
-    if (style.showMidline) {
+    // Optional midline for Order Blocks & FVGs (fully customizable color/opacity/width/style)
+    const midAlpha = style.midlineOpacity ?? 0.85;
+    if (style.showMidline && midAlpha > 0) {
       const midY = (y1 + y2) / 2;
       ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = hexToRgba(style.strokeColor, 0.85);
-      ctx.lineWidth = 1;
+      applyLineStyle(ctx, style.midlineStyle ?? 'dashed');
+      ctx.strokeStyle = hexToRgba(style.midlineColor || style.strokeColor, midAlpha);
+      ctx.lineWidth = style.midlineWidth ?? 1;
       ctx.beginPath();
       ctx.moveTo(x1, midY);
       ctx.lineTo(x2, midY);
@@ -55,12 +63,26 @@ export function renderShapeDrawing(
     if (drawing.text && drawing.text.trim()) {
       ctx.save();
       ctx.setLineDash([]);
+      const fontSize = style.fontSize || 12;
       const weight = style.bold ? '700' : '600';
       const italic = style.italic ? 'italic ' : '';
       ctx.fillStyle = style.textColor || style.strokeColor;
-      ctx.font = `${italic}${weight} ${style.fontSize || 11}px "Plus Jakarta Sans", sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.fillText(drawing.text, x1 + 6, y1 + (style.fontSize || 11) + 4);
+      ctx.font = `${italic}${weight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+
+      const alignH = style.textAlignH ?? 'left';
+      const alignV = style.textAlignV ?? 'top';
+      const padX = 8;
+      const padY = 6;
+      const tx = alignH === 'center' ? (x1 + x2) / 2 : alignH === 'right' ? x2 - padX : x1 + padX;
+      const ty =
+        alignV === 'middle'
+          ? (y1 + y2) / 2
+          : alignV === 'bottom'
+          ? y2 - padY
+          : y1 + padY;
+      ctx.textAlign = alignH;
+      ctx.textBaseline = alignV === 'middle' ? 'middle' : alignV === 'bottom' ? 'bottom' : 'top';
+      ctx.fillText(drawing.text, tx, ty);
       ctx.restore();
     }
   } else if (tool === 'rotated_rectangle' && p1) {
@@ -73,20 +95,24 @@ export function renderShapeDrawing(
     const c0 = { x: p0.x + nx * depth, y: p0.y + ny * depth };
     const c1 = { x: p1.x + nx * depth, y: p1.y + ny * depth };
 
-    ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
     ctx.lineTo(p1.x, p1.y);
     ctx.lineTo(c1.x, c1.y);
     ctx.lineTo(c0.x, c0.y);
     ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    if (fillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
+      ctx.fill();
+    }
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      ctx.stroke();
+    }
   } else if ((tool === 'brush' || tool === 'highlighter' || tool === 'path' || tool === 'polyline') && pts.length >= 2) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (tool === 'highlighter') {
-      ctx.strokeStyle = hexToRgba(style.strokeColor, 0.35);
+      ctx.strokeStyle = hexToRgba(style.strokeColor, Math.min(0.85, (style.strokeOpacity ?? 1) * 0.35));
       ctx.lineWidth = Math.max(10, style.lineWidth * 4);
     }
     ctx.beginPath();
@@ -108,41 +134,55 @@ export function renderShapeDrawing(
     drawArrowHead(ctx, p0, p1, tool === 'arrow_marker' ? 14 : 11);
   } else if (tool === 'circle' && p1) {
     const r = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-    ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
     ctx.beginPath();
     ctx.arc(p0.x, p0.y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    if (fillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
+      ctx.fill();
+    }
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      ctx.stroke();
+    }
   } else if (tool === 'ellipse' && p1) {
     const cx = (p0.x + p1.x) / 2;
     const cy = (p0.y + p1.y) / 2;
     const rx = Math.max(2, Math.abs(p1.x - p0.x) / 2);
     const ry = Math.max(2, Math.abs(p1.y - p0.y) / 2);
-    ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    if (fillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
+      ctx.fill();
+    }
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      ctx.stroke();
+    }
   } else if (tool === 'triangle' && p1) {
     const c = p2 ?? { x: p0.x + (p1.x - p0.x) * 0.5, y: p0.y - Math.abs(p1.x - p0.x) * 0.6 };
-    ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
     ctx.lineTo(p1.x, p1.y);
     ctx.lineTo(c.x, c.y);
     ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    if (fillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
+      ctx.fill();
+    }
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      ctx.stroke();
+    }
   } else if ((tool === 'curve' || tool === 'arc') && p1) {
     const ctrl = p2 ?? { x: (p0.x + p1.x) / 2, y: Math.min(p0.y, p1.y) - 45 };
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
     ctx.quadraticCurveTo(ctrl.x, ctrl.y, p1.x, p1.y);
-    if (tool === 'arc') {
-      ctx.fillStyle = hexToRgba(style.fillColor, style.fillOpacity);
+    if (tool === 'arc' && fillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
       ctx.fill();
     }
-    ctx.stroke();
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      ctx.stroke();
+    }
   }
 
   ctx.restore();
