@@ -132,33 +132,22 @@ export interface MarketTick {
 }
 
 export type IndicatorType =
+  | 'wick_strategy'
+  | 'w_strategy'
+  | 'supertrend'
+  | 'adx'
+  | 'crt_ranges'
+  | 'volume'
   | 'ema'
   | 'sma'
-  | 'wma'
-  | 'vwap'
+  | 'macd'
   | 'bb'
-  | 'supertrend'
-  | 'ichimoku'
-  | 'psar'
-  | 'pivots'
-  | 'sessions'
-  | 'market_structure'
-  | 'msnr'
   | 'smc_zones'
-  | 'ict_concepts'
-  | 'crt_ranges'
-  | 'lit_inducement'
-  | 'wick_strategy'
+  | 'market_structure'
   | 'mtf_liquidity'
   | 'liquidity_absorption'
-  | 'volume'
-  | 'rsi'
-  | 'macd'
-  | 'stoch'
-  | 'stoch_rsi'
-  | 'atr'
-  | 'adx'
-  | 'turtle_trend';
+  | 'sessions'
+  | 'atr';
 
 export interface IndicatorInstance {
   id: string;

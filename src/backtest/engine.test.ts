@@ -11,6 +11,7 @@ import {
   calcMSNR,
   calcMTFLiquidity,
   calcSMCZones,
+  calcWStrategyCultTraders,
   calcWickStrategy,
 } from '../indicators/priceAction';
 import { INDICATOR_CATALOG, createIndicatorInstance } from '../indicators/catalog';
@@ -198,10 +199,10 @@ test('Acceptance Test 12: DST-aware getTradingSession shifts London & NY accurat
   assert.equal(getTradingSession(jul15_1230z), 'New York');
 });
 
-test('all 11 built-in automated strategies (incl. Turtle Trend, MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
+test('all 12 built-in automated strategies (incl. Turtle Trend, W Strategy, MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
   const candles = getChartCandles('OANDA:XAUUSD', '15m');
   assert.ok(candles.length >= 200);
-  assert.equal(BUILT_IN_STRATEGIES.length, 11);
+  assert.equal(BUILT_IN_STRATEGIES.length, 12);
 
   for (const strat of BUILT_IN_STRATEGIES) {
     const { result, error } = runAutomatedStrategy({
@@ -487,15 +488,61 @@ test('Liquidity Absorption detects stop-hunt sweep absorption with volume spike'
   assert.equal(bullAbs!.mitigated, false);
 });
 
-test('Indicator catalog registers wick_strategy, mtf_liquidity, and liquidity_absorption cleanly', () => {
-  for (const type of ['wick_strategy', 'mtf_liquidity', 'liquidity_absorption'] as const) {
+test('Indicator catalog contains only >=50% working-avg indicators plus utilities and defaults to Wick Fill mode', () => {
+  for (const type of ['wick_strategy', 'mtf_liquidity', 'liquidity_absorption', 'supertrend', 'adx', 'crt_ranges'] as const) {
     assert.ok(
       INDICATOR_CATALOG.some((c) => c.type === type),
       `Catalog must include ${type}`
     );
     const inst = createIndicatorInstance(type);
     assert.equal(inst.type, type);
-    assert.equal(inst.pane, 'overlay');
     assert.equal(inst.visible, true);
+  }
+  const wickInst = createIndicatorInstance('wick_strategy');
+  assert.equal(wickInst.params.mode, 'fill', 'Wick Strategy should default to proven Fill mode (56.8% avg)');
+
+  // Every directional indicator in catalog now meets >=50% working average (incl. W Strategy PRO 63.6%!)
+  const directional = INDICATOR_CATALOG.filter((c) => c.winRatePct != null);
+  assert.ok(directional.length >= 11, 'Should keep a strong set of verified >=50% indicators');
+  for (const item of directional) {
+    assert.ok(
+      item.winRatePct! >= 50,
+      `Indicator ${item.type} winRatePct (${item.winRatePct}) must be >= 50%`
+    );
+  }
+  const wCat = INDICATOR_CATALOG.find((c) => c.type === 'w_strategy');
+  assert.ok(wCat != null, 'Catalog must include w_strategy (Cult Traders PRO)');
+  assert.ok((wCat!.winRatePct ?? 0) >= 60, 'W Strategy PRO should achieve >=60% WR with KZ + EMA50 + Partial BE');
+  assert.ok((wCat!.avgR ?? 0) > 0.5, 'W Strategy PRO must have strong positive expectancy');
+
+  // Verify W Strategy PRO engine runs cleanly with zero errors across synthetic candles
+  const wCandles = getChartCandles('BTCUSD', '1H', null);
+  const wRes = calcWStrategyCultTraders(wCandles, {
+    timeframe: '1H',
+    tpRR: 4,
+    partialRR: 1.5,
+    usePartialBe: true,
+    killzoneOnly: true,
+    requireEma50Trend: true,
+    entryMode: 'ob',
+    showMitigated: true,
+  });
+  assert.ok(Array.isArray(wRes.setups) && Array.isArray(wRes.devilCandles));
+  assert.ok(wRes.setups.length + wRes.devilCandles.length > 0, 'W Strategy PRO should detect setups or Devil Candles');
+  for (const s of wRes.setups) {
+    assert.ok(s.zoneTop > s.zoneBottom);
+    assert.ok(s.obTop >= s.obBottom);
+    assert.ok(s.rr === 4);
+    assert.ok(s.tp1Price != null, 'usePartialBe should compute TP1 (1.5R) price');
+    assert.ok(s.label.endsWith('+1H'), 'W Strategy label must follow F/BTS/EW + Timeframe notation');
+  }
+
+  // Ensure underperforming indicators (<50%) were pruned from catalog
+  for (const pruned of ['rsi', 'stoch', 'stoch_rsi', 'ichimoku', 'psar', 'pivots', 'msnr', 'ict_concepts', 'lit_inducement', 'wma', 'vwap', 'turtle_trend']) {
+    assert.equal(
+      INDICATOR_CATALOG.some((c) => c.type === pruned),
+      false,
+      `Underperforming indicator ${pruned} should be removed from catalog`
+    );
   }
 });

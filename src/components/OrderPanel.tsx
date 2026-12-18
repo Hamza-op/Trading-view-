@@ -233,11 +233,16 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   };
 
   return (
-    <aside
-      data-testid="order-panel"
-      aria-label="Order Panel"
-      className="fixed md:static right-0 top-[42px] bottom-0 md:top-auto md:bottom-auto z-30 md:z-20 w-[292px] lg:w-[304px] shrink-0 overflow-y-auto bg-[#0F0F0F] border-l border-[#2E2E2E] md:border-l-0 shadow-2xl md:shadow-none text-xs select-none flex flex-col"
-    >
+    <>
+      <div
+        onClick={() => setOrderPanelOpen(false)}
+        className="md:hidden fixed inset-0 bg-black/50 z-[28]"
+      />
+      <aside
+        data-testid="order-panel"
+        aria-label="Order Panel"
+        className="fixed md:static right-0 top-[44px] md:top-auto bottom-0 md:bottom-auto z-30 md:z-20 w-[min(320px,92vw)] md:w-[292px] lg:w-[304px] shrink-0 overflow-y-auto bg-[#0F0F0F] border-l border-[#2E2E2E] md:border-l-0 shadow-2xl md:shadow-none text-xs select-none flex flex-col pb-[env(safe-area-inset-bottom)]"
+      >
       {/* TradingView Order Panel Header */}
       <div className="h-[38px] flex items-center justify-between px-3 border-b border-[#2E2E2E] bg-[#0F0F0F] sticky top-0 z-10 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -834,5 +839,6 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
         )}
       </div>
     </aside>
+    </>
   );
 };

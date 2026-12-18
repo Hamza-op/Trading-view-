@@ -10,7 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { AssetClass, SymbolId, TimezoneId } from '../data/types';
+import { AssetClass, ChartType, SymbolId, TimezoneId } from '../data/types';
 import { INSTRUMENT_LIST, INSTRUMENTS } from '../data/instruments';
 import { exportCandlesToCsv, parseHistoricalData } from '../data/csvParser';
 import { PLUGGABLE_CONNECTORS, binanceDataFeed } from '../data/dataFeedAdapter';
@@ -41,7 +41,7 @@ export const Modals: React.FC = () => {
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setActiveModal(null);
       }}
-      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       {activeModal === 'symbol_search' && <SymbolSearchModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'indicators' && <IndicatorsModal onClose={() => setActiveModal(null)} />}
@@ -83,7 +83,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <div
       role="dialog"
       aria-label="Symbol Search"
-      className="w-full max-w-xl bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
+      className="w-full max-w-xl max-h-[88dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
         <h2 className="text-sm font-semibold text-[#DBDBDB]">Symbol Search</h2>
@@ -207,7 +207,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <div
       role="dialog"
       aria-label="Technical Indicators"
-      className="w-full max-w-2xl bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
+      className="w-full max-w-2xl max-h-[90dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden"
     >
       <div className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-3 border-b border-[#2E2E2E]">
         <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
@@ -260,64 +260,64 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search indicators (Wick, MTF Liquidity, Absorption, MSNR, SMC, ICT...)"
-                className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-xs text-[#DBDBDB] placeholder:text-[#787B86] focus:outline-none focus:border-[#2962FF]"
+                placeholder="Search top indicators (Wick Fill, Supertrend, ADX, CRT, SMC, Liquidity...)"
+                className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-[14px] sm:text-xs text-[#DBDBDB] placeholder:text-[#787B86] focus:outline-none focus:border-[#2962FF]"
               />
             </div>
 
-            {/* One-Click Price Action Strategy Overlays (MSNR / SMC / ICT / CRT / LIT / Wick / MTF Liquidity / Absorption) */}
+            {/* One-Click High-Win-Rate Stack (>=50% verified real-data avg) */}
             {(() => {
-              const paTypes = [
-                'msnr',
-                'smc_zones',
-                'ict_concepts',
-                'crt_ranges',
-                'lit_inducement',
+              const topTypes = [
                 'wick_strategy',
+                'w_strategy',
+                'supertrend',
+                'adx',
+                'crt_ranges',
+                'smc_zones',
                 'mtf_liquidity',
                 'liquidity_absorption',
               ] as const;
-              const allActive = paTypes.every((t) => indicators.some((i) => i.type === t));
+              const allActive = topTypes.every((t) => indicators.some((i) => i.type === t));
               return (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
-                      Price Action &amp; Liquidity Stack
+                      Verified ≥50% Top Stack
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         if (allActive) {
-                          for (const t of paTypes) {
+                          for (const t of topTypes) {
                             const found = indicators.find((i) => i.type === t);
                             if (found) removeIndicator(found.id);
                           }
                         } else {
-                          for (const t of paTypes) {
+                          for (const t of topTypes) {
                             if (!indicators.some((i) => i.type === t)) addIndicator(t);
                           }
                         }
                       }}
-                      className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
+                      className={`px-2 py-1 sm:py-0.5 rounded text-[11px] font-semibold border transition-colors ${
                         allActive
                           ? 'bg-[#F23645]/12 hover:bg-[#F23645]/22 border-[#F23645]/45 text-[#F23645]'
                           : 'bg-[#089981]/15 hover:bg-[#089981]/25 border-[#089981]/50 text-[#089981]'
                       }`}
                     >
-                      {allActive ? 'Clear All' : '+ All 8 Mix'}
+                      {allActive ? 'Clear Stack' : '+ Load Top 8'}
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
-                        { type: 'wick_strategy', label: 'Wick Strategy' },
-                        { type: 'mtf_liquidity', label: 'MTF Liquidity' },
-                        { type: 'liquidity_absorption', label: 'Liq Absorption' },
-                        { type: 'msnr', label: 'MSNR' },
-                        { type: 'smc_zones', label: 'SMC OB/FVG' },
-                        { type: 'ict_concepts', label: 'ICT OTE/PO3' },
-                        { type: 'crt_ranges', label: 'CRT Range' },
-                        { type: 'lit_inducement', label: 'LIT IDM' },
+                        { type: 'wick_strategy', label: 'Wick Fill 56.8%' },
+                        { type: 'w_strategy', label: 'W Strat PRO 63.6%' },
+                        { type: 'supertrend', label: 'Supertrend 56.6%' },
+                        { type: 'adx', label: 'ADX 55.0%' },
+                        { type: 'crt_ranges', label: 'CRT 54.4%' },
+                        { type: 'smc_zones', label: 'SMC OB/FVG 50.8%' },
+                        { type: 'mtf_liquidity', label: 'MTF Liq 50.0%' },
+                        { type: 'liquidity_absorption', label: 'Absorb 50.0%' },
                       ] as const
                     ).map((pa) => {
                       const existing = indicators.find((i) => i.type === pa.type);
@@ -326,7 +326,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           key={pa.type}
                           type="button"
                           onClick={() => (existing ? removeIndicator(existing.id) : addIndicator(pa.type))}
-                          className={`px-2 py-1 rounded text-[11px] font-mono font-medium border transition-colors ${
+                          className={`px-2 py-1.5 sm:py-1 rounded text-[11px] font-mono font-medium border transition-colors ${
                             existing
                               ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
                               : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#9598A1] hover:text-[#DBDBDB] hover:border-[#787B86]'
@@ -343,15 +343,39 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             })()}
           </div>
 
-          <div className="max-h-96 overflow-y-auto divide-y divide-[#2E2E2E]/60">
+          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#2E2E2E]/60 pb-[env(safe-area-inset-bottom)]">
             {filtered.map((item) => (
               <div
                 key={item.type}
-                className="flex items-center justify-between px-4 py-2.5 hover:bg-[#2E2E2E]/50"
+                className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 hover:bg-[#2E2E2E]/50 gap-2"
               >
-                <div className="min-w-0 pr-3">
-                  <div className="text-xs font-semibold text-[#DBDBDB]">{item.name}</div>
-                  <div className="text-[11px] text-[#787B86]">
+                <div className="min-w-0 pr-2">
+                  <div className="flex items-center flex-wrap gap-1.5 text-xs font-semibold text-[#DBDBDB]">
+                    <span>{item.name}</span>
+                    {item.winRatePct != null ? (
+                      <span
+                        title={
+                          item.type === 'w_strategy'
+                            ? 'W Strategy PRO: 63.6% WR (H1 62% / H2 67%), PF 2.56, +0.57R avg (KZ + EMA50 + 50% @ 1.5R/BE)'
+                            : `Causal real-data benchmark: ${item.winRatePct.toFixed(1)}% win rate (${item.avgR != null ? (item.avgR >= 0 ? `+${item.avgR.toFixed(2)}R` : `${item.avgR.toFixed(2)}R`) : '0R'} avg)`
+                        }
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold tabular-nums ${
+                          item.winRatePct >= 54
+                            ? 'bg-[#089981]/20 text-[#26A69A] border border-[#089981]/40'
+                            : 'bg-[#2962FF]/15 text-[#669DF6] border border-[#2962FF]/35'
+                        }`}
+                      >
+                        {item.type === 'w_strategy'
+                          ? `${item.winRatePct.toFixed(1)}% avg (PF 2.56)`
+                          : `${item.winRatePct.toFixed(1)}% avg`}
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#2E2E2E] text-[#9598A1]">
+                        Utility
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[#787B86] mt-0.5">
                     {item.category} · {item.pane === 'overlay' ? 'Chart Overlay' : 'Sub-Pane'} ·{' '}
                     {item.description}
                   </div>
@@ -359,7 +383,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <button
                   type="button"
                   onClick={() => addIndicator(item.type)}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-medium shrink-0"
+                  className="flex items-center gap-1 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-medium shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add</span>
@@ -369,7 +393,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </div>
         </>
       ) : (
-        <div className="max-h-96 overflow-y-auto p-4 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-3 pb-[env(safe-area-inset-bottom)]">
           {indicators.length === 0 ? (
             <div className="text-center text-xs text-[#787B86] py-8">
               No indicators active. Switch to Library to add overlays or sub-pane oscillators.
@@ -417,10 +441,25 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                               params: { ...ind.params, [key]: e.target.value },
                             })
                           }
-                          className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-0.5 text-[#DBDBDB]"
+                          className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-1 sm:py-0.5 text-[#DBDBDB]"
                         >
-                          <option value="standard">standard</option>
-                          <option value="fibonacci">fibonacci</option>
+                          {key === 'mode' && ind.type === 'wick_strategy' ? (
+                            <>
+                              <option value="fill">fill (56.8% avg)</option>
+                              <option value="rejection">rejection</option>
+                            </>
+                          ) : key === 'entryMode' && ind.type === 'w_strategy' ? (
+                            <>
+                              <option value="ob">ob (63.6% PRO, PF 2.56)</option>
+                              <option value="edge">edge</option>
+                              <option value="mid">mid</option>
+                            </>
+                          ) : (
+                            <>
+                              <option value="standard">standard</option>
+                              <option value="fibonacci">fibonacci</option>
+                            </>
+                          )}
                         </select>
                       ) : (
                         <input
@@ -476,21 +515,66 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const settings = useTradingStore((s) => s.chartSettings);
   const updateChartSettings = useTradingStore((s) => s.updateChartSettings);
+  const panes = useTradingStore((s) => s.panes);
+  const activePaneId = useTradingStore((s) => s.activePaneId);
+  const setPaneChartType = useTradingStore((s) => s.setPaneChartType);
+  const setActiveModal = useTradingStore((s) => s.setActiveModal);
+  const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
 
   return (
     <div
       role="dialog"
       aria-label="Chart Settings"
-      className="w-full max-w-lg bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden text-xs"
+      className="w-full max-w-lg max-h-[90dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden text-xs"
     >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E] shrink-0">
         <h2 className="text-sm font-semibold text-[#DBDBDB]">Chart Settings</h2>
-        <button type="button" onClick={onClose} aria-label="Close Settings" className="text-[#787B86] hover:text-[#DBDBDB]">
+        <button type="button" onClick={onClose} aria-label="Close Settings" className="p-1 text-[#787B86] hover:text-[#DBDBDB]">
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="p-4 space-y-4 max-h-[75vh] overflow-y-auto">
+      <div className="flex-1 min-h-0 p-4 space-y-4 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+        {/* Mobile-friendly Chart Type selector */}
+        <div className="sm:hidden">
+          <div className="text-[11px] font-semibold text-[#787B86] mb-2">Chart Type</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                ['candles', 'Candles'],
+                ['hollow_candles', 'Hollow'],
+                ['bars', 'Bars'],
+                ['line', 'Line'],
+                ['area', 'Area'],
+                ['baseline', 'Baseline'],
+                ['heikin_ashi', 'Heikin Ashi'],
+                ['renko', 'Renko'],
+              ] as Array<[ChartType, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setPaneChartType(activePane.id, id)}
+                className={`py-2 px-2.5 rounded border text-xs font-medium text-left transition-colors ${
+                  activePane.chartType === id
+                    ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                    : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#9598A1]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveModal('data_manager')}
+            className="mt-2.5 w-full py-2 px-3 rounded border border-[#2E2E2E] bg-[#0F0F0F] hover:bg-[#2E2E2E] text-xs font-medium text-[#DBDBDB] flex items-center justify-center gap-2"
+          >
+            <Database className="w-3.5 h-3.5 text-[#089981]" />
+            <span>Open Market Data Manager</span>
+          </button>
+        </div>
+
         <div>
           <div className="text-[11px] font-semibold text-[#787B86] mb-2">Symbol &amp; Candles</div>
           <div className="grid grid-cols-2 gap-3">

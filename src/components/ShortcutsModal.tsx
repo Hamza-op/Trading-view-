@@ -62,11 +62,11 @@ export const ShortcutsModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="shortcuts-modal-title"
       data-testid="shortcuts-modal"
-      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={() => setActiveModal(null)}
     >
       <div
-        className="w-full max-w-[560px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
+        className="w-full max-w-[560px] max-h-[90dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
@@ -86,7 +86,7 @@ export const ShortcutsModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="p-4 max-h-[70vh] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="flex-1 min-h-0 p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4 pb-[env(safe-area-inset-bottom)]">
           {SHORTCUT_GROUPS.map((group) => (
             <div key={group.title} className="space-y-2">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9598A1]">

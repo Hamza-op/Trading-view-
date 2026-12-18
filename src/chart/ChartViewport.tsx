@@ -93,17 +93,9 @@ import {
   calcATR,
   calcBollingerBands,
   calcEMA,
-  calcIchimoku,
   calcMACD,
-  calcParabolicSAR,
-  calcPivotPoints,
-  calcRSI,
   calcSMA,
-  calcStochRSI,
-  calcStochastic,
   calcSupertrend,
-  calcVWAP,
-  calcWMA,
 } from '../indicators/calculations';
 import { ALL_DRAWING_TOOLS, createDrawingObject } from '../drawings/catalog';
 import {
@@ -116,12 +108,6 @@ import {
 } from '../drawings/math';
 import { renderChartOverlay } from '../drawings/renderer';
 import { getPositionUnrealized } from '../backtest/broker';
-import {
-  TURTLE_STRATEGY_ID,
-  buildTurtleChartOverlays,
-  getTurtleMarketPreset,
-  runTurtleSignalEngine,
-} from '../strategies/turtleDonchian';
 import { useTradingStore } from '../store/useTradingStore';
 
 interface ChartViewportProps {
@@ -1819,39 +1805,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         }
       }
 
-      const strategyAlreadyShowsTurtle =
-        activeStrategyResult?.strategyId === TURTLE_STRATEGY_ID &&
-        activeStrategyResult.symbol === pane.symbol &&
-        activeStrategyResult.timeframe === pane.timeframe;
-
-      if (!hideIndicators && !strategyAlreadyShowsTurtle && displayCandles.length > 0) {
-        const turtleInd = indicators.find((i) => i.visible && i.type === 'turtle_trend');
-        if (turtleInd) {
-          const turtleCfg =
-            turtleInd.params.autoMarket !== false
-              ? getTurtleMarketPreset(pane.symbol).config
-              : {
-                  entryPeriod: Number(turtleInd.params.entryPeriod) || 20,
-                  exitPeriod: Number(turtleInd.params.exitPeriod) || 10,
-                  smaPeriod: Number(turtleInd.params.smaPeriod) || 200,
-                  atrPeriod: Number(turtleInd.params.atrPeriod) || 14,
-                  atrMult: Number(turtleInd.params.atrMult) || 2,
-                  longOnly: Boolean(turtleInd.params.longOnly),
-                  useAtrTrail: turtleInd.params.useAtrTrail !== false,
-                };
-          const engineRes = runTurtleSignalEngine(displayCandles, turtleCfg);
-          for (const sig of engineRes.signals) {
-            const isLongEntry = sig.kind === 'LONG';
-            const isShortEntry = sig.kind === 'SHORT';
-            markers.push({
-              time: sig.time as Time,
-              position: isLongEntry || (sig.kind === 'EXIT' && sig.side === 'short') ? 'belowBar' : 'aboveBar',
-              color: isLongEntry ? '#089981' : isShortEntry ? '#F23645' : '#FBC02D',
-              shape: isLongEntry ? 'arrowUp' : isShortEntry ? 'arrowDown' : 'circle',
-              text: sig.kind,
-            });
-          }
-        }
+      if (activeStrategyResult && activeStrategyResult.symbol === pane.symbol && activeStrategyResult.timeframe === pane.timeframe) {
+        // strategy markers already handled above
       }
 
       markers.sort((a, b) => Number(a.time) - Number(b.time));
@@ -2060,12 +2015,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       if (
         ind.type === 'sessions' ||
         ind.type === 'market_structure' ||
-        ind.type === 'msnr' ||
         ind.type === 'smc_zones' ||
-        ind.type === 'ict_concepts' ||
         ind.type === 'crt_ranges' ||
-        ind.type === 'lit_inducement' ||
         ind.type === 'wick_strategy' ||
+        ind.type === 'w_strategy' ||
         ind.type === 'mtf_liquidity' ||
         ind.type === 'liquidity_absorption'
       ) {
@@ -2086,16 +2039,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           .map((v, idx) => (v != null ? { time: displayCandles[idx].time, value: v } : null))
           .filter((x): x is { time: number; value: number } => x != null);
         addLine(pts, ind.colors.line || '#FF9800', 0, 2);
-      } else if (ind.type === 'wma') {
-        const len = Math.max(2, Number(ind.params.length) || 21);
-        const vals = calcWMA(closes, len);
-        const pts = vals
-          .map((v, idx) => (v != null ? { time: displayCandles[idx].time, value: v } : null))
-          .filter((x): x is { time: number; value: number } => x != null);
-        addLine(pts, ind.colors.line || '#AB47BC', 0, 2);
-      } else if (ind.type === 'vwap') {
-        const pts = calcVWAP(displayCandles, ind.params.resetDaily !== false);
-        addLine(pts, ind.colors.line || '#FBC02D', 0, 2);
       } else if (ind.type === 'bb') {
         const { basis, upper, lower } = calcBollingerBands(
           displayCandles,
@@ -2114,84 +2057,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           ind.colors.down || '#F23645'
         );
         addLine(pts, ind.colors.up || '#089981', 0, 2);
-      } else if (ind.type === 'ichimoku') {
-        const { tenkan, kijun, spanA, spanB } = calcIchimoku(
-          displayCandles,
-          Number(ind.params.conversion) || 9,
-          Number(ind.params.base) || 26,
-          Number(ind.params.spanB) || 52
-        );
-        addLine(tenkan, ind.colors.tenkan || '#2962FF', 0, 1);
-        addLine(kijun, ind.colors.kijun || '#F23645', 0, 1);
-        addLine(spanA, ind.colors.spanA || '#089981', 0, 1, LineStyle.Dashed);
-        addLine(spanB, ind.colors.spanB || '#FF9800', 0, 1, LineStyle.Dashed);
-      } else if (ind.type === 'psar') {
-        const pts = calcParabolicSAR(
-          displayCandles,
-          Number(ind.params.step) || 0.02,
-          Number(ind.params.max) || 0.2
-        );
-        addLine(pts, ind.colors.dots || '#29B6F6', 0, 1, LineStyle.Dotted);
-      } else if (ind.type === 'pivots') {
-        const mode = ind.params.mode === 'fibonacci' ? 'fibonacci' : 'standard';
-        const piv = calcPivotPoints(displayCandles, mode);
-        addLine(piv.p, ind.colors.pivot || '#FBC02D', 0, 1, LineStyle.Dashed);
-        addLine(piv.r1, ind.colors.resistance || '#F23645', 0, 1, LineStyle.Dotted);
-        addLine(piv.r2, ind.colors.resistance || '#F23645', 0, 1, LineStyle.Dotted);
-        addLine(piv.s1, ind.colors.support || '#089981', 0, 1, LineStyle.Dotted);
-        addLine(piv.s2, ind.colors.support || '#089981', 0, 1, LineStyle.Dotted);
-      } else if (ind.type === 'turtle_trend') {
-        const turtleCfg =
-          ind.params.autoMarket !== false
-            ? getTurtleMarketPreset(pane.symbol).config
-            : {
-                entryPeriod: Number(ind.params.entryPeriod) || 20,
-                exitPeriod: Number(ind.params.exitPeriod) || 10,
-                smaPeriod: Number(ind.params.smaPeriod) || 200,
-                atrPeriod: Number(ind.params.atrPeriod) || 14,
-                atrMult: Number(ind.params.atrMult) || 2,
-                longOnly: Boolean(ind.params.longOnly),
-                useAtrTrail: ind.params.useAtrTrail !== false,
-              };
-        const engineRes = runTurtleSignalEngine(displayCandles, turtleCfg);
-        const overlays = buildTurtleChartOverlays(
-          displayCandles,
-          engineRes.indicators,
-          engineRes.trailingStop,
-          engineRes.trailingStopSide,
-          engineRes.config
-        );
-        for (const ov of overlays) {
-          const ovColor =
-            ov.id === 'turtle_dc_upper'
-              ? ind.colors.upper || ov.color
-              : ov.id === 'turtle_dc_lower'
-              ? ind.colors.lower || ov.color
-              : ov.id === 'turtle_sma_200'
-              ? ind.colors.sma || ov.color
-              : ind.colors.stopLong || ov.color;
-          const ovData =
-            ov.id === 'turtle_trailing_stop'
-              ? ov.data.map((pt) => ({
-                  ...pt,
-                  ...(pt.color
-                    ? {
-                        color:
-                          pt.color === '#F23645'
-                            ? ind.colors.stopShort || '#F23645'
-                            : ind.colors.stopLong || '#089981',
-                      }
-                    : {}),
-                }))
-              : ov.data;
-          const style =
-            ov.lineStyle === 'dashed'
-              ? LineStyle.Dashed
-              : ov.lineStyle === 'dotted'
-              ? LineStyle.Dotted
-              : LineStyle.Solid;
-          addLine(ovData, ovColor, 0, ov.lineWidth, style, true);
-        }
       } else if (ind.type === 'volume') {
         // Authentic TradingView bottom-overlay Volume inside Pane 0 (preserves 100% candlestick height!)
         const volData = displayCandles.map((c) => ({
@@ -2248,11 +2113,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           indicatorSeriesRef.current.push(volMaSeries);
           slot++;
         }
-      } else if (ind.type === 'rsi') {
-        const pIdx = nextSubPaneIndex++;
-        const { rsi, ma } = calcRSI(displayCandles, Number(ind.params.length) || 14, Number(ind.params.maLength) || 14);
-        addLine(rsi, ind.colors.line || '#AB47BC', pIdx, 2);
-        addLine(ma, ind.colors.ma || '#FBC02D', pIdx, 1);
       } else if (ind.type === 'macd') {
         const pIdx = nextSubPaneIndex++;
         const { macd, signal, histogram } = calcMACD(
@@ -2266,27 +2126,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         addHist(histogram, pIdx, true);
         addLine(macd, ind.colors.macd || '#2962FF', pIdx, 2, LineStyle.Solid, true);
         addLine(signal, ind.colors.signal || '#FF9800', pIdx, 1, LineStyle.Solid, true);
-      } else if (ind.type === 'stoch') {
-        const pIdx = nextSubPaneIndex++;
-        const { kLine, dLine } = calcStochastic(
-          displayCandles,
-          Number(ind.params.kPeriod) || 14,
-          Number(ind.params.dPeriod) || 3,
-          Number(ind.params.smooth) || 3
-        );
-        addLine(kLine, ind.colors.k || '#2962FF', pIdx, 1);
-        addLine(dLine, ind.colors.d || '#FF9800', pIdx, 1);
-      } else if (ind.type === 'stoch_rsi') {
-        const pIdx = nextSubPaneIndex++;
-        const { kLine, dLine } = calcStochRSI(
-          displayCandles,
-          Number(ind.params.rsiLength) || 14,
-          Number(ind.params.stochLength) || 14,
-          Number(ind.params.k) || 3,
-          Number(ind.params.d) || 3
-        );
-        addLine(kLine, ind.colors.k || '#2962FF', pIdx, 1);
-        addLine(dLine, ind.colors.d || '#FF9800', pIdx, 1);
       } else if (ind.type === 'atr') {
         const pIdx = nextSubPaneIndex++;
         const atrArr = calcATR(displayCandles, Number(ind.params.length) || 14);
@@ -3841,7 +3680,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       ? 'Sell Market (Auto 1% risk · 20p SL / 40p TP)'
                       : `Sell Market ${quickLots.toFixed(2)} lots`
                   }
-                  className="group flex flex-col items-center justify-center min-w-[78px] sm:min-w-[88px] px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#F23645] border border-[#F23645] text-[#F23645] hover:text-white transition-colors leading-[1.15]"
+                  className="group flex flex-col items-center justify-center min-w-[68px] sm:min-w-[88px] px-1.5 sm:px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#F23645] border border-[#F23645] text-[#F23645] hover:text-white transition-colors leading-[1.15]"
                 >
                   <span className="tabular-nums flex items-baseline">
                     <span className="text-[11px] opacity-90">{bidSplit.prefix}</span>
@@ -3880,7 +3719,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   {quickQtyOpen && (
                     <div
                       onMouseDown={(e) => e.stopPropagation()}
-                      className="tv-menu absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-48 p-2.5 z-40 space-y-2"
+                      className="tv-menu absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-1.5 w-48 max-w-[calc(100vw-24px)] p-2.5 z-40 space-y-2"
                     >
                       <div className="flex items-center justify-between text-[11px] text-[#9598A1]">
                         <span>Quick Size</span>
@@ -3991,7 +3830,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       ? 'Buy Market (Auto 1% risk · 20p SL / 40p TP)'
                       : `Buy Market ${quickLots.toFixed(2)} lots`
                   }
-                  className="group flex flex-col items-center justify-center min-w-[78px] sm:min-w-[88px] px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#2962FF] border border-[#2962FF] text-[#2962FF] hover:text-white transition-colors leading-[1.15]"
+                  className="group flex flex-col items-center justify-center min-w-[68px] sm:min-w-[88px] px-1.5 sm:px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#2962FF] border border-[#2962FF] text-[#2962FF] hover:text-white transition-colors leading-[1.15]"
                 >
                   <span className="tabular-nums flex items-baseline">
                     <span className="text-[11px] opacity-90">{askSplit.prefix}</span>
@@ -4480,7 +4319,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             onClick={resetChartView}
             title="Scroll to Latest Candle"
             aria-label="Scroll to Latest Candle"
-            className="absolute bottom-9 right-20 z-[8] w-7 h-7 rounded-full bg-[#1E1E1E]/95 hover:bg-[#2962FF] border border-[#2E2E2E] hover:border-[#2962FF] text-[#DBDBDB] hover:text-white flex items-center justify-center shadow-lg transition-colors"
+            className="absolute bottom-9 right-20 z-[8] w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-[#1E1E1E]/95 hover:bg-[#2962FF] border border-[#2E2E2E] hover:border-[#2962FF] text-[#DBDBDB] hover:text-white flex items-center justify-center shadow-lg transition-colors"
           >
             <ChevronsRight className="w-4 h-4" />
           </button>
@@ -4490,7 +4329,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       {/* TradingView Bottom Chart Strip (1D 5D 1M 3M 6M YTD 1Y 3Y All | Go to | Clock | % log auto) */}
       <div className="h-[38px] shrink-0 bg-[#0F0F0F] border-t border-[#2E2E2E] flex items-center justify-between px-2 sm:px-3 gap-2 select-none z-[8]">
         {/* Left: Quick Date Ranges + Go-to-Date Calendar */}
-        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-0.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           {(['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '3Y', 'ALL'] as const).map((preset) => (
             <button
               key={preset}

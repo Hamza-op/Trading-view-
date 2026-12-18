@@ -204,7 +204,7 @@ export const FloatingPropertiesBar: React.FC = () => {
       className={`fixed z-30 min-h-[44px] flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-start gap-[6px] bg-[#1E1E1E]/98 border border-[#363A45] rounded-[8px] shadow-[0_8px_28px_rgba(0,0,0,0.65)] px-[10px] py-[5px] text-[13.5px] select-none ${
         pos
           ? 'max-w-[calc(100vw-56px)]'
-          : 'bottom-[var(--fpb-mobile-bottom)] left-[48px] right-2 sm:bottom-auto sm:top-[84px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:max-w-[94vw]'
+          : 'bottom-[var(--fpb-mobile-bottom)] left-2 right-2 sm:bottom-auto sm:top-[84px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:max-w-[94vw]'
       }`}
     >
       {/* TradingView Drag Grip */}
@@ -247,7 +247,7 @@ export const FloatingPropertiesBar: React.FC = () => {
         </button>
 
         {popover === 'stroke' && (
-          <div className="absolute left-0 bottom-full mb-2 sm:bottom-auto sm:top-full sm:mt-2 w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3">
+          <div className="fixed left-2 right-2 bottom-[calc(var(--fpb-mobile-bottom)+56px)] sm:absolute sm:left-0 sm:right-auto sm:bottom-auto sm:top-full sm:mt-2 sm:w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3">
             <div className="flex items-center justify-between text-[12px] text-[#DBDBDB]">
               <span className="font-medium">Line / Border</span>
               <label className="flex items-center gap-1.5 text-[11px] text-[#9598A1] cursor-pointer">
@@ -342,7 +342,7 @@ export const FloatingPropertiesBar: React.FC = () => {
           </button>
 
           {popover === 'fill' && (
-            <div className="absolute left-0 bottom-full mb-2 sm:bottom-auto sm:top-full sm:mt-2 w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3">
+            <div className="fixed left-2 right-2 bottom-[calc(var(--fpb-mobile-bottom)+56px)] sm:absolute sm:left-0 sm:right-auto sm:bottom-auto sm:top-full sm:mt-2 sm:w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3">
               <div className="flex items-center justify-between text-[12px] text-[#DBDBDB]">
                 <span className="font-medium">Background</span>
                 <label className="flex items-center gap-1.5 text-[11px] text-[#9598A1] cursor-pointer">

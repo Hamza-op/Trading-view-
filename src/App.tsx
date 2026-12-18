@@ -351,7 +351,7 @@ export default function App() {
       : 'grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2';
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#2E2E2E] text-[#DBDBDB] gap-[4px]">
+    <div className="h-[100dvh] w-full flex flex-col overflow-hidden bg-[#2E2E2E] text-[#DBDBDB] gap-[2px] md:gap-[4px]">
       {/* Top Toolbar */}
       <TopToolbar onSnapshot={handleSnapshot} />
 
@@ -407,7 +407,7 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed top-12 left-1/2 -translate-x-1/2 sm:top-auto sm:translate-x-0 sm:bottom-12 sm:left-16 z-50 max-w-[90vw] bg-[#1E1E1E] border border-[#2E2E2E] text-[#DBDBDB] px-3.5 py-2 rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-[13px] pointer-events-none"
+          className="fixed top-[50px] left-1/2 -translate-x-1/2 sm:top-auto sm:translate-x-0 sm:bottom-12 sm:left-16 z-40 max-w-[92vw] bg-[#1E1E1E]/95 border border-[#2E2E2E] text-[#DBDBDB] px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-[12px] sm:text-[13px] pointer-events-none"
         >
           {toastMessage}
         </div>

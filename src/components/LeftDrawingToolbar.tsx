@@ -29,6 +29,9 @@ export const LeftDrawingToolbar: React.FC = () => {
   const syncDrawings = useTradingStore((s) => s.syncDrawings);
   const favoriteTools = useTradingStore((s) => s.favoriteTools);
   const showFavoritesBar = useTradingStore((s) => s.showFavoritesBar);
+  const replayActive = useTradingStore((s) => s.replayActive);
+  const bottomDrawerOpen = useTradingStore((s) => s.bottomDrawerOpen);
+  const bottomDrawerHeight = useTradingStore((s) => s.bottomDrawerHeight);
 
   const setActiveTool = useTradingStore((s) => s.setActiveTool);
   const cycleMagnetMode = useTradingStore((s) => s.cycleMagnetMode);
@@ -62,6 +65,7 @@ export const LeftDrawingToolbar: React.FC = () => {
 
   const [openFlyout, setOpenFlyout] = useState<DrawingCategory | 'visibility' | 'trash' | null>(null);
   const [flyoutTop, setFlyoutTop] = useState(50);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -78,6 +82,7 @@ export const LeftDrawingToolbar: React.FC = () => {
     setLastToolByCat((prev) => ({ ...prev, [cat]: toolId }));
     setActiveTool(toolId);
     setOpenFlyout(null);
+    setMobileOpen(false);
   };
 
   const openMenuAt = (key: DrawingCategory | 'visibility' | 'trash', e: React.MouseEvent) => {
@@ -95,12 +100,48 @@ export const LeftDrawingToolbar: React.FC = () => {
         : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
     }`;
 
+  const mobileFabBottom =
+    (bottomDrawerOpen ? bottomDrawerHeight + 88 : 92) + (replayActive ? 86 : 0);
+
   return (
-    <aside
-      ref={barRef}
-      aria-label="Drawing Tools"
-      className="w-[46px] sm:w-[52px] shrink-0 bg-[#0F0F0F] flex flex-col items-center py-1.5 gap-0.5 select-none z-20 overflow-y-auto no-scrollbar"
-    >
+    <>
+      {/* Mobile Drawing Tools Floating Toggle Pill (gives chart 100% width on phones without covering bottom strip!) */}
+      <button
+        type="button"
+        data-testid="mobile-draw-tools-toggle"
+        onClick={() => setMobileOpen((v) => !v)}
+        style={{ bottom: mobileFabBottom }}
+        aria-label={mobileOpen ? 'Close Drawing Tools' : 'Open Drawing Tools'}
+        title="Drawing Tools"
+        className={`md:hidden fixed left-2 z-[26] h-9 px-2.5 rounded-full border shadow-lg flex items-center gap-1.5 text-[12px] font-medium transition-colors ${
+          mobileOpen || activeTool !== 'crosshair'
+            ? 'bg-[#2962FF] border-[#2962FF] text-white'
+            : 'bg-[#1E1E1E]/95 border-[#363A45] text-[#DBDBDB]'
+        }`}
+      >
+        <DrawingToolIcon tool={activeTool} className="w-4 h-4" />
+        <span className="max-w-[90px] truncate">
+          {mobileOpen ? 'Done' : activeTool === 'crosshair' ? 'Draw' : ALL_DRAWING_TOOLS[activeTool]?.label ?? 'Draw'}
+        </span>
+      </button>
+
+      {mobileOpen && (
+        <div
+          onClick={() => {
+            setOpenFlyout(null);
+            setMobileOpen(false);
+          }}
+          className="md:hidden fixed inset-0 bg-black/45 z-[25]"
+        />
+      )}
+
+      <aside
+        ref={barRef}
+        aria-label="Drawing Tools"
+        className={`${
+          mobileOpen ? 'flex fixed left-0 top-[44px] bottom-0 z-30 shadow-2xl border-r border-[#2E2E2E]' : 'hidden'
+        } md:flex md:static md:shadow-none md:border-r-0 w-[52px] shrink-0 bg-[#0F0F0F] flex-col items-center py-1.5 gap-0.5 select-none md:z-20 overflow-y-auto no-scrollbar pb-[env(safe-area-inset-bottom)]`}
+      >
       {/* Categories 1–7 */}
       {DRAWING_GROUPS.map((group) => {
         const isGroupActive = group.tools.some((t) => t.id === activeTool);
@@ -111,7 +152,10 @@ export const LeftDrawingToolbar: React.FC = () => {
           <div key={group.category} className="relative group/cat w-full flex items-center justify-center">
             <button
               type="button"
-              onClick={() => setActiveTool(currentDef.id)}
+              onClick={() => {
+                setActiveTool(currentDef.id);
+                setMobileOpen(false);
+              }}
               onDoubleClick={(e) => openMenuAt(group.category, e)}
               title={`${currentDef.label}${currentDef.shortcut ? ` (${currentDef.shortcut})` : ''} · Double-click for more tools`}
               aria-label={group.label}
@@ -123,8 +167,10 @@ export const LeftDrawingToolbar: React.FC = () => {
               type="button"
               onClick={(e) => openMenuAt(group.category, e)}
               aria-label={`Open ${group.label} menu`}
-              className={`absolute right-0 top-1/2 -translate-y-1/2 w-3 h-9 flex items-center justify-center rounded-l text-[#9598A1] hover:bg-[#2E2E2E] hover:text-[#F2F2F2] transition-opacity ${
-                openFlyout === group.category ? 'opacity-100 bg-[#2E2E2E]' : 'opacity-0 group-hover/cat:opacity-100'
+              className={`absolute right-0 top-1/2 -translate-y-1/2 w-3.5 md:w-3 h-9 flex items-center justify-center rounded-l text-[#9598A1] hover:bg-[#2E2E2E] hover:text-[#F2F2F2] transition-opacity ${
+                openFlyout === group.category
+                  ? 'opacity-100 bg-[#2E2E2E]'
+                  : 'opacity-80 md:opacity-0 md:group-hover/cat:opacity-100'
               }`}
             >
               <ChevronRight className="w-2.5 h-2.5" strokeWidth={2} />
@@ -266,7 +312,7 @@ export const LeftDrawingToolbar: React.FC = () => {
       {openFlyout && openFlyout !== 'visibility' && openFlyout !== 'trash' && (
         <div
           style={{ top: flyoutTop, left: 54 }}
-          className="tv-menu fixed w-64 max-h-[420px] overflow-y-auto z-50"
+          className="tv-menu fixed w-64 max-w-[calc(100vw-60px)] max-h-[65dvh] overflow-y-auto z-50"
         >
           {(() => {
             const grp = DRAWING_GROUPS.find((g) => g.category === openFlyout);
@@ -301,10 +347,10 @@ export const LeftDrawingToolbar: React.FC = () => {
                         type="button"
                         onClick={() => toggleFavoriteTool(tool.id)}
                         aria-label={`Favorite ${tool.label}`}
-                        className={`p-0.5 shrink-0 ${
+                        className={`p-1 sm:p-0.5 shrink-0 ${
                           isFav
                             ? 'text-[#F7A600]'
-                            : 'text-[#787B86] opacity-0 group-hover:opacity-100 hover:text-[#DBDBDB]'
+                            : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
                         }`}
                       >
                         <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-[#F7A600]' : ''}`} strokeWidth={1.5} />
@@ -427,5 +473,6 @@ export const LeftDrawingToolbar: React.FC = () => {
         </div>
       )}
     </aside>
+    </>
   );
 };

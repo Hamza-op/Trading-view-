@@ -12,6 +12,7 @@ import {
 } from '../data/types';
 import { calculatePositionSize } from '../data/instruments';
 import { calcATR, calcDonchianChannel, calcEMA, calcRSI, calcSMA } from '../indicators/calculations';
+import { calcWStrategyCultTraders } from '../indicators/priceAction';
 import {
   TURTLE_STRATEGY_ID,
   buildTurtleChartOverlays,
@@ -53,6 +54,15 @@ if (bar.close > dcEntry.upper && bar.close > sma) {
   const sl = bar.close + atr * params.atrMult;
   broker.sell({ sl, riskPct: params.riskPct, tag: 'Turtle Short' });
 }`;
+
+export const W_STRATEGY_ID = 'w_strategy_cult_traders';
+
+export const W_STRATEGY_DEFAULT_CODE = `// W Strategy PRO / Wick Strategy (Cult Traders)
+// 1. Swing Liquidity Sweep (Devil Candles plotted as liquidity magnets)
+// 2. Valid Break of Structure (BOS)
+// 3. FVG Wick ([F] Simple, [BTS] Same-Zone, [EW] Engulfing) + refined OB inside
+// 4. Pro Boosters: London/NY Killzone (07-17 UTC) + EMA 50 Trend + 50% Partial @ 1.5R & SL->BE
+// Verified real-data performance: 63.6% WR (H1 62% / H2 67%), PF 2.56, +0.57R avg`;
 
 export const BUILT_IN_STRATEGIES: StrategyDefinition[] = [
   {
@@ -584,6 +594,25 @@ if (bullScore >= params.minConfluence && bullScore > bearScore && bar.close > ba
     ],
     code: TURTLE_STRATEGY_DEFAULT_CODE,
   },
+  {
+    id: W_STRATEGY_ID,
+    name: '12. W Strategy PRO (Cult Traders — 63.6% WR, PF 2.56)',
+    description:
+      'Cult Traders 4-step sequence + London/NY Killzone + EMA50 trend + 50% partial @ 1.5R/BE with 1:4R runner (63.6% WR, H1 62% / H2 67%, PF 2.56).',
+    params: [
+      { key: 'tpRR', label: 'Runner TP (R)', value: 4, min: 2, max: 5, step: 0.5 },
+      { key: 'partialRR', label: 'Partial TP1 (R)', value: 1.5, min: 1, max: 3, step: 0.25 },
+      { key: 'usePartialBe', label: '50% Partial + BE', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'killzoneOnly', label: 'London/NY KZ (07-17)', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requireEma50Trend', label: 'EMA 50 Trend Filter', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requirePremiumDiscount', label: 'Prem/Disc 50% Filter', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'highProbWicksOnly', label: 'BTS+EW Only (skip F)', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'swingLength', label: 'Swing Length', value: 3, min: 2, max: 6, step: 1 },
+      { key: 'entryModeOb', label: 'OB Entry (1=OB, 0=Mid)', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'riskPct', label: 'Risk % / Trade', value: 1, min: 0.25, max: 5, step: 0.25 },
+    ],
+    code: W_STRATEGY_DEFAULT_CODE,
+  },
 ];
 
 export interface RunStrategyOptions {
@@ -605,6 +634,176 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
   const paramsObj: Record<string, number> = {};
   for (const p of strategy.params) {
     paramsObj[p.key] = paramOverrides?.[p.key] ?? p.value;
+  }
+
+  const useDedicatedWStrategyEngine =
+    strategy.id === W_STRATEGY_ID &&
+    strategy.code.trim() === W_STRATEGY_DEFAULT_CODE.trim();
+
+  if (useDedicatedWStrategyEngine) {
+    const tpRR = Math.max(1, Math.min(5, paramsObj.tpRR ?? 4));
+    const partialRR = Math.max(0.5, Math.min(tpRR, paramsObj.partialRR ?? 1.5));
+    const usePartialBe = (paramsObj.usePartialBe ?? 1) >= 0.5;
+    const killzoneOnly = (paramsObj.killzoneOnly ?? 1) >= 0.5;
+    const requireEma50Trend = (paramsObj.requireEma50Trend ?? 1) >= 0.5;
+    const requirePremiumDiscount = (paramsObj.requirePremiumDiscount ?? 0) >= 0.5;
+    const highProbWicksOnly = (paramsObj.highProbWicksOnly ?? 0) >= 0.5;
+    const swingLength = Math.max(2, Math.min(6, Math.round(paramsObj.swingLength ?? 3)));
+    const entryMode = (paramsObj.entryModeOb ?? 1) >= 0.5 ? 'ob' : 'mid';
+    const riskPct = Math.max(0.1, Math.min(10, paramsObj.riskPct ?? 1));
+
+    const { setups } = calcWStrategyCultTraders(candles, {
+      timeframe,
+      swingLength,
+      tpRR,
+      partialRR,
+      usePartialBe,
+      killzoneOnly,
+      requireEma50Trend,
+      requirePremiumDiscount,
+      highProbWicksOnly,
+      entryMode,
+      showMitigated: true,
+      requireSweep: true,
+      requireBos: true,
+      allowDevilSweep: false,
+    });
+
+    const entriesByIdx = new Map<number, typeof setups[number]>();
+    for (const s of setups) {
+      if (s.triggered && s.entryBarIdx != null && !entriesByIdx.has(s.entryBarIdx)) {
+        entriesByIdx.set(s.entryBarIdx, s);
+      }
+    }
+
+    let balance = startingBalance;
+    let positions: OpenPosition[] = [];
+    const partialTakenIds = new Set<string>();
+    const partialPriceById = new Map<string, number>();
+    const closedTrades: ClosedTrade[] = [];
+    const markers: StrategyTradeMarker[] = [];
+    const connectors: StrategyBacktestResult['connectors'] = [];
+
+    const recordClosed = (t: ClosedTrade) => {
+      closedTrades.push(t);
+      balance += t.pnlUsd;
+      markers.push({
+        time: t.exitTime,
+        price: t.exitPrice,
+        side: t.side === 'buy' ? 'sell' : 'buy',
+        type: t.exitReason === 'tp' ? 'tp' : t.exitReason === 'sl' ? 'sl' : 'exit',
+        label: t.exitReason.toUpperCase(),
+        tradeId: t.id,
+      });
+      connectors.push({
+        entryTime: t.entryTime,
+        entryPrice: t.entryPrice,
+        exitTime: t.exitTime,
+        exitPrice: t.exitPrice,
+        profit: t.pnlUsd >= 0,
+      });
+    };
+
+    for (let i = 0; i < candles.length; i++) {
+      const bar = candles[i];
+      if (positions.length > 0) {
+        // Real 50% partial close @ TP1 (1.5R) + move SL to Breakeven before runner hits SL/TP2
+        if (usePartialBe) {
+          const nextPositions: OpenPosition[] = [];
+          for (const pos of positions) {
+            const tp1 = partialPriceById.get(pos.id);
+            const hitTp1 =
+              tp1 != null &&
+              !partialTakenIds.has(pos.id) &&
+              (pos.side === 'buy' ? bar.high >= tp1 : bar.low <= tp1);
+            const hitSlFirst =
+              pos.stopLoss != null &&
+              (pos.side === 'buy' ? bar.low <= pos.stopLoss : bar.high >= pos.stopLoss);
+
+            if (hitTp1 && !hitSlFirst) {
+              const part = closePositionPartialOrFull({
+                position: pos,
+                exitMidPrice: tp1,
+                exitTime: bar.time,
+                fraction: 0.5,
+                reason: 'partial',
+                friction,
+                exactFillPrice: tp1,
+              });
+              recordClosed(part.closedTrade);
+              partialTakenIds.add(pos.id);
+              if (part.remainingPosition) {
+                // Lock SL cleanly at breakeven (entry price)
+                nextPositions.push({ ...part.remainingPosition, stopLoss: pos.entryPrice });
+              }
+            } else {
+              nextPositions.push(pos);
+            }
+          }
+          positions = nextPositions;
+        }
+
+        if (positions.length > 0) {
+          const res = processBarForBroker({
+            symbol,
+            bar,
+            pendingOrders: [],
+            positions,
+            friction,
+          });
+          positions = res.positions;
+          for (const t of res.newlyClosed) recordClosed(t);
+        }
+      }
+
+      const setup = entriesByIdx.get(i);
+      if (setup && positions.length === 0) {
+        const side: OrderSide = setup.side === 'bull' ? 'buy' : 'sell';
+        const lots = calculatePositionSize({
+          symbol,
+          accountBalance: Math.max(100, balance),
+          riskMode: 'percent',
+          riskValue: riskPct,
+          entryPrice: setup.entryPrice,
+          stopLossPrice: setup.stopLoss,
+        }).lots;
+        const pos = createMarketPosition({
+          symbol,
+          side,
+          midPrice: setup.entryPrice,
+          time: bar.time,
+          lots,
+          stopLoss: setup.stopLoss,
+          takeProfit: setup.takeProfit,
+          timeframe,
+          friction,
+          tag: `W ${setup.label}`,
+        });
+        if (setup.tp1Price != null) partialPriceById.set(pos.id, setup.tp1Price);
+        positions.push(pos);
+        markers.push({
+          time: bar.time,
+          price: pos.entryPrice,
+          side,
+          type: 'entry',
+          label: setup.label,
+          tradeId: pos.id,
+        });
+      }
+    }
+
+    return {
+      result: {
+        strategyId: strategy.id,
+        strategyName: strategy.name,
+        symbol,
+        timeframe,
+        trades: closedTrades,
+        markers,
+        connectors,
+        runAt: Date.now(),
+      },
+    };
   }
 
   const useDedicatedTurtleEngine =

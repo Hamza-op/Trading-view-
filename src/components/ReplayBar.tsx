@@ -326,7 +326,7 @@ export const ReplayBar: React.FC = () => {
       )}
 
       {/* Main Floating Bar */}
-      <div className="flex flex-nowrap items-center gap-1 bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.55)] px-2 py-1.5 text-[13px] overflow-x-auto no-scrollbar whitespace-nowrap">
+      <div className="flex flex-nowrap items-center gap-0.5 sm:gap-1 bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.55)] px-1.5 sm:px-2 py-1 sm:py-1.5 text-[13px] overflow-x-auto no-scrollbar whitespace-nowrap">
         {/* Desktop Secondary Left Controls */}
         <button
           type="button"
@@ -413,7 +413,7 @@ export const ReplayBar: React.FC = () => {
           value={replayStepSize}
           onChange={(e) => setReplayStepSize(e.target.value as ReplayStepSize)}
           title="Step granularity per tick"
-          className="min-h-[36px] sm:min-h-0 sm:h-8 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 text-[12px] text-[#DBDBDB] shrink-0"
+          className="min-h-[36px] sm:min-h-0 sm:h-8 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 sm:px-2 text-[12px] text-[#DBDBDB] shrink-0"
         >
           {STEP_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
@@ -427,7 +427,7 @@ export const ReplayBar: React.FC = () => {
           aria-label="Replay Speed"
           value={replaySpeed}
           onChange={(e) => setReplaySpeed(Number(e.target.value))}
-          className="min-h-[36px] sm:min-h-0 sm:h-8 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 text-[12px] text-[#DBDBDB] shrink-0"
+          className="min-h-[36px] sm:min-h-0 sm:h-8 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 sm:px-2 text-[12px] text-[#DBDBDB] shrink-0"
         >
           {SPEEDS.map((sp) => (
             <option key={sp} value={sp}>

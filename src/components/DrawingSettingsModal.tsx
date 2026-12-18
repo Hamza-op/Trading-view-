@@ -99,11 +99,11 @@ export const DrawingSettingsModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="drawing-settings-title"
       data-testid="drawing-settings-modal"
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={() => setEditingDrawingSettingsId(null)}
     >
       <div
-        className="w-full max-w-[490px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-lg shadow-2xl overflow-hidden text-xs"
+        className="w-full max-w-[490px] max-h-[90dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-lg shadow-2xl overflow-hidden text-xs"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -143,7 +143,7 @@ export const DrawingSettingsModal: React.FC = () => {
         </div>
 
         {/* Tab Body */}
-        <div className="p-4 max-h-[65vh] overflow-y-auto space-y-4">
+        <div className="flex-1 min-h-0 p-4 overflow-y-auto space-y-4 pb-[env(safe-area-inset-bottom)]">
           {tab === 'style' && (
             <>
               {/* Border / Line Section (Toggle + Color + Opacity 0-100% + Width + Style) */}

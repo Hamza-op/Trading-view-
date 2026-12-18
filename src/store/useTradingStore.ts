@@ -79,7 +79,7 @@ import {
   saveLocalWorkspaceSnapshot,
   selectNewestWorkspaceSnapshot,
 } from '../data/browserStorage';
-import { DEFAULT_INDICATORS, createIndicatorInstance } from '../indicators/catalog';
+import { DEFAULT_INDICATORS, createIndicatorInstance, filterValidIndicators } from '../indicators/catalog';
 import { DEFAULT_DRAWING_TEMPLATES, DEFAULT_FAVORITE_TOOLS } from '../drawings/catalog';
 import {
   closePositionPartialOrFull,
@@ -716,7 +716,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(INITIAL_LOCAL_BACKUP.chartSettings) }
     : DEFAULT_CHART_SETTINGS,
 
-  indicators: INITIAL_LOCAL_BACKUP?.indicators ?? DEFAULT_INDICATORS,
+  indicators: INITIAL_LOCAL_BACKUP?.indicators
+    ? filterValidIndicators(INITIAL_LOCAL_BACKUP.indicators)
+    : DEFAULT_INDICATORS,
 
   activeSessionId: INITIAL_SESSION_ID,
   activeTool: 'crosshair',
@@ -891,7 +893,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               : state.favoriteChartTypes,
           favoriteTools:
             !preferLocalBackup && prefs?.favoriteTools ? prefs.favoriteTools : state.favoriteTools,
-          indicators: !preferLocalBackup && prefs?.indicators ? prefs.indicators : state.indicators,
+          indicators:
+            !preferLocalBackup && prefs?.indicators
+              ? filterValidIndicators(prefs.indicators)
+              : state.indicators,
           checklistItems:
             !preferLocalBackup && prefs?.checklistItems && prefs.checklistItems.length > 0
               ? prefs.checklistItems

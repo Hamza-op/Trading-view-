@@ -233,10 +233,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
         type="button"
         onClick={() => toggleFavoriteTimeframe(tf)}
         aria-label={`Pin ${tf}`}
-        className={`p-0.5 ${
+        className={`p-1 sm:p-0.5 ${
           favoriteTimeframes.includes(tf)
             ? 'text-[#F7A600]'
-            : 'text-[#787B86] opacity-0 group-hover:opacity-100 hover:text-[#DBDBDB]'
+            : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
         }`}
       >
         <Star
@@ -250,7 +250,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   return (
     <header
       ref={barRef}
-      className="h-[38px] shrink-0 bg-[#0F0F0F] flex items-center justify-between pl-1 pr-1.5 gap-1 select-none z-30"
+      className="h-[44px] sm:h-[38px] shrink-0 bg-[#0F0F0F] flex items-center justify-between pl-1 pr-1 sm:pr-1.5 gap-0.5 sm:gap-1 select-none z-30 w-full overflow-visible"
     >
       {/* Left cluster */}
       <div className="flex items-center min-w-0 h-full">
@@ -272,14 +272,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           data-testid="toolbar-symbol-btn"
           onClick={handleOpenSymbolSearch}
           title={isBlindHidden ? 'Symbol hidden during Blind Mode' : 'Symbol Search (Ctrl+K)'}
-          className={`tv-btn shrink-0 !px-2.5 ${isBlindHidden ? '!text-[#F7A600]' : ''}`}
+          className={`tv-btn shrink-0 !px-1.5 sm:!px-2.5 max-w-[106px] sm:max-w-none ${isBlindHidden ? '!text-[#F7A600]' : ''}`}
         >
           {isBlindHidden ? (
-            <EyeOff className="w-[18px] h-[18px]" strokeWidth={1.5} />
+            <EyeOff className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0" strokeWidth={1.5} />
           ) : (
-            <Search className="w-[18px] h-[18px] text-[#DBDBDB]" strokeWidth={1.5} />
+            <Search className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] text-[#DBDBDB] shrink-0" strokeWidth={1.5} />
           )}
-          <span className="font-semibold text-[14px] text-[#F2F2F2] uppercase">{displayTicker}</span>
+          <span className="font-semibold text-[13px] sm:text-[14px] text-[#F2F2F2] uppercase truncate">{displayTicker}</span>
         </button>
 
         {!isBlindHidden && activePane.symbol === 'USDJPY' && (
@@ -410,10 +410,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
                         }}
                         title={isFav ? `Remove ${ct.label} from favorites` : `Add ${ct.label} to favorites`}
                         aria-label={`Favorite ${ct.label}`}
-                        className={`p-0.5 shrink-0 transition-opacity ${
+                        className={`p-1 sm:p-0.5 shrink-0 transition-opacity ${
                           isFav
                             ? 'text-[#F7A600] opacity-100'
-                            : 'text-[#787B86] opacity-0 group-hover:opacity-100 hover:text-[#DBDBDB]'
+                            : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
                         }`}
                       >
                         <Star
@@ -455,7 +455,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           }}
           title="Create or manage price alerts (Alt+A)"
           aria-label="Price Alerts"
-          className="tv-btn shrink-0 relative"
+          className="tv-btn hidden sm:inline-flex shrink-0 relative"
         >
           <Bell className="w-[18px] h-[18px]" strokeWidth={1.5} />
           <span className="hidden xl:inline">Alert</span>
@@ -487,7 +487,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
             onClick={openGoToDate}
             title="Go to (Alt+G)"
             aria-label="Go to Date"
-            className="tv-btn tv-btn-icon shrink-0"
+            className="tv-btn tv-btn-icon hidden sm:inline-flex shrink-0"
           >
             <Calendar className="w-[18px] h-[18px]" strokeWidth={1.5} />
           </button>
@@ -582,7 +582,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
             demoModeEnabled ? ', demo mode on' : ''
           })`}
           aria-label="Open Market Data Manager"
-          className={`tv-btn tv-btn-icon ${demoModeEnabled ? '!text-[#F7A600]' : ''}`}
+          className={`tv-btn tv-btn-icon hidden sm:inline-flex ${demoModeEnabled ? '!text-[#F7A600]' : ''}`}
         >
           <Database className="w-[18px] h-[18px]" strokeWidth={1.5} />
         </button>
@@ -659,7 +659,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           type="button"
           data-testid="toolbar-trade-btn"
           onClick={() => setOrderPanelOpen(!orderPanelOpen)}
-          className={`ml-1.5 h-[30px] px-3.5 rounded-md text-[14px] font-medium whitespace-nowrap transition-colors ${
+          className={`ml-1 sm:ml-1.5 h-[30px] px-2.5 sm:px-3.5 rounded-md text-[13px] sm:text-[14px] font-medium whitespace-nowrap transition-colors ${
             orderPanelOpen
               ? 'bg-[#1E53E5] text-white'
               : 'bg-[#2962FF] text-white hover:bg-[#1E53E5]'
@@ -673,9 +673,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           onClick={() => setRightSidebarOpen(!rightSidebarOpen)}
           title="Toggle watchlist"
           aria-label="Toggle Right Sidebar"
-          className={`tv-btn tv-btn-icon md:hidden ${rightSidebarOpen ? '!text-[#2962FF]' : ''}`}
+          className={`tv-btn tv-btn-icon md:hidden relative ${rightSidebarOpen ? '!text-[#2962FF]' : ''}`}
         >
           <PanelRight {...ICON} />
+          {activeAlertsCount > 0 && (
+            <span className="sm:hidden absolute top-1.5 right-1 w-2 h-2 rounded-full bg-[#F7A600]" />
+          )}
         </button>
       </div>
     </header>

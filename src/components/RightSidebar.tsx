@@ -204,10 +204,15 @@ export const RightSidebar: React.FC = () => {
   const isActiveUp = activeRow.change >= 0;
 
   return (
-    <aside
-      aria-label="Right Sidebar"
-      className="fixed md:static right-0 top-[42px] bottom-0 md:top-auto md:bottom-auto w-[280px] lg:w-[296px] shrink-0 bg-[#0F0F0F] flex flex-col select-none z-30 md:z-20 shadow-2xl md:shadow-none border-l border-[#2E2E2E] md:border-l-0"
-    >
+    <>
+      <div
+        onClick={() => setRightSidebarOpen(false)}
+        className="md:hidden fixed inset-0 bg-black/50 z-[28]"
+      />
+      <aside
+        aria-label="Right Sidebar"
+        className="fixed md:static right-0 top-[44px] md:top-auto bottom-0 md:bottom-auto w-[min(320px,92vw)] md:w-[280px] lg:w-[296px] shrink-0 bg-[#0F0F0F] flex flex-col select-none z-30 md:z-20 shadow-2xl md:shadow-none border-l border-[#2E2E2E] md:border-l-0 pb-[env(safe-area-inset-bottom)]"
+      >
       {/* Mobile Tab Strip */}
       <div className="flex md:hidden items-center border-b border-[#2E2E2E] shrink-0 px-1">
         {(
@@ -1022,5 +1027,6 @@ export const RightSidebar: React.FC = () => {
         </div>
       )}
     </aside>
+    </>
   );
 };
