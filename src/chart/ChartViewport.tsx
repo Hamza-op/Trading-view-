@@ -109,37 +109,13 @@ import {
 import { renderChartOverlay } from '../drawings/renderer';
 import { getPositionUnrealized } from '../backtest/broker';
 import { useTradingStore } from '../store/useTradingStore';
+import { findCandleIndexByTime, findNearestCandleIndexByTime } from './viewportHelpers';
+import { ChartBottomStrip } from './ChartBottomStrip';
 
 interface ChartViewportProps {
   pane: ChartPaneState;
   isActive: boolean;
   onRegisterCapture?: (paneId: string, fn: () => string | null) => void;
-}
-
-/** O(log N) binary search for exact or nearest candle index by timestamp */
-function findCandleIndexByTime(candles: Candle[], targetTime: number): number {
-  let lo = 0;
-  let hi = candles.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const t = candles[mid].time;
-    if (t === targetTime) return mid;
-    if (t < targetTime) lo = mid + 1;
-    else hi = mid - 1;
-  }
-  return -1;
-}
-
-function findNearestCandleIndexByTime(candles: Candle[], targetTime: number): number {
-  if (candles.length === 0) return -1;
-  let lo = 0;
-  let hi = candles.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (candles[mid].time < targetTime) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
 }
 
 export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, onRegisterCapture }) => {
@@ -4327,97 +4303,27 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       </div>
 
       {/* TradingView Bottom Chart Strip (1D 5D 1M 3M 6M YTD 1Y 3Y All | Go to | Clock | % log auto) */}
-      <div className="h-[38px] shrink-0 bg-[#0F0F0F] border-t border-[#2E2E2E] flex items-center justify-between px-2 sm:px-3 gap-2 select-none z-[8]">
-        {/* Left: Quick Date Ranges + Go-to-Date Calendar */}
-        <div className="flex items-center gap-0.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
-          {(['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '3Y', 'ALL'] as const).map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => handleQuickRange(preset)}
-              className={`px-2 h-7 rounded text-[13px] whitespace-nowrap transition-colors ${
-                activeRangePreset === preset
-                  ? 'text-[#2962FF]'
-                  : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
-              } ${preset === 'YTD' || preset === '6M' ? 'hidden sm:inline-flex items-center' : 'inline-flex items-center'}`}
-            >
-              {preset === 'ALL' ? 'All' : preset}
-            </button>
-          ))}
-
-          <div className="w-px h-4 bg-[#2E2E2E] mx-1 shrink-0" />
-
-          <button
-            type="button"
-            data-testid={`goto-date-btn-${pane.id}`}
-            onClick={() => {
-              setActivePaneId(pane.id);
-              openGoToDate();
-            }}
-            title="Go to... (Alt+G)"
-            aria-label="Go to Date"
-            className="w-7 h-7 rounded hover:bg-[#2E2E2E] text-[#DBDBDB] hover:text-[#F2F2F2] flex items-center justify-center shrink-0 transition-colors"
-          >
-            <Calendar className="w-4 h-4" strokeWidth={1.5} />
-          </button>
-        </div>
-
-        {/* Right: Live Timezone Clock + Scale Controls (%, log, auto) */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveModal('settings')}
-            title="Timezone & chart settings"
-            className="hidden sm:inline-flex items-center px-2 h-7 rounded hover:bg-[#2E2E2E] text-[13px] tabular-nums text-[#DBDBDB] hover:text-[#F2F2F2] transition-colors whitespace-nowrap"
-          >
-            {clockText}
-          </button>
-
-          <div className="hidden sm:block w-px h-4 bg-[#2E2E2E] mx-1 shrink-0" />
-
-          <button
-            type="button"
-            onClick={() =>
-              setPanePriceScaleMode(pane.id, pane.priceScaleMode === 'percentage' ? 'normal' : 'percentage')
-            }
-            title="Percentage price scale"
-            className={`px-1.5 h-7 text-[13px] rounded transition-colors ${
-              pane.priceScaleMode === 'percentage'
-                ? 'text-[#2962FF]'
-                : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
-            }`}
-          >
-            %
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setPanePriceScaleMode(pane.id, pane.priceScaleMode === 'logarithmic' ? 'normal' : 'logarithmic')
-            }
-            title="Logarithmic price scale"
-            className={`px-1.5 h-7 text-[13px] rounded transition-colors ${
-              pane.priceScaleMode === 'logarithmic'
-                ? 'text-[#2962FF]'
-                : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
-            }`}
-          >
-            log
-          </button>
-          <button
-            type="button"
-            onClick={() => togglePaneAutoScale(pane.id)}
-            onDoubleClick={resetChartView}
-            title="Auto fits data to screen (Double-click to reset)"
-            className={`px-1.5 h-7 text-[13px] rounded transition-colors ${
-              pane.autoScale
-                ? 'text-[#2962FF]'
-                : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
-            }`}
-          >
-            auto
-          </button>
-        </div>
-      </div>
+      <ChartBottomStrip
+        paneId={pane.id}
+        activeRangePreset={activeRangePreset}
+        clockText={clockText}
+        priceScaleMode={pane.priceScaleMode}
+        autoScale={pane.autoScale}
+        onQuickRange={handleQuickRange}
+        onOpenGoToDate={() => {
+          setActivePaneId(pane.id);
+          openGoToDate();
+        }}
+        onOpenSettings={() => setActiveModal('settings')}
+        onTogglePercent={() =>
+          setPanePriceScaleMode(pane.id, pane.priceScaleMode === 'percentage' ? 'normal' : 'percentage')
+        }
+        onToggleLog={() =>
+          setPanePriceScaleMode(pane.id, pane.priceScaleMode === 'logarithmic' ? 'normal' : 'logarithmic')
+        }
+        onToggleAuto={() => togglePaneAutoScale(pane.id)}
+        onResetView={resetChartView}
+      />
 
       {/* Right-Click Context Menu (TradingView Drawing Menu when right-clicking a drawing) */}
       {contextMenu && (() => {

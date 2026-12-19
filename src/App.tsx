@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
 import { INSTRUMENTS, pipsToPrice } from './data/instruments';
 import { startLiveFeedClient } from './data/liveFeedClient';
 import { useTradingStore } from './store/useTradingStore';
@@ -7,22 +7,42 @@ import { TopToolbar } from './components/TopToolbar';
 import { LeftDrawingToolbar } from './components/LeftDrawingToolbar';
 import { FloatingFavoritesBar } from './components/FloatingFavoritesBar';
 import { FloatingPropertiesBar } from './components/FloatingPropertiesBar';
-import { RightSidebar } from './components/RightSidebar';
 import { RightToolRail } from './components/RightToolRail';
 import { ReplayBar } from './components/ReplayBar';
-import { OrderPanel } from './components/OrderPanel';
-import { BottomDrawer } from './components/BottomDrawer';
-import { Modals } from './components/Modals';
-import { DataManagerModal } from './components/DataManagerModal';
-import { ShortcutsModal } from './components/ShortcutsModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
-import { DrawingSettingsModal } from './components/DrawingSettingsModal';
+
+// Lazy-load heavy panels & modals so the initial chart paints fast
+const BottomDrawer = lazy(() =>
+  import('./components/BottomDrawer').then((m) => ({ default: m.BottomDrawer }))
+);
+const OrderPanel = lazy(() =>
+  import('./components/OrderPanel').then((m) => ({ default: m.OrderPanel }))
+);
+const RightSidebar = lazy(() =>
+  import('./components/RightSidebar').then((m) => ({ default: m.RightSidebar }))
+);
+const Modals = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.Modals }))
+);
+const DataManagerModal = lazy(() =>
+  import('./components/DataManagerModal').then((m) => ({ default: m.DataManagerModal }))
+);
+const DrawingSettingsModal = lazy(() =>
+  import('./components/DrawingSettingsModal').then((m) => ({ default: m.DrawingSettingsModal }))
+);
+const ShortcutsModal = lazy(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
+);
 
 export default function App() {
   const layoutMode = useTradingStore((s) => s.layoutMode);
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const toastMessage = useTradingStore((s) => s.toastMessage);
+  const activeModal = useTradingStore((s) => s.activeModal);
+  const editingDrawingSettingsId = useTradingStore((s) => s.editingDrawingSettingsId);
+  const orderPanelOpen = useTradingStore((s) => s.orderPanelOpen);
+  const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
 
   const hydrateFromIndexedDB = useTradingStore((s) => s.hydrateFromIndexedDB);
   const showToast = useTradingStore((s) => s.showToast);
@@ -380,14 +400,24 @@ export default function App() {
           </div>
 
           {/* Collapsible Bottom Analytics / Trading Panel / Journal / Runs / Strategy Drawer */}
-          <BottomDrawer />
+          <Suspense fallback={<div className="h-[38px] shrink-0 bg-[#0F0F0F]" />}>
+            <BottomDrawer />
+          </Suspense>
         </main>
 
         {/* Docked TradingView Order Panel (never obscures price axis or on-chart pills!) */}
-        <OrderPanel onCaptureScreenshot={captureActiveChart} />
+        {orderPanelOpen && (
+          <Suspense fallback={null}>
+            <OrderPanel onCaptureScreenshot={captureActiveChart} />
+          </Suspense>
+        )}
 
         {/* Collapsible Right Sidebar (Watchlist / Alerts / Object Tree / Data Window) */}
-        <RightSidebar />
+        {rightSidebarOpen && (
+          <Suspense fallback={null}>
+            <RightSidebar />
+          </Suspense>
+        )}
 
         {/* Far-Right Vertical Tool Rail */}
         <RightToolRail />
@@ -397,10 +427,26 @@ export default function App() {
       <FloatingFavoritesBar />
       <FloatingPropertiesBar />
       <ReplayBar />
-      <Modals />
-      <DataManagerModal />
-      <DrawingSettingsModal />
-      <ShortcutsModal />
+      {activeModal && activeModal !== 'data_manager' && activeModal !== 'shortcuts' && (
+        <Suspense fallback={null}>
+          <Modals />
+        </Suspense>
+      )}
+      {activeModal === 'data_manager' && (
+        <Suspense fallback={null}>
+          <DataManagerModal />
+        </Suspense>
+      )}
+      {editingDrawingSettingsId && (
+        <Suspense fallback={null}>
+          <DrawingSettingsModal />
+        </Suspense>
+      )}
+      {activeModal === 'shortcuts' && (
+        <Suspense fallback={null}>
+          <ShortcutsModal />
+        </Suspense>
+      )}
       <ConfirmDialog />
 
       {/* Toast Notification */}
