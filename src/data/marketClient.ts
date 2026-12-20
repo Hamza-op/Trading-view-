@@ -8,7 +8,7 @@ import {
   Timeframe,
 } from './types';
 import { loadHistoryChunk, saveHistoryChunk } from './db';
-import { registerRealDatasetBounds } from './historicalGenerator';
+import { registerRealDatasetBounds } from './realDatasetHelpers';
 import {
   aggregateCandlesByTimeframe,
   getBucketSessionRange,
@@ -353,13 +353,12 @@ export function getLatestRealQuote(symbol: SymbolId): { price: number; prevClose
 export function getSymbolProvenance(
   symbol: SymbolId,
   customDatasets: Partial<Record<SymbolId, Candle[]>>,
-  demoModeEnabled: boolean
+  _demoModeEnabled?: boolean
 ): DataProvenance | 'none' {
   const custom = customDatasets[symbol];
   if (custom && custom.length > 0) return 'imported';
   const ds = datasetRegistry.get(symbol);
   if (ds && ds.barCount > 0 && ds.minTs != null && ds.maxTs != null) return 'real';
-  if (demoModeEnabled) return 'synthetic';
   return 'none';
 }
 

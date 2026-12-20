@@ -30,7 +30,7 @@ import {
   getDisplayTicker,
   pipsToPrice,
 } from '../data/instruments';
-import { getChartCandles } from '../data/historicalGenerator';
+import { getImportedChartCandles } from '../data/realDatasetHelpers';
 import { formatTimestampInTz } from '../chart/transforms';
 import { useTradingStore } from '../store/useTradingStore';
 import { SymbolBadge } from './SymbolBadge';
@@ -105,7 +105,7 @@ export const RightSidebar: React.FC = () => {
       const quote = activePrices[inst.id];
 
       if (hasCsv) {
-        const candles = getChartCandles(inst.id, '15m', replayActive ? replayTimestamp : null, customDatasets[inst.id]);
+        const candles = getImportedChartCandles(inst.id, '15m', replayActive ? replayTimestamp : null, customDatasets[inst.id]);
         const lastBar = candles[candles.length - 1];
         const sessionSlice = candles.slice(Math.max(0, candles.length - 96));
         const refBar = sessionSlice[0] ?? candles[0];
@@ -137,24 +137,6 @@ export const RightSidebar: React.FC = () => {
           dayLow: price != null ? Math.min(price, prevClose) : 0,
           dayHigh: price != null ? Math.max(price, prevClose) : 0,
         };
-      }
-
-      if (demoModeEnabled) {
-        const candles = getChartCandles(inst.id, '15m', replayActive ? replayTimestamp : null, undefined);
-        const lastBar = candles[candles.length - 1];
-        const sessionSlice = candles.slice(Math.max(0, candles.length - 96));
-        const refBar = sessionSlice[0] ?? candles[0];
-        const price = quote?.price ?? lastBar?.close ?? inst.basePrice;
-        const openRef = refBar?.open ?? inst.basePrice;
-        const change = price - openRef;
-        const changePct = openRef > 0 ? (change / openRef) * 100 : 0;
-        let dayLow = price;
-        let dayHigh = price;
-        for (const c of sessionSlice) {
-          if (c.low < dayLow) dayLow = c.low;
-          if (c.high > dayHigh) dayHigh = c.high;
-        }
-        return { inst, hasData: true, status: 'demo' as const, price, change, changePct, dayLow, dayHigh };
       }
 
       return {
@@ -644,6 +626,31 @@ export const RightSidebar: React.FC = () => {
                 className="bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] rounded px-2 py-1.5 text-[12px] tabular-nums text-[#F2F2F2] focus:outline-none"
               />
             </div>
+            {activeRow.price != null && (
+              <div className="grid grid-cols-4 gap-1" data-testid="alert-quick-presets">
+                {([-1, -0.5, 0.5, 1] as const).map((pct) => {
+                  const px = activeRow.price! * (1 + pct / 100);
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        setAlertPriceInput(px.toFixed(activeSpec.decimals));
+                        setAlertCond(pct > 0 ? 'crossing_up' : 'crossing_down');
+                      }}
+                      title={`Set alert at ${px.toFixed(activeSpec.decimals)}`}
+                      className={`py-1 rounded border text-[10px] font-mono tabular-nums transition-colors ${
+                        pct > 0
+                          ? 'bg-[#089981]/10 border-[#089981]/35 text-[#26A69A] hover:bg-[#089981]/20'
+                          : 'bg-[#F23645]/10 border-[#F23645]/35 text-[#FF8A80] hover:bg-[#F23645]/20'
+                      }`}
+                    >
+                      {pct > 0 ? `+${pct}%` : `${pct}%`}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <input
               type="text"
               value={alertMsg}

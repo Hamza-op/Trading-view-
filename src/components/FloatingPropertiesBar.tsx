@@ -253,11 +253,12 @@ export const FloatingPropertiesBar: React.FC = () => {
               <label className="flex items-center gap-1.5 text-[11px] text-[#9598A1] cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={drawing.style.showBorder !== false && strokeAlpha > 0}
+                  checked={drawing.style.showBorder !== false && strokeAlpha > 0 && drawing.style.lineWidth > 0}
                   onChange={(e) =>
                     patchStyle({
                       showBorder: e.target.checked,
-                      strokeOpacity: e.target.checked ? Math.max(0.1, drawing.style.strokeOpacity ?? 1) : 0,
+                      strokeOpacity: e.target.checked ? (strokeAlpha > 0 ? strokeAlpha : 1) : 0,
+                      lineWidth: e.target.checked ? Math.max(1, drawing.style.lineWidth || 1) : drawing.style.lineWidth,
                     })
                   }
                   className="accent-[#2962FF]"
@@ -312,7 +313,14 @@ export const FloatingPropertiesBar: React.FC = () => {
                 type="color"
                 aria-label="Custom Stroke Color"
                 value={drawing.style.strokeColor}
-                onChange={(e) => patchStyle({ strokeColor: e.target.value, showBorder: true })}
+                onChange={(e) =>
+                  patchStyle({
+                    strokeColor: e.target.value,
+                    showBorder: true,
+                    strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+                    lineWidth: Math.max(1, drawing.style.lineWidth || 1),
+                  })
+                }
                 className="w-7 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
               />
             </label>
@@ -416,13 +424,25 @@ export const FloatingPropertiesBar: React.FC = () => {
         </div>
       )}
 
-      {/* Thickness 1px - 4px */}
+      {/* Thickness (None/0px for boxes + 1px - 4px) */}
       <select
         aria-label="Line Thickness"
-        value={drawing.style.lineWidth}
-        onChange={(e) => patchStyle({ lineWidth: Number(e.target.value) })}
+        value={drawing.style.showBorder === false || strokeAlpha === 0 ? 0 : drawing.style.lineWidth}
+        onChange={(e) => {
+          const w = Number(e.target.value);
+          if (w === 0) {
+            patchStyle({ lineWidth: 0, showBorder: false, strokeOpacity: 0 });
+          } else {
+            patchStyle({
+              lineWidth: w,
+              showBorder: true,
+              strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+            });
+          }
+        }}
         className="h-[34px] bg-[#0F0F0F] border border-[#363A45] rounded-md px-[8px] text-[13px] font-mono text-[#DBDBDB] cursor-pointer"
       >
+        {supportsFill && !isPositionTool && <option value={0}>0px</option>}
         {[1, 2, 3, 4].map((w) => (
           <option key={w} value={w}>
             {w}px
@@ -441,6 +461,41 @@ export const FloatingPropertiesBar: React.FC = () => {
         <option value="dashed">Dashed</option>
         <option value="dotted">Dotted</option>
       </select>
+
+      {/* Inline Border Opacity Slider (TradingView-style direct control on boxes & shapes) */}
+      {supportsFill && !isPositionTool && (
+        <label
+          title="Box Border Opacity (0% removes border)"
+          data-testid="fpb-border-opacity-control"
+          className="h-[34px] px-2 rounded-md bg-[#0F0F0F] border border-[#363A45] flex items-center gap-1.5 shrink-0"
+        >
+          <span className="text-[11px] text-[#9598A1] hidden md:inline">Bdr</span>
+          <input
+            type="range"
+            data-testid="fpb-border-opacity-slider"
+            aria-label="Box Border Opacity"
+            min={0}
+            max={1}
+            step={0.05}
+            value={strokeAlpha}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              patchStyle({
+                strokeOpacity: v,
+                showBorder: v > 0,
+                lineWidth: v > 0 ? Math.max(1, drawing.style.lineWidth || 1) : drawing.style.lineWidth,
+              });
+            }}
+            className="w-[68px] sm:w-[76px] accent-[#2962FF] cursor-pointer"
+          />
+          <span
+            data-testid="fpb-border-opacity-value"
+            className="text-[11px] font-mono tabular-nums text-[#DBDBDB] w-[32px] text-right"
+          >
+            {Math.round(strokeAlpha * 100)}%
+          </span>
+        </label>
+      )}
 
       {/* Extend Left / Right */}
       {supportsExtend && (

@@ -1,6 +1,7 @@
 import React from 'react';
-import { Calendar } from 'lucide-react';
+import { Calendar, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
 import { PriceScaleModeType } from '../data/types';
+import { SessionStatus } from './sessionClock';
 
 export type RangePreset = '1D' | '5D' | '1M' | '3M' | '6M' | 'YTD' | '1Y' | '3Y' | 'ALL';
 
@@ -10,30 +11,42 @@ interface ChartBottomStripProps {
   paneId: string;
   activeRangePreset: string | null;
   clockText: string;
+  sessionStatus?: SessionStatus;
+  sessionsOverlayActive?: boolean;
   priceScaleMode: PriceScaleModeType;
   autoScale: boolean;
+  showMaximizeBtn?: boolean;
+  isMaximized?: boolean;
   onQuickRange: (preset: RangePreset) => void;
   onOpenGoToDate: () => void;
   onOpenSettings: () => void;
+  onToggleSessions?: () => void;
   onTogglePercent: () => void;
   onToggleLog: () => void;
   onToggleAuto: () => void;
   onResetView: () => void;
+  onToggleMaximize?: () => void;
 }
 
 export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
   paneId,
   activeRangePreset,
   clockText,
+  sessionStatus,
+  sessionsOverlayActive = false,
   priceScaleMode,
   autoScale,
+  showMaximizeBtn = false,
+  isMaximized = false,
   onQuickRange,
   onOpenGoToDate,
   onOpenSettings,
+  onToggleSessions,
   onTogglePercent,
   onToggleLog,
   onToggleAuto,
   onResetView,
+  onToggleMaximize,
 }) => (
   <div className="h-[38px] shrink-0 bg-[#0F0F0F] border-t border-[#2E2E2E] flex items-center justify-between px-2 sm:px-3 gap-2 select-none z-[8]">
     {/* Left: Quick Date Ranges + Go-to-Date Calendar */}
@@ -67,8 +80,29 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
       </button>
     </div>
 
-    {/* Right: Live Timezone Clock + Scale Controls (%, log, auto) */}
+    {/* Right: Live Session Pill + Timezone Clock + Scale Controls (%, log, auto) + Reset/Maximize */}
     <div className="flex items-center gap-0.5 shrink-0">
+      {sessionStatus && (
+        <button
+          type="button"
+          data-testid={`session-status-pill-${paneId}`}
+          onClick={onToggleSessions}
+          title={`${sessionStatus.session} session (${sessionStatus.remainingText} left) — click to toggle Sessions overlay`}
+          className={`hidden md:inline-flex items-center gap-1.5 px-2 h-6 mr-1 rounded-full border text-[11px] font-medium tabular-nums transition-colors whitespace-nowrap ${
+            sessionsOverlayActive
+              ? 'bg-[#2962FF]/15 border-[#2962FF]/50 text-[#F2F2F2]'
+              : 'bg-[#1E1E1E] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+          }`}
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: sessionStatus.color }}
+          />
+          <span>{sessionStatus.shortLabel}</span>
+          <span className="text-[#9598A1]">{sessionStatus.remainingText}</span>
+        </button>
+      )}
+
       <button
         type="button"
         onClick={onOpenSettings}
@@ -117,6 +151,35 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
       >
         auto
       </button>
+
+      <button
+        type="button"
+        onClick={onResetView}
+        title="Reset chart view (Shift+R)"
+        aria-label="Reset Chart View"
+        className="hidden sm:inline-flex w-7 h-7 rounded hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#F2F2F2] items-center justify-center shrink-0 transition-colors"
+      >
+        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.6} />
+      </button>
+
+      {showMaximizeBtn && onToggleMaximize && (
+        <button
+          type="button"
+          data-testid={`maximize-pane-btn-${paneId}`}
+          onClick={onToggleMaximize}
+          title={isMaximized ? 'Restore split layout (Shift+F)' : 'Maximize this pane (Shift+F)'}
+          aria-label={isMaximized ? 'Restore Pane' : 'Maximize Pane'}
+          className={`w-7 h-7 rounded hover:bg-[#2E2E2E] flex items-center justify-center shrink-0 transition-colors ${
+            isMaximized ? 'text-[#2962FF]' : 'text-[#9598A1] hover:text-[#F2F2F2]'
+          }`}
+        >
+          {isMaximized ? (
+            <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+          ) : (
+            <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+          )}
+        </button>
+      )}
     </div>
   </div>
 );

@@ -555,12 +555,21 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
     });
 
     const dbBytes = db && fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+    const latestQuotes: Partial<Record<SymbolId, { price: number; prevClose: number; time: number }>> = {};
+    for (const tick of liveFeed.getAllLatestTicks()) {
+      latestQuotes[tick.symbol] = {
+        price: tick.price,
+        prevClose: tick.prevClose,
+        time: tick.candle.time,
+      };
+    }
     res.json({
       dbExists: Boolean(db),
       dbBytes,
       datasets,
       catalog,
       syncRunning: syncState.running,
+      latestQuotes,
     });
   });
 
@@ -727,8 +736,13 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         }
       }
 
-      if (isHistoricalReplay && hasSqlite && ds?.max_ts != null && asOfParam < ds.max_ts) {
-        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      if (isHistoricalReplay && asOfParam < nowSec - 120) {
+        res.setHeader(
+          'Cache-Control',
+          hasSqlite && ds?.max_ts != null && asOfParam < ds.max_ts
+            ? 'public, max-age=86400, immutable'
+            : 'public, max-age=600'
+        );
       } else {
         res.setHeader('Cache-Control', 'no-cache');
       }
@@ -803,8 +817,13 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         candles = live.filter((c) => c.time >= fromParam && c.time <= toParam);
       }
 
-      if (ds?.max_ts != null && toParam < ds.max_ts) {
-        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      if (toParam < Math.floor(Date.now() / 1000) - 120) {
+        res.setHeader(
+          'Cache-Control',
+          ds?.max_ts != null && toParam < ds.max_ts
+            ? 'public, max-age=86400, immutable'
+            : 'public, max-age=600'
+        );
       } else {
         res.setHeader('Cache-Control', 'no-cache');
       }
@@ -929,8 +948,13 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         }
       }
 
-      if (ds?.max_ts != null && toParam < ds.max_ts) {
-        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      if (toParam < Math.floor(Date.now() / 1000) - 120) {
+        res.setHeader(
+          'Cache-Control',
+          ds?.max_ts != null && toParam < ds.max_ts
+            ? 'public, max-age=86400, immutable'
+            : 'public, max-age=600'
+        );
       } else {
         res.setHeader('Cache-Control', 'no-cache');
       }

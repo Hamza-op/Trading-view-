@@ -1,6 +1,7 @@
 import {
   Candle,
   ChartSettings,
+  ChartTemplate,
   ChartType,
   ChecklistItem,
   ClosedTrade,
@@ -363,6 +364,8 @@ export interface PersistedSession {
 
 export interface PersistedPreferences {
   chartSettings?: ChartSettings;
+  chartTemplates?: ChartTemplate[];
+  defaultChartTemplateId?: string | null;
   favoriteTimeframes?: Timeframe[];
   favoriteChartTypes?: ChartType[];
   favoriteTools?: DrawingToolId[];

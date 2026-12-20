@@ -1,6 +1,7 @@
 import type {
   ChartPaneState,
   ChartSettings,
+  ChartTemplate,
   ChartType,
   ChecklistItem,
   ClosedTrade,
@@ -74,6 +75,8 @@ export interface LocalCoreBackup {
   savedRuns?: SavedRun[];
   replayedWindows?: ReplayedWindow[];
   chartSettings?: ChartSettings;
+  chartTemplates?: ChartTemplate[];
+  defaultChartTemplateId?: string | null;
   favoriteTimeframes?: Timeframe[];
   favoriteChartTypes?: ChartType[];
   favoriteTools?: DrawingToolId[];

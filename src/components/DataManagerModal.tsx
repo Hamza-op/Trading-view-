@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Database,
   FileSpreadsheet,
-  FlaskConical,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -54,11 +53,9 @@ export const DataManagerModal: React.FC = () => {
   const serverDatasets = useTradingStore((s) => s.serverDatasets);
   const serverCatalog = useTradingStore((s) => s.serverCatalog);
   const customDatasets = useTradingStore((s) => s.customDatasets);
-  const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
   const datasetsLoading = useTradingStore((s) => s.datasetsLoading);
   const datasetsError = useTradingStore((s) => s.datasetsError);
   const refreshServerDatasets = useTradingStore((s) => s.refreshServerDatasets);
-  const setDemoModeEnabled = useTradingStore((s) => s.setDemoModeEnabled);
   const showToast = useTradingStore((s) => s.showToast);
 
   const [syncRunning, setSyncRunning] = useState(false);
@@ -306,8 +303,8 @@ export const DataManagerModal: React.FC = () => {
                 <code className="px-1.5 py-0.5 rounded bg-[#1E1E1E] text-[#4FD1C5] font-mono">
                   npm run data:sync
                 </code>
-                ) to download 3 years of free real 1-minute history from Binance (BTCUSDT) and
-                Dukascopy (XAUUSD, EURUSD, USDJPY, USTEC, DE30 — bid prices). Unsynced symbols never
+                ) to download 3 years of free real 1-minute history from Binance (BTCUSDT Spot) and
+                Dukascopy (XAUUSD, EURUSD, USDJPY, USTEC, DE30 — MID = (Bid+Ask)/2). Unsynced symbols never
                 silently fabricate data.
               </p>
             </div>
@@ -522,22 +519,9 @@ export const DataManagerModal: React.FC = () => {
               <FileSpreadsheet className="w-3.5 h-3.5 text-[#7CA8FF]" />
               Import CSV…
             </button>
-            <button
-              type="button"
-              data-testid="toggle-demo-mode-btn"
-              onClick={() => setDemoModeEnabled(!demoModeEnabled)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium border transition-colors ${
-                demoModeEnabled
-                  ? 'bg-[#FBC02D]/15 border-[#FBC02D]/50 text-[#FBC02D]'
-                  : 'bg-[#1E1E1E] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
-              }`}
-            >
-              <FlaskConical className="w-3.5 h-3.5" />
-              {demoModeEnabled ? 'Disable demo mode' : 'Use demo data'}
-            </button>
           </div>
           <div className="text-[11px] text-[#9598A1]">
-            {datasetsLoading ? 'Refreshing…' : 'Prices: Binance Spot USDT · Dukascopy Bid'}
+            {datasetsLoading ? 'Refreshing…' : 'Prices: Binance Spot USDT · Dukascopy MID (Bid+Ask)/2'}
           </div>
         </div>
       </div>

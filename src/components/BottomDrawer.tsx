@@ -16,9 +16,9 @@ import {
   Trash2,
   TrendingUp,
 } from 'lucide-react';
-import { ClosedTrade, DataProvenance, SavedRun } from '../data/types';
+import { Candle, ClosedTrade, DataProvenance, SavedRun } from '../data/types';
 import { INSTRUMENTS, formatPrice } from '../data/instruments';
-import { getChartCandles } from '../data/historicalGenerator';
+import { getImportedChartCandles } from '../data/realDatasetHelpers';
 import { fetchChartCandlesWindow, getSymbolProvenance } from '../data/marketClient';
 import { persistence } from '../data/db';
 import { formatTimestampInTz } from '../chart/transforms';
@@ -228,13 +228,13 @@ export const BottomDrawer: React.FC = () => {
   );
 
   const loadCandlesForStrategy = async (): Promise<{
-    candles: ReturnType<typeof getChartCandles>;
+    candles: Candle[];
     provenance: DataProvenance;
   } | null> => {
-    const prov = getSymbolProvenance(activePane.symbol, customDatasets, demoModeEnabled);
+    const prov = getSymbolProvenance(activePane.symbol, customDatasets);
     if (prov === 'none') {
       setStrategyError(
-        `No data loaded for ${INSTRUMENTS[activePane.symbol].ticker}. Sync real data in Data Manager or enable Demo Mode.`
+        `No real market data loaded for ${INSTRUMENTS[activePane.symbol].ticker}. Sync real data in Data Manager or import a CSV.`
       );
       return null;
     }
@@ -247,7 +247,7 @@ export const BottomDrawer: React.FC = () => {
       });
       return { candles: res.candles, provenance: 'real' };
     }
-    const candles = getChartCandles(
+    const candles = getImportedChartCandles(
       activePane.symbol,
       activePane.timeframe,
       replayActive ? replayTimestamp : null,

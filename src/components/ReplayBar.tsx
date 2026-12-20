@@ -7,15 +7,17 @@ import {
   MoreHorizontal,
   Pause,
   Play,
+  Rewind,
   RotateCcw,
   Scissors,
   Shuffle,
+  SkipBack,
   SkipForward,
   X,
 } from 'lucide-react';
 import { ReplayStepSize } from '../data/types';
 import { formatTimestampInTz } from '../chart/transforms';
-import { getDatasetTimeBounds } from '../data/historicalGenerator';
+import { getDatasetTimeBounds } from '../data/realDatasetHelpers';
 import { useTradingStore } from '../store/useTradingStore';
 
 const SPEEDS = [0.5, 1, 2, 5, 10, 25];
@@ -53,6 +55,7 @@ export const ReplayBar: React.FC = () => {
   const replaySpeed = useTradingStore((s) => s.replaySpeed);
   const replayStepSize = useTradingStore((s) => s.replayStepSize);
   const replayTimestamp = useTradingStore((s) => s.replayTimestamp);
+  const replayStartTs = useTradingStore((s) => s.replayStartTs);
   const replayBarCount = useTradingStore((s) => s.replayBarCount);
   const blindMode = useTradingStore((s) => s.blindMode);
   const blindRevealed = useTradingStore((s) => s.blindRevealed);
@@ -76,6 +79,8 @@ export const ReplayBar: React.FC = () => {
   const toggleBlindMode = useTradingStore((s) => s.toggleBlindMode);
   const revealBlindSession = useTradingStore((s) => s.revealBlindSession);
   const stepReplayForward = useTradingStore((s) => s.stepReplayForward);
+  const stepReplayBackward = useTradingStore((s) => s.stepReplayBackward);
+  const restartReplayToStart = useTradingStore((s) => s.restartReplayToStart);
   const jumpReplayToNextSession = useTradingStore((s) => s.jumpReplayToNextSession);
   const jumpReplayToRandomDate = useTradingStore((s) => s.jumpReplayToRandomDate);
   const startReplayAtTimestamp = useTradingStore((s) => s.startReplayAtTimestamp);
@@ -305,6 +310,30 @@ export const ReplayBar: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              void stepReplayBackward(5);
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2E2E2E] text-[#DBDBDB] text-left"
+          >
+            <Rewind className="w-4 h-4 text-[#7CA8FF]" />
+            <span>Rewind 5 Bars</span>
+          </button>
+          {replayStartTs != null && replayTimestamp != null && replayTimestamp > replayStartTs && (
+            <button
+              type="button"
+              onClick={() => {
+                void restartReplayToStart();
+                setMobileMenuOpen(false);
+              }}
+              className="flex items-center gap-2 px-2.5 min-h-[40px] rounded hover:bg-[#2E2E2E] text-[#DBDBDB] text-left"
+            >
+              <RotateCcw className="w-4 h-4 text-[#7CA8FF]" />
+              <span>Back to Replay Start</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
               void jumpReplayToNextSession();
               setMobileMenuOpen(false);
             }}
@@ -382,7 +411,33 @@ export const ReplayBar: React.FC = () => {
 
         <div className="hidden sm:block w-px h-5 bg-[#2E2E2E] mx-0.5 shrink-0" />
 
-        {/* Play / Pause (Forward-only: NO Step Backward!) */}
+        {/* Back to Replay Start (visible once played/stepped past starting bar) */}
+        {replayStartTs != null && replayTimestamp != null && replayTimestamp > replayStartTs && (
+          <button
+            type="button"
+            data-testid="replay-restart-start-btn"
+            onClick={() => void restartReplayToStart()}
+            title="Rewind back to original replay start bar"
+            aria-label="Back to Replay Start"
+            className="hidden sm:inline-flex w-8 h-8 rounded hover:bg-[#2E2E2E] text-[#7CA8FF] hover:text-white items-center justify-center shrink-0 transition-colors"
+          >
+            <Rewind className="w-4 h-4" strokeWidth={1.6} />
+          </button>
+        )}
+
+        {/* Step Back / Rewind (Shift+Click = -5 bars) */}
+        <button
+          type="button"
+          data-testid="replay-step-back-btn"
+          onClick={(e) => void stepReplayBackward(e.shiftKey ? 5 : 1)}
+          title="Step Back 1 bar (Left Arrow · Shift+Click = -5 bars)"
+          aria-label="Step Back"
+          className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded hover:bg-[#2E2E2E] text-[#DBDBDB] flex items-center justify-center shrink-0"
+        >
+          <SkipBack className="w-4 h-4" strokeWidth={1.6} />
+        </button>
+
+        {/* Play / Pause */}
         <button
           type="button"
           data-testid="replay-play-btn"

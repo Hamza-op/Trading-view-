@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import {
-  DATASET_END_TIME,
-  DATASET_START_TIME,
   aggregateCandlesNoLookAhead,
-  getBase1mCandles,
-  getChartCandles,
   getDatasetTimeBounds,
-  getReplayExecutionBars,
-} from './historicalGenerator';
+} from './realDatasetHelpers';
+import {
+  aggregateTestCandles,
+  makeTest1mSeries,
+  makeTestCandles,
+} from './testFixtures';
 import { calculatePositionSize, invertCandles, priceToPips } from './instruments';
 import { parseHistoricalData } from './csvParser';
 import { Candle, Timeframe } from './types';
@@ -36,11 +36,11 @@ test('strict no look-ahead MTF aggregator never leaks future highs, lows, or clo
 });
 
 test('switching from 5m to 4H mid-replay preserves exact close at replayTimestamp', () => {
-  const base1m = getBase1mCandles('OANDA:XAUUSD');
+  const base1m = makeTest1mSeries('OANDA:XAUUSD', 6000);
   const midCandle = base1m[Math.floor(base1m.length * 0.6)];
-  const c5m = getChartCandles('OANDA:XAUUSD', '5m', midCandle.time);
-  const c4h = getChartCandles('OANDA:XAUUSD', '4H', midCandle.time);
-  const c1d = getChartCandles('OANDA:XAUUSD', '1D', midCandle.time);
+  const c5m = aggregateTestCandles(base1m, '5m', midCandle.time);
+  const c4h = aggregateTestCandles(base1m, '4H', midCandle.time);
+  const c1d = aggregateTestCandles(base1m, '1D', midCandle.time);
 
   assert.equal(c5m[c5m.length - 1].close, midCandle.close);
   assert.equal(c4h[c4h.length - 1].close, midCandle.close);
@@ -104,22 +104,24 @@ test('historical CSV/JSON parser handles TradingView CSV, MT4 CSV, and OANDA JSO
   assert.equal(r3.candles[0].close, 152.25);
 });
 
-test('synthetic demo generator supports all 10 timeframes (incl. 30m) with zero-look-ahead consistency', () => {
-  const bounds = getDatasetTimeBounds('OANDA:XAUUSD');
-  assert.equal(bounds.maxTime - bounds.minTime, 3 * 365 * 86400, 'Span must cover exact 3 full years (1,095 days)');
+test('all 10 timeframes (incl. 30m) maintain zero-look-ahead close consistency', () => {
+  const startSec = 1735689600;
+  const base1m = makeTest1mSeries('OANDA:XAUUSD', 50 * 1440, startSec);
+  const bounds = getDatasetTimeBounds('OANDA:XAUUSD', base1m);
+  assert.equal(bounds.maxTime - bounds.minTime, (50 * 1440 - 1) * 60);
 
-  const ts25y = DATASET_END_TIME - Math.floor(2.5 * 365 * 86400);
+  const tsMid = base1m[Math.floor(base1m.length * 0.75)].time;
   const allTfs: Timeframe[] = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W', '1M'];
   const closes = new Map<string, number>();
 
   for (const tf of allTfs) {
-    const candles = getChartCandles('OANDA:XAUUSD', tf, ts25y);
-    assert.ok(candles.length >= 6, `${tf} should return populated history at -2.5Y`);
+    const candles = aggregateTestCandles(base1m, tf, tsMid);
+    assert.ok(candles.length >= 2, `${tf} should return populated history`);
     for (let i = 1; i < candles.length; i++) {
       assert.ok(candles[i].time > candles[i - 1].time, `${tf} timestamps must be strictly increasing`);
     }
     const last = candles[candles.length - 1];
-    assert.ok(last.time <= ts25y, `${tf} last bar time must not exceed replayTimestamp`);
+    assert.ok(last.time <= tsMid, `${tf} last bar time must not exceed replayTimestamp`);
     closes.set(tf, last.close);
   }
 
@@ -127,10 +129,6 @@ test('synthetic demo generator supports all 10 timeframes (incl. 30m) with zero-
   for (const tf of allTfs) {
     assert.equal(closes.get(tf), expectedClose, `${tf} close must match 1m close at replayTimestamp`);
   }
-
-  const execBars = getReplayExecutionBars('OANDA:XAUUSD', ts25y, ts25y + 900);
-  assert.equal(execBars.length, 15);
-  assert.ok(DATASET_END_TIME > DATASET_START_TIME);
 });
 
 test('Acceptance Tests 5 & 6: real SQLite market.db aggregation has zero look-ahead and exact UTC parity with aggregateCandlesNoLookAhead', () => {
@@ -220,7 +218,7 @@ test('Acceptance Tests 5 & 6: real SQLite market.db aggregation has zero look-ah
 
 test('lossless Float64Array packing round-trip', async () => {
   const { packCandles, unpackCandles } = await import('./db');
-  const sample = getChartCandles('EURUSD', '15m').slice(0, 200);
+  const sample = makeTestCandles('EURUSD', '15m', 200);
   const packed = packCandles(sample);
   assert.equal(packed.byteLength, sample.length * 6 * 8);
   const unpacked = unpackCandles(packed);

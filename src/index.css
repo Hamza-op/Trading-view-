@@ -104,6 +104,13 @@
   display: none;
 }
 
+/* GPU-promoted chart viewport & overlay layers for silky 60-120fps pan/zoom/crosshair */
+.chart-gpu-layer {
+  contain: layout style;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
 /* TradingView toolbar button & menu primitives — inside @layer components so Tailwind responsive utilities (.hidden, .sm:inline-flex) ALWAYS win! */
 @layer components {
   .tv-btn {

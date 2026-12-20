@@ -1,5 +1,5 @@
 import { Candle, MarketTick, SymbolId, Timeframe } from './types';
-import { getChartCandles } from './historicalGenerator';
+import { getImportedChartCandles } from './realDatasetHelpers';
 
 export type FeedProviderId = 'builtin' | 'oanda' | 'binance' | 'twelvedata' | 'polygon' | 'yahoo';
 
@@ -68,7 +68,7 @@ export class BuiltInDataFeedAdapter implements DataFeedAdapter {
     replayTimestamp?: number | null,
     customCandles?: Candle[]
   ): Promise<Candle[]> {
-    return getChartCandles(symbol, timeframe, replayTimestamp, customCandles);
+    return getImportedChartCandles(symbol, timeframe, replayTimestamp, customCandles);
   }
 }
 

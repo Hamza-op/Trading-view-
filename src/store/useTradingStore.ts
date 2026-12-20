@@ -4,6 +4,7 @@ import {
   Candle,
   ChartPaneState,
   ChartSettings,
+  ChartTemplate,
   ChartType,
   ChecklistItem,
   ClosedTrade,
@@ -41,14 +42,11 @@ import {
   getTradingSession,
 } from '../data/instruments';
 import {
-  DATASET_END_TIME,
-  getBase1mCandles,
-  getChartCandles,
   getDatasetTimeBounds,
-  getReplayExecutionBars,
-  historicalDataGenerator,
+  getImportedChartCandles,
+  getImportedReplayExecutionBars,
   snapTimestampToAvailableData,
-} from '../data/historicalGenerator';
+} from '../data/realDatasetHelpers';
 import {
   clearMarketClientCaches,
   fetchExecBarsBuffered,
@@ -58,6 +56,7 @@ import {
   getLatestRealQuote,
   getRegisteredDataset,
   getSymbolProvenance,
+  isStaticHostingMode,
   prefetchExecDaysAhead,
 } from '../data/marketClient';
 import type { LiveTickMessage } from '../data/liveFeedClient';
@@ -89,7 +88,7 @@ import {
   processBarForBroker,
 } from '../backtest/broker';
 import { computePerformanceAnalytics } from '../backtest/analytics';
-import { BUILT_IN_STRATEGIES } from '../backtest/strategyRunner';
+import { BUILT_IN_STRATEGIES } from '../backtest/strategyCatalog';
 
 export interface CrosshairData {
   time: number | null;
@@ -121,7 +120,7 @@ const DEFAULT_CHECKLIST_ITEMS: ChecklistItem[] = [
   { id: 'chk_session', label: 'Within active session & risk cap' },
 ];
 
-const DEFAULT_CHART_SETTINGS: ChartSettings = {
+export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   bullColor: '#089981',
   bearColor: '#F23645',
   wickBullColor: '#089981',
@@ -304,10 +303,12 @@ export interface TradingState {
   crosshair: CrosshairData;
   syncedTimeRange: { from: number; to: number; sourcePaneId: string } | null;
 
-  // Favorite Timeframes, Chart Types & Chart Settings
+  // Favorite Timeframes, Chart Types, Chart Settings & Templates
   favoriteTimeframes: Timeframe[];
   favoriteChartTypes: ChartType[];
   chartSettings: ChartSettings;
+  chartTemplates: ChartTemplate[];
+  defaultChartTemplateId: string | null;
 
   // Indicators
   indicators: IndicatorInstance[];
@@ -387,6 +388,8 @@ export interface TradingState {
     | 'shortcuts';
   confirmDialog: ConfirmDialogRequest | null;
   toastMessage: string | null;
+  maximizedPaneId: string | null;
+  resetChartSeq: number;
 
   // Actions
   hydrateFromIndexedDB: () => Promise<void>;
@@ -414,6 +417,12 @@ export interface TradingState {
   toggleFavoriteTimeframe: (tf: Timeframe) => void;
   toggleFavoriteChartType: (ct: ChartType) => void;
   updateChartSettings: (partial: Partial<ChartSettings>) => void;
+  saveChartTemplate: (name: string, options?: { setAsDefault?: boolean }) => ChartTemplate;
+  applyChartTemplate: (templateId: string) => void;
+  setDefaultChartTemplate: (templateId: string | null) => void;
+  deleteChartTemplate: (templateId: string) => void;
+  resetChartSettingsToDefault: () => void;
+  resetChartSettingsToOriginal: () => void;
 
   // Indicators
   addIndicator: (type: IndicatorType) => void;
@@ -472,6 +481,8 @@ export interface TradingState {
     options?: { alignToCandleEnd?: boolean; contextHours?: number }
   ) => Promise<void>;
   stepReplayForward: () => Promise<void>;
+  stepReplayBackward: (bars?: number) => Promise<void>;
+  restartReplayToStart: () => Promise<void>;
   jumpReplayToNextSession: () => Promise<void>;
   jumpReplayToRandomDate: (blind?: boolean) => Promise<void>;
   saveRunAndReset: (customName?: string) => void;
@@ -555,6 +566,8 @@ export interface TradingState {
   requestConfirm: (dialog: ConfirmDialogRequest) => void;
   closeConfirm: () => void;
   showToast: (msg: string) => void;
+  toggleMaximizePane: (paneId: string) => void;
+  triggerResetChart: () => void;
 }
 
 function getLatestPriceForSymbol(
@@ -577,7 +590,7 @@ function getLatestPriceForSymbol(
   const custom = state.customDatasets[symbol];
   if (custom && custom.length > 0) {
     if (state.replayActive && state.replayTimestamp != null) {
-      const candles = getChartCandles(symbol, '1m', state.replayTimestamp, custom);
+      const candles = getImportedChartCandles(symbol, '1m', state.replayTimestamp, custom);
       if (candles.length > 0) {
         const last = candles[candles.length - 1];
         return { price: last.close, time: last.time };
@@ -587,22 +600,9 @@ function getLatestPriceForSymbol(
     return { price: last.close, time: last.time };
   }
 
-  if (state.demoModeEnabled) {
-    if (state.replayActive && state.replayTimestamp != null) {
-      const candles = getChartCandles(symbol, '1m', state.replayTimestamp);
-      if (candles.length > 0) {
-        const last = candles[candles.length - 1];
-        return { price: last.close, time: last.time };
-      }
-    }
-    const candles = getBase1mCandles(symbol);
-    const last = candles[candles.length - 1];
-    if (last) return { price: last.close, time: last.time };
-  }
-
   return {
     price: INSTRUMENTS[symbol].basePrice,
-    time: state.replayTimestamp ?? DATASET_END_TIME,
+    time: state.replayTimestamp ?? Math.floor(Date.now() / 1000),
   };
 }
 
@@ -644,6 +644,8 @@ function persistBrokerState(state: TradingState) {
 function persistPrefs(state: TradingState) {
   void persistence.savePreferences({
     chartSettings: state.chartSettings,
+    chartTemplates: state.chartTemplates,
+    defaultChartTemplateId: state.defaultChartTemplateId,
     favoriteTimeframes: state.favoriteTimeframes,
     favoriteChartTypes: state.favoriteChartTypes,
     favoriteTools: state.favoriteTools,
@@ -691,7 +693,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   serverDbBytes: 0,
   serverDatasets: {},
   serverCatalog: [],
-  demoModeEnabled: INITIAL_LOCAL_WORKSPACE?.demoModeEnabled ?? false,
+  demoModeEnabled: false,
   activePrices: {},
   customDatasets: {},
 
@@ -715,6 +717,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   chartSettings: INITIAL_LOCAL_BACKUP?.chartSettings
     ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(INITIAL_LOCAL_BACKUP.chartSettings) }
     : DEFAULT_CHART_SETTINGS,
+  chartTemplates: INITIAL_LOCAL_BACKUP?.chartTemplates ?? [],
+  defaultChartTemplateId: INITIAL_LOCAL_BACKUP?.defaultChartTemplateId ?? null,
 
   indicators: INITIAL_LOCAL_BACKUP?.indicators
     ? filterValidIndicators(INITIAL_LOCAL_BACKUP.indicators)
@@ -787,6 +791,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   activeModal: null,
   confirmDialog: null,
   toastMessage: null,
+  maximizedPaneId: null,
+  resetChartSeq: 0,
 
   getProvenance: (symbol) => {
     const state = get();
@@ -796,6 +802,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   hydrateFromIndexedDB: async () => {
     // Request browser persistent storage so saved data stays until user clears site data
     void requestPersistentBrowserStorage();
+    // Kick off real server dataset metadata fetch immediately in parallel with IndexedDB load
+    // so the chart never waits on a serial IndexedDB -> /api/datasets -> /api/candles waterfall.
+    const datasetsTask = get().refreshServerDatasets({ selectFirstReal: true });
     try {
       const [drawings, templates, session, strategies, prefs, runs, replayedWindows, idbWorkspace] =
         await Promise.all([
@@ -883,6 +892,14 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           chartSettings: prefs?.chartSettings && !preferLocalBackup
             ? { ...state.chartSettings, ...normalizeChartSettings(prefs.chartSettings) }
             : state.chartSettings,
+          chartTemplates:
+            !preferLocalBackup && Array.isArray(prefs?.chartTemplates)
+              ? prefs.chartTemplates
+              : state.chartTemplates,
+          defaultChartTemplateId:
+            !preferLocalBackup && prefs?.defaultChartTemplateId !== undefined
+              ? prefs.defaultChartTemplateId
+              : state.defaultChartTemplateId,
           favoriteTimeframes:
             !preferLocalBackup && prefs?.favoriteTimeframes
               ? prefs.favoriteTimeframes
@@ -903,7 +920,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               : state.checklistItems,
           ...(chosenWorkspace
             ? {
-                demoModeEnabled: chosenWorkspace.demoModeEnabled,
+                demoModeEnabled: false,
                 layoutMode: chosenWorkspace.layoutMode,
                 panes: chosenWorkspace.panes.length >= 4 ? chosenWorkspace.panes : state.panes,
                 activePaneId: chosenWorkspace.activePaneId,
@@ -939,9 +956,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         };
       });
 
-      // Fetch real SQLite datasets metadata from server
-      await get().refreshServerDatasets({ selectFirstReal: true });
+      // Await parallel server datasets fetch started at the top of hydration
+      await datasetsTask;
     } catch {
+      await datasetsTask.catch(() => {});
       set({ hydrated: true, datasetsLoading: false });
     }
   },
@@ -995,6 +1013,19 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             );
           }
         }
+        let nextActivePrices = state.activePrices;
+        if (resp.latestQuotes) {
+          let updated = false;
+          for (const [sym, q] of Object.entries(resp.latestQuotes)) {
+            if (q && Number.isFinite(q.price) && !nextActivePrices[sym as SymbolId]) {
+              if (!updated) {
+                nextActivePrices = { ...nextActivePrices };
+                updated = true;
+              }
+              nextActivePrices[sym as SymbolId] = q;
+            }
+          }
+        }
         return {
           datasetsLoading: false,
           datasetsError: null,
@@ -1004,24 +1035,29 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           serverCatalog: resp.catalog,
           customDatasets,
           panes,
+          activePrices: nextActivePrices,
           marketDataRevision: state.marketDataRevision + 1,
         };
       });
 
-      // Load latest real daily quotes for watchlist symbols that exist in SQLite
-      await Promise.all(
-        realSymbols.map(async (sym) => {
-          const q = await fetchLatestQuoteForSymbol(sym);
-          if (q) {
-            set((s) => ({
-              activePrices: {
-                ...s.activePrices,
-                [sym]: q,
-              },
-            }));
-          }
-        })
-      );
+      // Only fetch per-symbol fallback quotes on static hosting (no live SSE server).
+      // On live server, SSE `/api/live/stream` pushes all 6 symbols in a single connection
+      // without saturating Chrome's 6-socket HTTP/1.1 pool or delaying initial chart candles.
+      if (isStaticHostingMode()) {
+        void Promise.all(
+          realSymbols.map(async (sym) => {
+            const q = await fetchLatestQuoteForSymbol(sym);
+            if (q) {
+              set((s) => ({
+                activePrices: {
+                  ...s.activePrices,
+                  [sym]: q,
+                },
+              }));
+            }
+          })
+        );
+      }
     } catch (err) {
       set({
         datasetsLoading: false,
@@ -1030,16 +1066,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     }
   },
 
-  setDemoModeEnabled: (enabled) => {
-    set((state) => ({
-      demoModeEnabled: enabled,
-      marketDataRevision: state.marketDataRevision + 1,
-    }));
-    get().showToast(
-      enabled
-        ? 'Demo mode enabled — synthetic data clearly badged (never mixed with real data)'
-        : 'Demo mode disabled — using real synced & imported data only'
-    );
+  setDemoModeEnabled: (_enabled) => {
+    set({ demoModeEnabled: false });
+    get().showToast('100% real market data enforced — synthetic demo mode is disabled');
   },
 
   updateActivePrice: (symbol, price, time, prevClose) =>
@@ -1371,6 +1400,108 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   updateChartSettings: (partial) => {
     set((state) => ({ chartSettings: { ...state.chartSettings, ...partial } }));
     persistPrefs(get());
+  },
+
+  saveChartTemplate: (rawName, options) => {
+    const trimmed = rawName.trim() || `Template ${get().chartTemplates.length + 1}`;
+    const state = get();
+    const existing = state.chartTemplates.find(
+      (t) => t.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    const saved: ChartTemplate = existing
+      ? {
+          ...existing,
+          name: trimmed,
+          settings: { ...state.chartSettings },
+          createdAt: Date.now(),
+        }
+      : {
+          id: `ctpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: trimmed,
+          settings: { ...state.chartSettings },
+          createdAt: Date.now(),
+        };
+
+    const nextTemplates = existing
+      ? state.chartTemplates.map((t) => (t.id === existing.id ? saved : t))
+      : [saved, ...state.chartTemplates];
+    const nextDefaultId = options?.setAsDefault ? saved.id : state.defaultChartTemplateId;
+
+    set({
+      chartTemplates: nextTemplates,
+      defaultChartTemplateId: nextDefaultId,
+    });
+    persistPrefs(get());
+    get().showToast(
+      options?.setAsDefault
+        ? `Saved "${saved.name}" as your default chart template`
+        : existing
+        ? `Updated chart template "${saved.name}"`
+        : `Saved chart template "${saved.name}"`
+    );
+    return saved;
+  },
+
+  applyChartTemplate: (templateId) => {
+    const tpl = get().chartTemplates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    set({
+      chartSettings: { ...DEFAULT_CHART_SETTINGS, ...tpl.settings },
+    });
+    persistPrefs(get());
+    get().showToast(`Applied chart template "${tpl.name}"`);
+  },
+
+  setDefaultChartTemplate: (templateId) => {
+    if (templateId === null) {
+      set({ defaultChartTemplateId: null });
+      persistPrefs(get());
+      get().showToast('Default reset to original factory template');
+      return;
+    }
+    const tpl = get().chartTemplates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    set({
+      defaultChartTemplateId: tpl.id,
+      chartSettings: { ...DEFAULT_CHART_SETTINGS, ...tpl.settings },
+    });
+    persistPrefs(get());
+    get().showToast(`"${tpl.name}" set as default chart template`);
+  },
+
+  deleteChartTemplate: (templateId) => {
+    const state = get();
+    const tpl = state.chartTemplates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    set({
+      chartTemplates: state.chartTemplates.filter((t) => t.id !== templateId),
+      defaultChartTemplateId:
+        state.defaultChartTemplateId === templateId ? null : state.defaultChartTemplateId,
+    });
+    persistPrefs(get());
+    get().showToast(`Deleted chart template "${tpl.name}"`);
+  },
+
+  resetChartSettingsToDefault: () => {
+    const state = get();
+    const defTpl = state.defaultChartTemplateId
+      ? state.chartTemplates.find((t) => t.id === state.defaultChartTemplateId)
+      : null;
+    if (defTpl) {
+      set({ chartSettings: { ...DEFAULT_CHART_SETTINGS, ...defTpl.settings } });
+      persistPrefs(get());
+      get().showToast(`Applied default template "${defTpl.name}"`);
+      return;
+    }
+    set({ chartSettings: { ...DEFAULT_CHART_SETTINGS } });
+    persistPrefs(get());
+    get().showToast('Reverted chart to original default settings');
+  },
+
+  resetChartSettingsToOriginal: () => {
+    set({ chartSettings: { ...DEFAULT_CHART_SETTINGS } });
+    persistPrefs(get());
+    get().showToast('Reverted chart to original factory template');
   },
 
   addIndicator: (type) => {
@@ -1737,7 +1868,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         prefetchExecDaysAhead(activePane.symbol, startTs, 2);
       } else {
         const custom = state.customDatasets[activePane.symbol];
-        const visible = getChartCandles(activePane.symbol, activePane.timeframe, null, custom);
+        const visible = getImportedChartCandles(activePane.symbol, activePane.timeframe, null, custom);
         const defaultIdx = Math.max(0, visible.length - 45);
         const bounds = getDatasetTimeBounds(activePane.symbol, custom);
         const rawTs = visible[defaultIdx]?.time ?? bounds.maxTime - tfSec * 45;
@@ -2009,18 +2140,18 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           }
         }
       } else {
-        activeExecBars = getReplayExecutionBars(activePane.symbol, prevTs, nextTs, custom);
-        if (activeExecBars.length === 0 && !custom && activePane.symbol !== 'BTCUSD' && nextTs < maxTime) {
-          const master = historicalDataGenerator.getMasterDaily(activePane.symbol);
-          const nextDay = master.find((d) => d.time > prevTs);
-          if (nextDay) {
+        activeExecBars = getImportedReplayExecutionBars(prevTs, nextTs, custom);
+        if (activeExecBars.length === 0 && custom && custom.length > 0 && nextTs < maxTime) {
+          const nextBar = custom.find((d) => d.time > prevTs);
+          if (nextBar) {
             nextTs = computePostGapTargetTs(
-              nextDay.time,
+              nextBar.time,
               state.replayStepSize,
               activePane.timeframe,
-              maxTime
+              maxTime,
+              activePane.symbol
             );
-            activeExecBars = getReplayExecutionBars(activePane.symbol, prevTs, nextTs, custom);
+            activeExecBars = getImportedReplayExecutionBars(prevTs, nextTs, custom);
             jumpedGap = nextTs - prevTs > stepSec * 2;
           }
         }
@@ -2057,7 +2188,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           execBars = await fetchExecBarsBuffered(sym, prevTs, nextTs);
           if (myOp !== replayOpSeq) return;
         } else {
-          execBars = getReplayExecutionBars(sym, prevTs, nextTs, fresh.customDatasets[sym]);
+          execBars = getImportedReplayExecutionBars(prevTs, nextTs, fresh.customDatasets[sym]);
         }
 
         const friction = fresh.frictions[sym];
@@ -2147,6 +2278,128 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     }
   },
 
+  stepReplayBackward: async (bars = 1) => {
+    const myOp = ++replayOpSeq;
+    const state = get();
+    if (!state.replayActive || state.replayTimestamp == null) return;
+
+    const count = Math.max(1, Math.min(100, Math.floor(bars)));
+    const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+    const custom = state.customDatasets[activePane.symbol];
+    const prov = state.getProvenance(activePane.symbol);
+    const bounds = getDatasetTimeBounds(activePane.symbol, custom);
+    const prevTs = state.replayTimestamp;
+
+    if (prevTs <= bounds.minTime) {
+      set({ replayPlaying: false });
+      state.showToast('Already at the start of available data');
+      return;
+    }
+
+    if (state.replayPlaying || state.replayPickingBar) {
+      set({ replayPlaying: false, replayPickingBar: false });
+    }
+
+    const stepTf: Timeframe =
+      state.replayStepSize === 'chart' ? activePane.timeframe : state.replayStepSize;
+    const stepSec = getStepSeconds(state.replayStepSize, activePane.timeframe);
+    const curBucketStart = getUtcBucketStart(prevTs, stepTf, activePane.symbol);
+    // Align cleanly behind the current bar, stepping back `count` full bars
+    const rawTarget = Math.max(
+      bounds.minTime,
+      Math.min(prevTs - stepSec * count, curBucketStart - stepSec * (count - 1) - 1)
+    );
+
+    let targetTs = rawTarget;
+    let snappedBar: Candle | null = null;
+
+    if (prov === 'real') {
+      const lookbackWindow = Math.max(stepSec * (count + 4), 4 * 3600);
+      const probe = await fetchExecBarsBuffered(
+        activePane.symbol,
+        Math.max(bounds.minTime, rawTarget - lookbackWindow),
+        rawTarget,
+        stepTf
+      );
+      if (myOp !== replayOpSeq) return;
+      if (probe.length > 0) {
+        snappedBar = probe[probe.length - 1];
+        targetTs = snappedBar.time;
+      } else {
+        // Handle weekend/holiday gap behind targetTs by snapping via wider fetch window
+        const wideProbe = await fetchExecBarsBuffered(
+          activePane.symbol,
+          Math.max(bounds.minTime, rawTarget - 4 * 86400),
+          rawTarget,
+          stepTf
+        );
+        if (myOp !== replayOpSeq) return;
+        if (wideProbe.length > 0) {
+          snappedBar = wideProbe[wideProbe.length - 1];
+          targetTs = snappedBar.time;
+        }
+      }
+    } else {
+      targetTs = snapTimestampToAvailableData(activePane.symbol, rawTarget, custom);
+      if (custom && custom.length > 0) {
+        let lo = 0;
+        let hi = custom.length - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1;
+          if (custom[mid].time <= targetTs) {
+            snappedBar = custom[mid];
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+      }
+    }
+
+    if (myOp !== replayOpSeq) return;
+
+    const fresh = get();
+    if (!fresh.replayActive) return;
+
+    const hasOpenOrLaterTrades =
+      fresh.positions.some((p) => p.entryTime > targetTs) ||
+      fresh.pendingOrders.some((o) => o.createdAt > targetTs);
+
+    set((s) => ({
+      replayTimestamp: targetTs,
+      replayPlaying: false,
+      replayPickingBar: false,
+      replayBarCount: Math.max(0, s.replayBarCount - count),
+      replayStepEvent: null,
+      replayJumpSeq: s.replayJumpSeq + 1,
+      activePrices: snappedBar
+        ? {
+            ...s.activePrices,
+            [activePane.symbol]: {
+              price: snappedBar.close,
+              time: snappedBar.time,
+              prevClose: s.activePrices[activePane.symbol]?.prevClose ?? snappedBar.open,
+            },
+          }
+        : s.activePrices,
+    }));
+
+    if (hasOpenOrLaterTrades) {
+      get().showToast(
+        `Rewound ${count} bar${count === 1 ? '' : 's'} — note: existing paper orders/positions were kept`
+      );
+    } else if (count > 1) {
+      get().showToast(`Rewound ${count} bars (${stepTf})`);
+    }
+  },
+
+  restartReplayToStart: async () => {
+    const state = get();
+    if (!state.replayActive || state.replayStartTs == null) return;
+    await get().startReplayAtTimestamp(state.replayStartTs, { contextHours: state.replayContextHours });
+    get().showToast('Jumped back to replay start bar');
+  },
+
   jumpReplayToNextSession: async () => {
     const myOp = ++replayOpSeq;
     const state = get();
@@ -2205,7 +2458,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const execBars =
         symProv === 'real'
           ? await fetchExecBarsBuffered(sym, prevTs, target)
-          : getReplayExecutionBars(sym, prevTs, target, fresh.customDatasets[sym]);
+          : getImportedReplayExecutionBars(prevTs, target, fresh.customDatasets[sym]);
       if (myOp !== replayOpSeq) return;
 
       const friction = fresh.frictions[sym];
@@ -2265,16 +2518,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const customSyms = Object.keys(state.customDatasets).filter(
         (k) => (state.customDatasets[k as SymbolId]?.length ?? 0) > 0
       ) as SymbolId[];
-      const pool =
-        realSyms.length > 0
-          ? realSyms
-          : customSyms.length > 0
-            ? customSyms
-            : state.demoModeEnabled
-              ? (Object.keys(INSTRUMENTS) as SymbolId[])
-              : [];
+      const pool = realSyms.length > 0 ? realSyms : customSyms;
       if (pool.length === 0) {
-        state.showToast('Sync real market data or enable Demo Mode before starting Blind Replay');
+        state.showToast('Sync real market data or import a CSV before starting Blind Replay');
         set({ activeModal: 'data_manager' });
         return;
       }
@@ -2836,6 +3082,14 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       set({ toastMessage: null });
     }, 3200);
   },
+  toggleMaximizePane: (paneId) =>
+    set((state) => ({
+      maximizedPaneId: state.maximizedPaneId === paneId ? null : paneId,
+    })),
+  triggerResetChart: () =>
+    set((state) => ({
+      resetChartSeq: state.resetChartSeq + 1,
+    })),
 }));
 
 // --- AUTOMATIC BROWSER PERSISTENCE SUBSCRIBER (LOCALSTORAGE + INDEXEDDB) ---
@@ -2862,6 +3116,8 @@ if (typeof window !== 'undefined') {
       savedRuns: state.savedRuns,
       replayedWindows: state.replayedWindows,
       chartSettings: state.chartSettings,
+      chartTemplates: state.chartTemplates,
+      defaultChartTemplateId: state.defaultChartTemplateId,
       favoriteTimeframes: state.favoriteTimeframes,
       favoriteChartTypes: state.favoriteChartTypes,
       favoriteTools: state.favoriteTools,
@@ -2870,17 +3126,26 @@ if (typeof window !== 'undefined') {
     });
   };
 
+  let workspaceLocalTimer: ReturnType<typeof setTimeout> | null = null;
+  let coreLocalTimer: ReturnType<typeof setTimeout> | null = null;
+
   useTradingStore.subscribe((state, prev) => {
     if (!state.hydrated) return;
 
     if (hasWorkspaceChanged(prev, state)) {
-      const snap = extractWorkspaceSnapshot(state);
-      saveLocalWorkspaceSnapshot(snap);
+      if (workspaceLocalTimer) clearTimeout(workspaceLocalTimer);
+      workspaceLocalTimer = setTimeout(() => {
+        workspaceLocalTimer = null;
+        const latest = useTradingStore.getState();
+        const snap = extractWorkspaceSnapshot(latest);
+        saveLocalWorkspaceSnapshot(snap);
+      }, 180);
       if (workspaceIdbTimer) clearTimeout(workspaceIdbTimer);
       workspaceIdbTimer = setTimeout(() => {
         workspaceIdbTimer = null;
-        void persistence.saveWorkspace(snap);
-      }, 150);
+        const latest = useTradingStore.getState();
+        void persistence.saveWorkspace(extractWorkspaceSnapshot(latest));
+      }, 250);
     }
 
     const coreChanged =
@@ -2895,6 +3160,8 @@ if (typeof window !== 'undefined') {
       prev.savedRuns !== state.savedRuns ||
       prev.replayedWindows !== state.replayedWindows ||
       prev.chartSettings !== state.chartSettings ||
+      prev.chartTemplates !== state.chartTemplates ||
+      prev.defaultChartTemplateId !== state.defaultChartTemplateId ||
       prev.favoriteTimeframes !== state.favoriteTimeframes ||
       prev.favoriteChartTypes !== state.favoriteChartTypes ||
       prev.favoriteTools !== state.favoriteTools ||
@@ -2902,25 +3169,32 @@ if (typeof window !== 'undefined') {
       prev.checklistItems !== state.checklistItems;
 
     if (coreChanged) {
-      const cleaned = stripInlineScreenshotsForPersistence(state.positions, state.closedTrades);
-      saveLocalCoreBackup({
-        activeSessionId: state.activeSessionId,
-        drawings: state.drawings,
-        drawingTemplates: state.drawingTemplates,
-        startingBalance: state.startingBalance,
-        balance: state.balance,
-        positions: cleaned.positions,
-        pendingOrders: state.pendingOrders,
-        closedTrades: cleaned.closedTrades,
-        savedRuns: state.savedRuns,
-        replayedWindows: state.replayedWindows,
-        chartSettings: state.chartSettings,
-        favoriteTimeframes: state.favoriteTimeframes,
-        favoriteChartTypes: state.favoriteChartTypes,
-        favoriteTools: state.favoriteTools,
-        indicators: state.indicators,
-        checklistItems: state.checklistItems,
-      });
+      if (coreLocalTimer) clearTimeout(coreLocalTimer);
+      coreLocalTimer = setTimeout(() => {
+        coreLocalTimer = null;
+        const latest = useTradingStore.getState();
+        const cleaned = stripInlineScreenshotsForPersistence(latest.positions, latest.closedTrades);
+        saveLocalCoreBackup({
+          activeSessionId: latest.activeSessionId,
+          drawings: latest.drawings,
+          drawingTemplates: latest.drawingTemplates,
+          startingBalance: latest.startingBalance,
+          balance: latest.balance,
+          positions: cleaned.positions,
+          pendingOrders: latest.pendingOrders,
+          closedTrades: cleaned.closedTrades,
+          savedRuns: latest.savedRuns,
+          replayedWindows: latest.replayedWindows,
+          chartSettings: latest.chartSettings,
+          chartTemplates: latest.chartTemplates,
+          defaultChartTemplateId: latest.defaultChartTemplateId,
+          favoriteTimeframes: latest.favoriteTimeframes,
+          favoriteChartTypes: latest.favoriteChartTypes,
+          favoriteTools: latest.favoriteTools,
+          indicators: latest.indicators,
+          checklistItems: latest.checklistItems,
+        });
+      }, 180);
     }
   });
 

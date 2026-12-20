@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getChartCandles } from '../data/historicalGenerator';
+import { makeTestCandles } from '../data/testFixtures';
 import { getTradingSession } from '../data/instruments';
 import { calcMarketStructure, calcRSI } from '../indicators/calculations';
 import {
@@ -200,7 +200,7 @@ test('Acceptance Test 12: DST-aware getTradingSession shifts London & NY accurat
 });
 
 test('all 12 built-in automated strategies (incl. Turtle Trend, W Strategy, MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
-  const candles = getChartCandles('OANDA:XAUUSD', '15m');
+  const candles = makeTestCandles('OANDA:XAUUSD', '15m', 800);
   assert.ok(candles.length >= 200);
   assert.equal(BUILT_IN_STRATEGIES.length, 12);
 
@@ -225,7 +225,7 @@ test('all 12 built-in automated strategies (incl. Turtle Trend, W Strategy, MSNR
 });
 
 test('indicators, FRVP, Anchored VWAP, Heikin Ashi, and Renko produce valid finite data', () => {
-  const candles = getChartCandles('BTCUSD', '15m');
+  const candles = makeTestCandles('BTCUSD', '15m', 800);
   const { rsi } = calcRSI(candles, 14, 14);
   assert.ok(rsi.length > 50);
   assert.ok(rsi.every((r) => r.value >= 0 && r.value <= 100));
@@ -411,12 +411,12 @@ test('Wick Strategy detects bullish/bearish rejection wicks, computes 50% CE, an
 });
 
 test('MTF Liquidity extracts all-timeframe BSL/SSL without look-ahead and tracks sweeps', () => {
-  const chartCandles = getChartCandles('OANDA:XAUUSD', '15m', null);
+  const chartCandles = makeTestCandles('OANDA:XAUUSD', '15m', 600);
   const lastTs = chartCandles[chartCandles.length - 1].time;
-  const h1 = getChartCandles('OANDA:XAUUSD', '1H', lastTs);
-  const h4 = getChartCandles('OANDA:XAUUSD', '4H', lastTs);
-  const d1 = getChartCandles('OANDA:XAUUSD', '1D', lastTs);
-  const w1 = getChartCandles('OANDA:XAUUSD', '1W', lastTs);
+  const h1 = makeTestCandles('OANDA:XAUUSD', '1H', 200, lastTs - 200 * 3600);
+  const h4 = makeTestCandles('OANDA:XAUUSD', '4H', 100, lastTs - 100 * 14400);
+  const d1 = makeTestCandles('OANDA:XAUUSD', '1D', 60, lastTs - 60 * 86400);
+  const w1 = makeTestCandles('OANDA:XAUUSD', '1W', 30, lastTs - 30 * 604800);
 
   // Inject a future candle beyond lastTs to prove zero look-ahead clamping
   const futureDaily: Candle[] = [
@@ -515,8 +515,8 @@ test('Indicator catalog contains only >=50% working-avg indicators plus utilitie
   assert.ok((wCat!.winRatePct ?? 0) >= 60, 'W Strategy PRO should achieve >=60% WR with KZ + EMA50 + Partial BE');
   assert.ok((wCat!.avgR ?? 0) > 0.5, 'W Strategy PRO must have strong positive expectancy');
 
-  // Verify W Strategy PRO engine runs cleanly with zero errors across synthetic candles
-  const wCandles = getChartCandles('BTCUSD', '1H', null);
+  // Verify W Strategy PRO engine runs cleanly with zero errors across test candles
+  const wCandles = makeTestCandles('BTCUSD', '1H', 800);
   const wRes = calcWStrategyCultTraders(wCandles, {
     timeframe: '1H',
     tpRR: 4,

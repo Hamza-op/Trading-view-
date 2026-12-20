@@ -339,6 +339,13 @@ export interface ChartSettings {
   renkoBrickSize: number; // 0 = auto ATR
 }
 
+export interface ChartTemplate {
+  id: string;
+  name: string;
+  settings: ChartSettings;
+  createdAt: number;
+}
+
 export interface ChartPaneState {
   id: string;
   symbol: SymbolId;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Candle, SymbolId, Timeframe } from '../data/types';
-import { getChartCandles } from '../data/historicalGenerator';
+import { makeTestCandles } from '../data/testFixtures';
 import { calcATR, calcDonchianChannel, calcSMA } from '../indicators/calculations';
 import { getDefaultFriction } from '../backtest/broker';
 import { computePerformanceAnalytics } from '../backtest/analytics';
@@ -94,7 +94,7 @@ test('200 SMA and 14-period Wilder ATR match analytical values', () => {
 });
 
 test('Turtle signal engine is strictly non-repainting (prefix invariance)', () => {
-  const candles = getChartCandles('OANDA:XAUUSD', '15m').slice(0, 420);
+  const candles = makeTestCandles('OANDA:XAUUSD', '15m', 420);
   const full = runTurtleSignalEngine(candles, {
     entryPeriod: 20,
     exitPeriod: 10,
@@ -215,7 +215,7 @@ test('runAutomatedStrategy emits LONG/SHORT/EXIT markers aligned to candle times
   const strat = BUILT_IN_STRATEGIES.find((s) => s.id === TURTLE_STRATEGY_ID);
   assert.ok(strat != null, 'Turtle Trend strategy must be registered in BUILT_IN_STRATEGIES');
 
-  const candles = getChartCandles('OANDA:XAUUSD', '15m');
+  const candles = makeTestCandles('OANDA:XAUUSD', '15m', 800);
   const preset = getTurtleMarketPreset('OANDA:XAUUSD');
   const { result, error } = runAutomatedStrategy({
     strategy: strat!,
@@ -252,7 +252,7 @@ test('all 6 market-calibrated presets execute cleanly across synthetic and local
 
   for (const symbol of Object.keys(TURTLE_MARKET_PRESETS) as SymbolId[]) {
     const preset = getTurtleMarketPreset(symbol);
-    const synthCandles = getChartCandles(symbol, '15m');
+    const synthCandles = makeTestCandles(symbol, '15m', 800);
     const synthRun = runAutomatedStrategy({
       strategy: strat,
       symbol,

@@ -45,7 +45,7 @@ export interface LiveTickPayload {
   /** Authoritative timeframe bars from TradingView OANDA scanner (1m/5m/15m/30m/1H/4H/1D) */
   tfCandles?: Partial<Record<Timeframe, LiveCandleBar>>;
   isFinal: boolean;
-  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo' | 'tradingview';
+  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'tradingview';
   updatedAt: number;
 }
 
@@ -122,17 +122,6 @@ const SWISSQUOTE_SPOT_MAP: Partial<Record<SymbolId, { path: string; decimals: nu
   USDJPY: { path: 'USD/JPY', decimals: 3 },
 };
 
-/**
- * Last-resort Cash/Spot fallback only if Dukascopy is temporarily unreachable.
- * NOTE: OANDA:XAUUSD is intentionally excluded — never fall back to COMEX Gold Futures (GC=F).
- */
-const YAHOO_FALLBACK_MAP: Partial<Record<SymbolId, string>> = {
-  EURUSD: 'EURUSD=X',
-  USDJPY: 'JPY=X',
-  USTEC: '^NDX',
-  DE30: '^GDAXI',
-};
-
 const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
   '1m': '1m',
   '3m': '3m',
@@ -179,35 +168,6 @@ interface CacheEntry<T> {
 
 const candleCache = new Map<string, CacheEntry<LiveCandleBar[]>>();
 const inFlightFetches = new Map<string, Promise<LiveCandleBar[]>>();
-
-function getYahooIntervalAndRange(tf: Timeframe, limit: number): {
-  interval: string;
-  range: string;
-  needsAgg: boolean;
-} {
-  switch (tf) {
-    case '1m':
-      return { interval: '1m', range: limit > 1500 ? '7d' : '5d', needsAgg: false };
-    case '3m':
-      return { interval: '1m', range: '5d', needsAgg: true };
-    case '5m':
-      return { interval: '5m', range: '1mo', needsAgg: false };
-    case '15m':
-      return { interval: '15m', range: '1mo', needsAgg: false };
-    case '30m':
-      return { interval: '30m', range: '1mo', needsAgg: false };
-    case '1H':
-      return { interval: '60m', range: '6mo', needsAgg: false };
-    case '4H':
-      return { interval: '60m', range: '6mo', needsAgg: true };
-    case '1D':
-      return { interval: '1d', range: '5y', needsAgg: false };
-    case '1W':
-      return { interval: '1wk', range: '5y', needsAgg: false };
-    case '1M':
-      return { interval: '1mo', range: '10y', needsAgg: false };
-  }
-}
 
 export function aggregateLiveBars(
   bars: LiveCandleBar[],
@@ -337,9 +297,35 @@ async function fetchSwissquoteSpotQuote(
   }
 }
 
+async function fetchDukascopyDualSide(
+  instrument: string,
+  interval: string,
+  cursorMs: number,
+  limit: number
+): Promise<{ bidBars: LiveCandleBar[]; askBars: LiveCandleBar[]; completeMid: boolean }> {
+  let [bidBars, askBars] = await Promise.all([
+    fetchDukascopySide(instrument, 'B', interval, cursorMs, limit),
+    fetchDukascopySide(instrument, 'A', interval, cursorMs, limit),
+  ]);
+  // If one side transiently returned empty while the other succeeded, retry ONLY the missing side
+  // so historical MID bars never silently degrade to single-sided Bid or Ask.
+  if (bidBars.length > 0 && askBars.length === 0) {
+    await new Promise((r) => setTimeout(r, 400));
+    askBars = await fetchDukascopySide(instrument, 'A', interval, cursorMs, limit);
+  } else if (askBars.length > 0 && bidBars.length === 0) {
+    await new Promise((r) => setTimeout(r, 400));
+    bidBars = await fetchDukascopySide(instrument, 'B', interval, cursorMs, limit);
+  }
+  return {
+    bidBars,
+    askBars,
+    completeMid: bidBars.length > 0 && askBars.length > 0,
+  };
+}
+
 const hourlyHistoryCache = new Map<
   string,
-  CacheEntry<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null }>
+  CacheEntry<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null; completeMid: boolean }>
 >();
 
 async function fetchDukascopyHourlyMidHistory(
@@ -347,13 +333,16 @@ async function fetchDukascopyHourlyMidHistory(
   instrument: string,
   decimals: number,
   cursorMs: number,
-  chunks: number
-): Promise<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null }> {
+  chunks: number,
+  firstChunkLimit = 5000
+): Promise<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null; completeMid: boolean }> {
   const bucketedHourCursor = Math.floor(cursorMs / 3600_000);
+  const reqBars = chunks > 1 ? chunks * 5000 : firstChunkLimit;
   // Check exact or larger cached chunk count for this symbol+hour cursor
-  for (let c = chunks; c <= 4; c++) {
-    const hit = hourlyHistoryCache.get(`${symbol}:${bucketedHourCursor}:${c}`);
-    if (hit && Date.now() - hit.fetchedAt < 120_000) {
+  for (const [k, hit] of hourlyHistoryCache.entries()) {
+    if (!k.startsWith(`${symbol}:${bucketedHourCursor}:`)) continue;
+    const cachedReq = Number(k.split(':')[2]);
+    if (cachedReq >= reqBars && Date.now() - hit.fetchedAt < 120_000 && hit.data.completeMid) {
       return hit.data;
     }
   }
@@ -362,12 +351,17 @@ async function fetchDukascopyHourlyMidHistory(
   const collected: LiveCandleBar[] = [];
   let latestBid: number | null = null;
   let latestAsk: number | null = null;
+  let allCompleteMid = true;
 
   for (let i = 0; i < chunks; i++) {
-    const [bidChunk, askChunk] = await Promise.all([
-      fetchDukascopySide(instrument, 'B', '1HOUR', curCursor, 5000),
-      fetchDukascopySide(instrument, 'A', '1HOUR', curCursor, 5000),
-    ]);
+    const chunkLimit = i === 0 && chunks === 1 ? firstChunkLimit : 5000;
+    const { bidBars: bidChunk, askBars: askChunk, completeMid } = await fetchDukascopyDualSide(
+      instrument,
+      '1HOUR',
+      curCursor,
+      chunkLimit
+    );
+    if (!completeMid) allCompleteMid = false;
     if (i === 0) {
       latestBid = bidChunk.length > 0 ? bidChunk[bidChunk.length - 1].close : null;
       latestAsk = askChunk.length > 0 ? askChunk[askChunk.length - 1].close : null;
@@ -377,20 +371,20 @@ async function fetchDukascopyHourlyMidHistory(
     collected.push(...midChunk);
     const earliestSec = midChunk[0].time;
     const nextCursor = earliestSec * 1000;
-    if (nextCursor >= curCursor || midChunk.length < 4000) break;
+    if (nextCursor >= curCursor || midChunk.length < Math.min(4000, chunkLimit - 50)) break;
     curCursor = nextCursor;
   }
 
   const dedup = new Map<number, LiveCandleBar>();
   for (const b of collected) dedup.set(b.time, b);
   const bars = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
-  const result = { bars, latestBid, latestAsk };
-  if (bars.length > 0) {
-    hourlyHistoryCache.set(`${symbol}:${bucketedHourCursor}:${chunks}`, {
+  const result = { bars, latestBid, latestAsk, completeMid: allCompleteMid && bars.length > 0 };
+  if (result.completeMid) {
+    hourlyHistoryCache.set(`${symbol}:${bucketedHourCursor}:${reqBars}`, {
       data: result,
       fetchedAt: Date.now(),
     });
-    if (hourlyHistoryCache.size > 32) {
+    if (hourlyHistoryCache.size > 40) {
       const oldest = hourlyHistoryCache.keys().next().value;
       if (oldest) hourlyHistoryCache.delete(oldest);
     }
@@ -403,9 +397,9 @@ async function fetchDukascopyMidCandles(
   tf: Timeframe,
   limit: number,
   options?: { afterTs?: number; asOf?: number }
-): Promise<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null }> {
+): Promise<{ bars: LiveCandleBar[]; latestBid: number | null; latestAsk: number | null; completeMid: boolean }> {
   const cfg = DUKASCOPY_SYMBOL_MAP[symbol];
-  if (!cfg) return { bars: [], latestBid: null, latestAsk: null };
+  if (!cfg) return { bars: [], latestBid: null, latestAsk: null, completeMid: false };
 
   const cursorMs =
     options?.asOf != null ? (options.asOf + 60) * 1000 : Date.now() + 60_000;
@@ -426,12 +420,21 @@ async function fetchDukascopyMidCandles(
               : 1
           : 3;
 
+    // Fetch only the required 1H history for small requests (e.g. 1D limit=4 -> 320 bars instead of 5000)
+    const firstChunkLimit =
+      chunks === 1
+        ? tf === '4H'
+          ? Math.min(5000, Math.max(300, (limit + 8) * 5))
+          : Math.min(5000, Math.max(320, (limit + 6) * 28))
+        : 5000;
+
     const hourly = await fetchDukascopyHourlyMidHistory(
       symbol,
       cfg.instrument,
       cfg.decimals,
       cursorMs,
-      chunks
+      chunks,
+      firstChunkLimit
     );
 
     let hourBars = hourly.bars;
@@ -445,10 +448,12 @@ async function fetchDukascopyMidCandles(
     if ((tf === '1W' || tf === '1M') && midBars.length < limit && hourBars.length > 0) {
       const earliestCutoff = midBars[0].time;
       const { interval } = DUKASCOPY_INTERVAL_MAP[tf];
-      const [oldBid, oldAsk] = await Promise.all([
-        fetchDukascopySide(cfg.instrument, 'B', interval, earliestCutoff * 1000, limit + 4),
-        fetchDukascopySide(cfg.instrument, 'A', interval, earliestCutoff * 1000, limit + 4),
-      ]);
+      const { bidBars: oldBid, askBars: oldAsk } = await fetchDukascopyDualSide(
+        cfg.instrument,
+        interval,
+        earliestCutoff * 1000,
+        limit + 4
+      );
       if (oldBid.length > 0 || oldAsk.length > 0) {
         const oldMid = combineBidAskToMidCandles(oldBid, oldAsk, cfg.decimals)
           .map((b) => ({ ...b, time: getUtcBucketStart(b.time, tf, symbol) }))
@@ -463,19 +468,26 @@ async function fetchDukascopyMidCandles(
     if (midBars.length > limit) {
       midBars = midBars.slice(midBars.length - limit);
     }
-    return { bars: midBars, latestBid: hourly.latestBid, latestAsk: hourly.latestAsk };
+    return {
+      bars: midBars,
+      latestBid: hourly.latestBid,
+      latestAsk: hourly.latestAsk,
+      completeMid: hourly.completeMid,
+    };
   }
 
   const { interval, needsAgg } = DUKASCOPY_INTERVAL_MAP[tf];
   const fetchLimit = needsAgg ? Math.min(4500, limit * 3 + 12) : Math.min(5000, limit + 4);
 
-  const [bidBars, askBars] = await Promise.all([
-    fetchDukascopySide(cfg.instrument, 'B', interval, cursorMs, fetchLimit),
-    fetchDukascopySide(cfg.instrument, 'A', interval, cursorMs, fetchLimit),
-  ]);
+  const { bidBars, askBars, completeMid } = await fetchDukascopyDualSide(
+    cfg.instrument,
+    interval,
+    cursorMs,
+    fetchLimit
+  );
 
   if (bidBars.length === 0 && askBars.length === 0) {
-    return { bars: [], latestBid: null, latestAsk: null };
+    return { bars: [], latestBid: null, latestAsk: null, completeMid: false };
   }
 
   let midBars = combineBidAskToMidCandles(bidBars, askBars, cfg.decimals);
@@ -495,7 +507,7 @@ async function fetchDukascopyMidCandles(
 
   const latestBid = bidBars.length > 0 ? bidBars[bidBars.length - 1].close : null;
   const latestAsk = askBars.length > 0 ? askBars[askBars.length - 1].close : null;
-  return { bars: midBars, latestBid, latestAsk };
+  return { bars: midBars, latestBid, latestAsk, completeMid };
 }
 
 interface OandaCandleResponse {
@@ -672,144 +684,27 @@ async function fetchBinanceKlines(
   return [];
 }
 
-interface YahooChartResponse {
-  chart?: {
-    result?: Array<{
-      meta?: {
-        regularMarketPrice?: number;
-        chartPreviousClose?: number;
-        previousClose?: number;
-        regularMarketTime?: number;
-      };
-      timestamp?: number[];
-      indicators?: {
-        quote?: Array<{
-          open?: Array<number | null>;
-          high?: Array<number | null>;
-          low?: Array<number | null>;
-          close?: Array<number | null>;
-          volume?: Array<number | null>;
-        }>;
-      };
-    }>;
-  };
-}
-
-async function fetchYahooCandlesFallback(
-  symbol: SymbolId,
-  tf: Timeframe,
-  limit: number
-): Promise<{ bars: LiveCandleBar[]; prevClose: number | null; marketPrice: number | null }> {
-  const ticker = YAHOO_FALLBACK_MAP[symbol];
-  if (!ticker) return { bars: [], prevClose: null, marketPrice: null };
-  const { interval, range, needsAgg } = getYahooIntervalAndRange(tf, limit);
-
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-    ticker
-  )}?interval=${interval}&range=${range}&includePrePost=true`;
-
-  try {
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return { bars: [], prevClose: null, marketPrice: null };
-    const json = (await res.json()) as YahooChartResponse;
-    const result = json.chart?.result?.[0];
-    if (!result) return { bars: [], prevClose: null, marketPrice: null };
-
-    const timestamps = result.timestamp ?? [];
-    const q = result.indicators?.quote?.[0];
-    if (!q || timestamps.length === 0) {
-      return {
-        bars: [],
-        prevClose: result.meta?.chartPreviousClose ?? result.meta?.previousClose ?? null,
-        marketPrice: result.meta?.regularMarketPrice ?? null,
-      };
-    }
-
-    const rawBars: LiveCandleBar[] = [];
-    for (let i = 0; i < timestamps.length; i++) {
-      const ts = timestamps[i];
-      const o = q.open?.[i];
-      const h = q.high?.[i];
-      const l = q.low?.[i];
-      const c = q.close?.[i];
-      const v = q.volume?.[i] ?? 0;
-      if (
-        typeof ts === 'number' &&
-        typeof o === 'number' &&
-        typeof h === 'number' &&
-        typeof l === 'number' &&
-        typeof c === 'number' &&
-        Number.isFinite(o) &&
-        Number.isFinite(h) &&
-        Number.isFinite(l) &&
-        Number.isFinite(c) &&
-        o > 0 &&
-        h > 0 &&
-        l > 0 &&
-        c > 0
-      ) {
-        rawBars.push({
-          time: Math.floor(ts),
-          open: o,
-          high: Math.max(o, h, l, c),
-          low: Math.min(o, h, l, c),
-          close: c,
-          volume: typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0,
-        });
-      }
-    }
-
-    const finalBars = needsAgg ? aggregateLiveBars(rawBars, tf, symbol) : rawBars;
-    const sliced = finalBars.length > limit ? finalBars.slice(finalBars.length - limit) : finalBars;
-    const prevClose =
-      result.meta?.previousClose ??
-      result.meta?.chartPreviousClose ??
-      (sliced.length > 1 ? sliced[sliced.length - 2].close : sliced[0]?.close ?? null);
-    const marketPrice =
-      result.meta?.regularMarketPrice ?? (sliced.length > 0 ? sliced[sliced.length - 1].close : null);
-
-    return { bars: sliced, prevClose, marketPrice };
-  } catch {
-    return { bars: [], prevClose: null, marketPrice: null };
-  }
-}
-
 /**
  * Fetches raw completed candles for a symbol/tf strictly using pure Spot / Spot-Mid feeds.
+ * Never falls back to mismatched Cash/Yahoo feeds so historical data has 0% divergence.
  */
 async function fetchRawSpotCandles(
   symbol: SymbolId,
   tf: Timeframe,
   limit: number,
   options?: { afterTs?: number; asOf?: number }
-): Promise<LiveCandleBar[]> {
+): Promise<{ bars: LiveCandleBar[]; cacheable: boolean }> {
   if (symbol === 'BTCUSD') {
-    return fetchBinanceKlines(tf, limit, options?.afterTs, options?.asOf);
+    const bars = await fetchBinanceKlines(tf, limit, options?.afterTs, options?.asOf);
+    return { bars, cacheable: bars.length > 0 };
   }
   // Prefer native OANDA v20 REST midpoint candles when OANDA_API_KEY is configured
   const oanda = await fetchOandaMidCandles(symbol, tf, limit, options);
   if (oanda && oanda.bars.length > 0) {
-    return oanda.bars;
+    return { bars: oanda.bars, cacheable: true };
   }
   const duka = await fetchDukascopyMidCandles(symbol, tf, limit, options);
-  let bars = duka.bars;
-  const isCashOnlyIndexFallback =
-    (symbol === 'USTEC' || symbol === 'DE30') &&
-    (tf === '1m' || tf === '3m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1H');
-  if (bars.length === 0 && !options?.asOf && YAHOO_FALLBACK_MAP[symbol] && !isCashOnlyIndexFallback) {
-    const fallback = await fetchYahooCandlesFallback(symbol, tf, limit);
-    bars = fallback.bars;
-    if (options?.afterTs != null) {
-      bars = bars.filter((b) => b.time >= options.afterTs!);
-    }
-  }
-  return bars;
+  return { bars: duka.bars, cacheable: duka.completeMid };
 }
 
 /**
@@ -831,21 +726,21 @@ async function fetchHistoricalBucketSubBars(
   // Intraday buckets up to 4H (max 240 1m bars): single 1m fetch covers the entire active bucket
   if (tf === '3m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1H' || tf === '4H') {
     const mins = Math.min(300, Math.max(5, Math.ceil((asOf - sessionStart) / 60) + 5));
-    return fetchRawSpotCandles(symbol, '1m', mins, { afterTs: sessionStart, asOf });
+    return (await fetchRawSpotCandles(symbol, '1m', mins, { afterTs: sessionStart, asOf })).bars;
   }
 
   // 1D bucket: completed 1H bars in [sessionStart, hourBucket - 1] + 1m bars in [hourBucket, asOf]
   if (tf === '1D') {
     const tailMins = Math.min(80, Math.max(5, Math.ceil((asOf - hourBucket) / 60) + 5));
-    const [hourlyBars, minuteTail] = await Promise.all([
+    const [hourlyRes, minuteRes] = await Promise.all([
       hourBucket > sessionStart
         ? fetchRawSpotCandles(symbol, '1H', 30, { afterTs: sessionStart, asOf: hourBucket - 60 })
-        : Promise.resolve([]),
+        : Promise.resolve({ bars: [] as LiveCandleBar[], cacheable: true }),
       fetchRawSpotCandles(symbol, '1m', tailMins, { afterTs: hourBucket, asOf }),
     ]);
     return [
-      ...hourlyBars.filter((b) => b.time >= sessionStart && b.time < hourBucket),
-      ...minuteTail.filter((b) => b.time >= hourBucket && b.time <= asOf),
+      ...hourlyRes.bars.filter((b) => b.time >= sessionStart && b.time < hourBucket),
+      ...minuteRes.bars.filter((b) => b.time >= hourBucket && b.time <= asOf),
     ];
   }
 
@@ -853,19 +748,19 @@ async function fetchHistoricalBucketSubBars(
   const dayRange = getBucketSessionRange(dayBucket, '1D', symbol);
   const daySessionStart = dayRange.startTs;
   const tailMins = Math.min(80, Math.max(5, Math.ceil((asOf - hourBucket) / 60) + 5));
-  const [dailyBars, hourlyBars, minuteTail] = await Promise.all([
+  const [dailyRes, hourlyRes, minuteRes] = await Promise.all([
     dayBucket > bucketStart
       ? fetchRawSpotCandles(symbol, '1D', 35, { afterTs: bucketStart, asOf: daySessionStart - 60 })
-      : Promise.resolve([]),
+      : Promise.resolve({ bars: [] as LiveCandleBar[], cacheable: true }),
     hourBucket > daySessionStart
       ? fetchRawSpotCandles(symbol, '1H', 30, { afterTs: daySessionStart, asOf: hourBucket - 60 })
-      : Promise.resolve([]),
+      : Promise.resolve({ bars: [] as LiveCandleBar[], cacheable: true }),
     fetchRawSpotCandles(symbol, '1m', tailMins, { afterTs: hourBucket, asOf }),
   ]);
   return [
-    ...dailyBars.filter((b) => b.time >= bucketStart && b.time < dayBucket),
-    ...hourlyBars.filter((b) => b.time >= daySessionStart && b.time < hourBucket),
-    ...minuteTail.filter((b) => b.time >= hourBucket && b.time <= asOf),
+    ...dailyRes.bars.filter((b) => b.time >= bucketStart && b.time < dayBucket),
+    ...hourlyRes.bars.filter((b) => b.time >= daySessionStart && b.time < hourBucket),
+    ...minuteRes.bars.filter((b) => b.time >= hourBucket && b.time <= asOf),
   ];
 }
 
@@ -903,6 +798,7 @@ export async function fetchLiveCandlesForSymbol(
   const task = (async () => {
     try {
       let bars: LiveCandleBar[] = [];
+      let cacheable = true;
       const needsHistoricalStitch =
         isHistorical &&
         options?.asOf != null &&
@@ -914,15 +810,16 @@ export async function fetchLiveCandlesForSymbol(
         const bucketStart = getUtcBucketStart(asOf, tf, symbol);
         const sessionStart = getBucketSessionRange(bucketStart, tf, symbol).startTs;
         const completedAsOf = symbol === 'BTCUSD' ? bucketStart - 1 : sessionStart - 60;
-        const [completedHtf, subBars] = await Promise.all([
+        const [completedRes, subBars] = await Promise.all([
           fetchRawSpotCandles(symbol, tf, limit, {
             afterTs: options.afterTs,
             asOf: completedAsOf,
           }),
           fetchHistoricalBucketSubBars(symbol, tf, bucketStart, asOf),
         ]);
+        cacheable = completedRes.cacheable;
         bars = stitchHistoricalPartialCandle(
-          completedHtf.filter((b) => b.time < bucketStart),
+          completedRes.bars.filter((b) => b.time < bucketStart),
           subBars,
           bucketStart,
           asOf,
@@ -933,12 +830,14 @@ export async function fetchLiveCandlesForSymbol(
           bars = bars.filter((b) => b.time >= options.afterTs!);
         }
       } else {
-        bars = await fetchRawSpotCandles(symbol, tf, limit, options);
+        const rawRes = await fetchRawSpotCandles(symbol, tf, limit, options);
+        bars = rawRes.bars;
+        cacheable = rawRes.cacheable;
 
         // Live Dukascopy HTF feeds (5m..1D) omit the currently forming candle; stitch it from 1m/1H sub-bars
         if (!isHistorical && symbol !== 'BTCUSD' && !getOandaConfig()) {
           if (tf !== '1m' && tf !== '3m') {
-            const latest1m = await fetchRawSpotCandles(symbol, '1m', 4);
+            const latest1m = (await fetchRawSpotCandles(symbol, '1m', 4)).bars;
             if (latest1m.length > 0) {
               const latest1mTs = latest1m[latest1m.length - 1].time;
               const bucketStart = getUtcBucketStart(latest1mTs, tf, symbol);
@@ -1012,9 +911,9 @@ export async function fetchLiveCandlesForSymbol(
         }
       }
 
-      if (bars.length > 0) {
+      if (bars.length > 0 && cacheable) {
         candleCache.set(key, { data: bars, fetchedAt: Date.now() });
-        if (candleCache.size > 160) {
+        if (candleCache.size > 240) {
           const oldest = candleCache.keys().next().value;
           if (oldest) candleCache.delete(oldest);
         }
@@ -1052,10 +951,20 @@ export class LiveMarketFeedManager {
   constructor(dbPath = MARKET_DB_PATH, onDbUpdated?: () => void) {
     this.dbPath = dbPath;
     this.onDbUpdated = onDbUpdated;
-    // Self-heal any recent BTCUSD 1m gaps in SQLite silently on server boot
-    setTimeout(() => {
-      if (!this.closed) void this.backfillRecentBtcGaps();
-    }, 500);
+    const isTestRun =
+      process.env.NODE_ENV === 'test' ||
+      process.execArgv.some((a) => a.includes('test')) ||
+      process.argv.some((a) => a.includes('.test.'));
+    if (!isTestRun) {
+      // Self-heal any recent BTCUSD 1m gaps in SQLite & pre-warm default BTC 15m + live quotes
+      const t = setTimeout(() => {
+        if (this.closed) return;
+        void this.backfillRecentBtcGaps();
+        void fetchLiveCandlesForSymbol('BTCUSD', '15m', 1000).catch(() => {});
+        void this.pollAllQuotesOnce().catch(() => {});
+      }, 200);
+      t.unref?.();
+    }
   }
 
   getLatestTick(symbol: SymbolId): LiveTickPayload | null {
@@ -1523,18 +1432,17 @@ export class LiveMarketFeedManager {
           }
         }
 
-        const duka = await fetchDukascopyMidCandles(sym, '1m', 3);
+        // Fast path: TradingView OANDA scanner already returned authoritative live quote + OHLC in 1 batch request
         const tvQ = tvQuotes.get(sym);
         if (tvQ) {
-          const mergedRecent = mergeCandlesByTime(duka.bars, [tvQ.candle1m]);
           this.broadcastTick({
             symbol: sym,
             price: tvQ.price,
-            bid: tvQ.bid ?? duka.latestBid ?? undefined,
-            ask: tvQ.ask ?? duka.latestAsk ?? undefined,
+            bid: tvQ.bid,
+            ask: tvQ.ask,
             prevClose: tvQ.prevClose,
             candle: tvQ.candle1m,
-            recentBars: mergedRecent.slice(-3),
+            recentBars: [tvQ.candle1m],
             tfCandles: tvQ.tfCandles,
             isFinal: false,
             source: 'tradingview',
@@ -1543,6 +1451,7 @@ export class LiveMarketFeedManager {
           continue;
         }
 
+        const duka = await fetchDukascopyMidCandles(sym, '1m', 3);
         if (duka.bars.length > 0) {
           const last = duka.bars[duka.bars.length - 1];
           const prevClose = (await this.getDailyPrevClose(sym, last.time)) ?? last.open;
@@ -1594,29 +1503,7 @@ export class LiveMarketFeedManager {
             source: 'swissquote',
             updatedAt: Date.now(),
           });
-          continue;
         }
-
-        // Silent Yahoo Cash fallback (indices / FX only; Gold never falls back to COMEX futures)
-        const fallback = await fetchYahooCandlesFallback(sym, '1m', 2);
-        if (fallback.bars.length === 0) continue;
-        const last = fallback.bars[fallback.bars.length - 1];
-        const price = fallback.marketPrice ?? last.close;
-        const liveCandle: LiveCandleBar = {
-          ...last,
-          close: price,
-          high: Math.max(last.high, price),
-          low: Math.min(last.low, price),
-        };
-        this.broadcastTick({
-          symbol: sym,
-          price,
-          prevClose: fallback.prevClose ?? last.open,
-          candle: liveCandle,
-          isFinal: false,
-          source: 'yahoo',
-          updatedAt: Date.now(),
-        });
       }
     })();
 

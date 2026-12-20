@@ -577,9 +577,19 @@ test('store multi-select batch delete/update, favorite chart types, and Replay a
   // Clean up test drawings
   store.deleteDrawings(['ms-1', 'ms-2', 'ms-3']);
 
-  // 3. Replay Play/Forward after changing timeframe (4H -> 15m -> 1H -> 1D) in synthetic demo mode
-  store.setDemoModeEnabled(true);
+  // 3. Replay Play/Forward after changing timeframe (4H -> 15m -> 1H) on imported custom dataset
+  const startSec = 1735689600;
+  const imported1m: Candle[] = Array.from({ length: 12000 }, (_, i) => ({
+    time: startSec + i * 60,
+    open: 2600 + (i % 10),
+    high: 2605 + (i % 10),
+    low: 2598 + (i % 10),
+    close: 2602 + (i % 10),
+    volume: 100,
+  }));
   const paneId = useTradingStore.getState().activePaneId;
+  const activeSym = useTradingStore.getState().panes[0].symbol;
+  store.setCustomDataset(activeSym, imported1m);
   store.setPaneTimeframe(paneId, '4H');
   if (!useTradingStore.getState().replayActive) {
     store.toggleReplayMode();
@@ -599,10 +609,11 @@ test('store multi-select batch delete/update, favorite chart types, and Replay a
   const tsAfter1hStep = useTradingStore.getState().replayTimestamp!;
   assert.ok(tsAfter1hStep > tsAfter15mStep, 'Replay step forward must advance after switching 15m -> 1H');
 
-  // Exit replay cleanly
+  // Exit replay and clear custom dataset cleanly
   if (useTradingStore.getState().replayActive) {
     store.toggleReplayMode();
   }
+  store.clearCustomDataset(activeSym);
 });
 
 function t8Or(candles: Candle[], idx: number): number {

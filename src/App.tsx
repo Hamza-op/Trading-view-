@@ -1,8 +1,9 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { INSTRUMENTS, pipsToPrice } from './data/instruments';
 import { startLiveFeedClient } from './data/liveFeedClient';
 import { useTradingStore } from './store/useTradingStore';
 import { ChartViewport } from './chart/ChartViewport';
+import { isQuickIntervalStartKey } from './chart/intervalParser';
 import { TopToolbar } from './components/TopToolbar';
 import { LeftDrawingToolbar } from './components/LeftDrawingToolbar';
 import { FloatingFavoritesBar } from './components/FloatingFavoritesBar';
@@ -33,16 +34,26 @@ const DrawingSettingsModal = lazy(() =>
 const ShortcutsModal = lazy(() =>
   import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
 );
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const QuickIntervalModal = lazy(() =>
+  import('./components/QuickIntervalModal').then((m) => ({ default: m.QuickIntervalModal }))
+);
 
 export default function App() {
   const layoutMode = useTradingStore((s) => s.layoutMode);
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
+  const maximizedPaneId = useTradingStore((s) => s.maximizedPaneId);
   const toastMessage = useTradingStore((s) => s.toastMessage);
   const activeModal = useTradingStore((s) => s.activeModal);
   const editingDrawingSettingsId = useTradingStore((s) => s.editingDrawingSettingsId);
   const orderPanelOpen = useTradingStore((s) => s.orderPanelOpen);
   const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
+
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [quickIntervalValue, setQuickIntervalValue] = useState<string | null>(null);
 
   const hydrateFromIndexedDB = useTradingStore((s) => s.hydrateFromIndexedDB);
   const showToast = useTradingStore((s) => s.showToast);
@@ -136,6 +147,16 @@ export default function App() {
 
       // Esc closes dialogs/modals or resets tool to crosshair
       if (e.key === 'Escape') {
+        if (commandPaletteOpen) {
+          e.preventDefault();
+          setCommandPaletteOpen(false);
+          return;
+        }
+        if (quickIntervalValue != null) {
+          e.preventDefault();
+          setQuickIntervalValue(null);
+          return;
+        }
         if (st.confirmDialog) {
           e.preventDefault();
           st.closeConfirm();
@@ -175,7 +196,55 @@ export default function App() {
         return;
       }
 
+      // Ctrl+Shift+P -> Command Palette
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+
       if (isEditable) return;
+
+      // / -> Command Palette (when not typing in an input or modal)
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !st.activeModal) {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+        return;
+      }
+
+      // Shift+F -> Maximize / Restore active chart pane in split layout
+      if (e.shiftKey && e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        st.toggleMaximizePane(st.activePaneId);
+        return;
+      }
+
+      // Shift+R -> Reset chart view & fit latest
+      if (e.shiftKey && e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        st.triggerResetChart();
+        return;
+      }
+
+      // Shift+S -> Instant PNG chart snapshot download
+      if (e.shiftKey && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        void handleSnapshot('download');
+        return;
+      }
+
+      // TradingView Quick Type-to-Switch Interval (typing digits / d / w / m / h on chart)
+      if (
+        !commandPaletteOpen &&
+        quickIntervalValue == null &&
+        !st.activeModal &&
+        !st.editingDrawingSettingsId &&
+        isQuickIntervalStartKey(e)
+      ) {
+        e.preventDefault();
+        setQuickIntervalValue(e.key);
+        return;
+      }
 
       // ? -> Keyboard Shortcuts Cheat-Sheet
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -276,7 +345,7 @@ export default function App() {
         }
       }
 
-      // Bar Replay playback hotkeys (strictly forward-only — no ArrowLeft!)
+      // Bar Replay playback hotkeys (Space = Play/Pause, → = Step Forward, ← = Step Back / Rewind)
       if (st.replayActive) {
         if (e.code === 'Space') {
           e.preventDefault();
@@ -286,6 +355,11 @@ export default function App() {
         if (e.key === 'ArrowRight') {
           e.preventDefault();
           void st.stepReplayForward();
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          void st.stepReplayBackward(e.shiftKey ? 5 : 1);
           return;
         }
       }
@@ -347,10 +421,10 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [captureActiveChart]);
+  }, [captureActiveChart, commandPaletteOpen, quickIntervalValue, handleSnapshot]);
 
-  // Visible panes according to split layout
-  const visiblePanes =
+  // Visible panes according to split layout (or single maximized pane)
+  const baseVisiblePanes =
     layoutMode === '1'
       ? panes.slice(0, 1)
       : layoutMode === '2h' || layoutMode === '2v'
@@ -359,16 +433,24 @@ export default function App() {
       ? panes.slice(0, 3)
       : panes.slice(0, 4);
 
-  const gridClass =
-    layoutMode === '1'
-      ? 'grid-cols-1 grid-rows-1'
-      : layoutMode === '2h'
-      ? 'grid-cols-1 md:grid-cols-2 grid-rows-2 md:grid-rows-1'
-      : layoutMode === '2v'
-      ? 'grid-cols-1 grid-rows-2'
-      : layoutMode === '3'
-      ? 'grid-cols-1 md:grid-cols-2 grid-rows-3 md:grid-rows-2'
-      : 'grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2';
+  const maximizedPane =
+    maximizedPaneId && layoutMode !== '1'
+      ? baseVisiblePanes.find((p) => p.id === maximizedPaneId) ?? null
+      : null;
+
+  const visiblePanes = maximizedPane ? [maximizedPane] : baseVisiblePanes;
+
+  const gridClass = maximizedPane
+    ? 'grid-cols-1 grid-rows-1'
+    : layoutMode === '1'
+    ? 'grid-cols-1 grid-rows-1'
+    : layoutMode === '2h'
+    ? 'grid-cols-1 md:grid-cols-2 grid-rows-2 md:grid-rows-1'
+    : layoutMode === '2v'
+    ? 'grid-cols-1 grid-rows-2'
+    : layoutMode === '3'
+    ? 'grid-cols-1 md:grid-cols-2 grid-rows-3 md:grid-rows-2'
+    : 'grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2';
 
   return (
     <div className="h-[100dvh] w-full flex flex-col overflow-hidden bg-[#2E2E2E] text-[#DBDBDB] gap-[2px] md:gap-[4px]">
@@ -445,6 +527,33 @@ export default function App() {
       {activeModal === 'shortcuts' && (
         <Suspense fallback={null}>
           <ShortcutsModal />
+        </Suspense>
+      )}
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            onClose={() => setCommandPaletteOpen(false)}
+            onSnapshot={handleSnapshot}
+            onResetChartView={() => useTradingStore.getState().triggerResetChart()}
+            onToggleMaximizePane={() => {
+              const st = useTradingStore.getState();
+              st.toggleMaximizePane(st.activePaneId);
+            }}
+          />
+        </Suspense>
+      )}
+      {quickIntervalValue != null && (
+        <Suspense fallback={null}>
+          <QuickIntervalModal
+            value={quickIntervalValue}
+            onChange={setQuickIntervalValue}
+            onSubmit={(tf) => {
+              const st = useTradingStore.getState();
+              st.setPaneTimeframe(st.activePaneId, tf);
+              st.showToast(`Timeframe switched to ${tf}`);
+            }}
+            onClose={() => setQuickIntervalValue(null)}
+          />
         </Suspense>
       )}
       <ConfirmDialog />

@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { INSTRUMENTS } from '../data/instruments';
-import { getDatasetTimeBounds } from '../data/historicalGenerator';
+import { getDatasetTimeBounds } from '../data/realDatasetHelpers';
 import { formatTimestampInTz } from '../chart/transforms';
 import { buildCalendarMonthGrid, parseUtcDateAndTime } from '../chart/jumpHelpers';
 import { useTradingStore } from '../store/useTradingStore';

@@ -21,7 +21,6 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
   const customDataset = useTradingStore((s) => s.customDatasets[symbol]);
   const serverDs = useTradingStore((s) => s.serverDatasets[symbol]);
   const datasetsLoading = useTradingStore((s) => s.datasetsLoading);
-  const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
 
   const handleClick = onClick ?? (() => setActiveModal('data_manager'));
@@ -70,21 +69,6 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
       >
         <span className="w-[7px] h-[7px] rounded-full bg-[#089981] shrink-0" />
         {!compact && <span>Market live · {srcLabel}</span>}
-      </button>
-    );
-  }
-
-  if (demoModeEnabled) {
-    return (
-      <button
-        type="button"
-        onClick={handleClick}
-        title="Synthetic demo data — generated locally for preview only. Click to open Data Manager."
-        data-testid="provenance-badge"
-        className="inline-flex items-center gap-1.5 text-[12px] text-[#F7A600] hover:text-[#FFB82E] transition-colors cursor-pointer"
-      >
-        <span className="w-1.5 h-1.5 rounded-full bg-[#F7A600] shrink-0" />
-        <span>{compact ? 'Demo' : 'Demo data (synthetic)'}</span>
       </button>
     );
   }

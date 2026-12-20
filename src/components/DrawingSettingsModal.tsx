@@ -86,6 +86,8 @@ export const DrawingSettingsModal: React.FC = () => {
 
   const fibLevels = drawing.style.fibLevels ?? DEFAULT_FIB_LEVELS;
   const strokeAlpha = drawing.style.showBorder === false ? 0 : (drawing.style.strokeOpacity ?? 1);
+  const borderVisible =
+    drawing.style.showBorder !== false && strokeAlpha > 0 && drawing.style.lineWidth > 0;
   const fillAlpha = drawing.style.showFill === false ? 0 : drawing.style.fillOpacity;
   const midlineEnabled =
     drawing.tool === 'rectangle'
@@ -148,25 +150,45 @@ export const DrawingSettingsModal: React.FC = () => {
             <>
               {/* Border / Line Section (Toggle + Color + Opacity 0-100% + Width + Style) */}
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label className="flex items-center gap-2 text-[#F2F2F2] font-medium cursor-pointer">
                     <input
                       type="checkbox"
                       data-testid="settings-border-toggle"
-                      checked={drawing.style.showBorder !== false && strokeAlpha > 0}
+                      checked={borderVisible}
                       onChange={(e) =>
                         patchStyle({
                           showBorder: e.target.checked,
                           strokeOpacity: e.target.checked
-                            ? Math.max(0.1, drawing.style.strokeOpacity ?? 1)
+                            ? strokeAlpha > 0
+                              ? strokeAlpha
+                              : 1
                             : 0,
+                          lineWidth: e.target.checked
+                            ? Math.max(1, drawing.style.lineWidth || 1)
+                            : drawing.style.lineWidth,
                         })
                       }
                       className="accent-[#2962FF]"
                     />
                     <span>{isRect ? 'Border' : 'Line / Border'}</span>
+                    {!borderVisible && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#2E2E2E] text-[#9598A1] font-normal">
+                        Hidden
+                      </span>
+                    )}
                   </label>
                   <div className="flex items-center gap-2">
+                    {isRect && borderVisible && (
+                      <button
+                        type="button"
+                        data-testid="settings-remove-border-btn"
+                        onClick={() => patchStyle({ showBorder: false, strokeOpacity: 0 })}
+                        className="px-2 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#F23645]/20 hover:text-[#FF8A80] text-[#9598A1] text-[10px] font-medium transition-colors"
+                      >
+                        Remove
+                      </button>
+                    )}
                     <input
                       type="color"
                       aria-label="Line color"
@@ -176,6 +198,7 @@ export const DrawingSettingsModal: React.FC = () => {
                           strokeColor: e.target.value,
                           showBorder: true,
                           strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+                          lineWidth: Math.max(1, drawing.style.lineWidth || 1),
                         })
                       }
                       className="w-6 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
@@ -186,6 +209,7 @@ export const DrawingSettingsModal: React.FC = () => {
                   </div>
                 </div>
 
+                <div className={`space-y-2.5 transition-opacity ${borderVisible ? '' : 'opacity-50'}`}>
                 <div className="flex items-center gap-1.5">
                   {COLOR_SWATCHES.map((c) => (
                     <button
@@ -196,6 +220,7 @@ export const DrawingSettingsModal: React.FC = () => {
                           strokeColor: c,
                           showBorder: true,
                           strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+                          lineWidth: Math.max(1, drawing.style.lineWidth || 1),
                         })
                       }
                       aria-label={`Border swatch ${c}`}
@@ -227,7 +252,11 @@ export const DrawingSettingsModal: React.FC = () => {
                     value={strokeAlpha}
                     onChange={(e) => {
                       const v = Number(e.target.value);
-                      patchStyle({ strokeOpacity: v, showBorder: v > 0 });
+                      patchStyle({
+                        strokeOpacity: v,
+                        showBorder: v > 0,
+                        lineWidth: v > 0 ? Math.max(1, drawing.style.lineWidth || 1) : drawing.style.lineWidth,
+                      });
                     }}
                     className="w-full accent-[#2962FF]"
                   />
@@ -237,14 +266,34 @@ export const DrawingSettingsModal: React.FC = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="text-[#9598A1] block">Line Width</label>
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className={`grid gap-1 ${isRect ? 'grid-cols-5' : 'grid-cols-4'}`}>
+                      {isRect && (
+                        <button
+                          type="button"
+                          data-testid="settings-border-width-none"
+                          onClick={() => patchStyle({ lineWidth: 0, showBorder: false, strokeOpacity: 0 })}
+                          className={`py-1 rounded font-mono text-[10px] border ${
+                            !borderVisible
+                              ? 'bg-[#2962FF] border-[#2962FF] text-white'
+                              : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                          }`}
+                        >
+                          None
+                        </button>
+                      )}
                       {[1, 2, 3, 4].map((w) => (
                         <button
                           key={w}
                           type="button"
-                          onClick={() => patchStyle({ lineWidth: w })}
+                          onClick={() =>
+                            patchStyle({
+                              lineWidth: w,
+                              showBorder: true,
+                              strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+                            })
+                          }
                           className={`py-1 rounded font-mono text-[11px] border ${
-                            drawing.style.lineWidth === w
+                            borderVisible && drawing.style.lineWidth === w
                               ? 'bg-[#2962FF] border-[#2962FF] text-white'
                               : 'bg-[#0F0F0F] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
                           }`}
@@ -274,6 +323,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       ))}
                     </div>
                   </div>
+                </div>
                 </div>
               </div>
 
