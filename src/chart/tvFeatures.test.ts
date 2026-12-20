@@ -141,10 +141,13 @@ test('replay rewind: stepReplayBackward(1/5) and restartReplayToStart work acros
   const tsAfterFwd = useTradingStore.getState().replayTimestamp!;
   assert.ok(tsAfterFwd > tsAtStart, 'Forward stepping must advance timestamp');
 
-  // Step back 1 bar
+  // Step back 1 bar — must NOT bump replayJumpSeq (which blanks/reloads the whole chart!)
+  const jumpSeqBeforeBack = useTradingStore.getState().replayJumpSeq;
   await useTradingStore.getState().stepReplayBackward(1);
   const tsAfterBack1 = useTradingStore.getState().replayTimestamp!;
   assert.ok(tsAfterBack1 < tsAfterFwd, 'Step Back 1 bar must rewind timestamp');
+  assert.equal(useTradingStore.getState().replayJumpSeq, jumpSeqBeforeBack, 'Step Back must not bump replayJumpSeq');
+  assert.equal(useTradingStore.getState().replayStepEvent?.direction, 'backward');
 
   // Step back 5 bars
   await useTradingStore.getState().stepReplayBackward(5);

@@ -111,6 +111,8 @@ export interface ReplayStepEvent {
   symbol: SymbolId;
   bars: Candle[];
   asOf: number;
+  direction?: 'forward' | 'backward';
+  stepTf?: Timeframe;
 }
 
 const DEFAULT_CHECKLIST_ITEMS: ChecklistItem[] = [
@@ -2365,13 +2367,22 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       fresh.positions.some((p) => p.entryTime > targetTs) ||
       fresh.pendingOrders.some((o) => o.createdAt > targetTs);
 
+    const backStepEvent: ReplayStepEvent = {
+      seq: ++replayStepSeq,
+      symbol: activePane.symbol,
+      bars: snappedBar ? [snappedBar] : [],
+      asOf: targetTs,
+      direction: 'backward',
+      stepTf,
+    };
+
     set((s) => ({
       replayTimestamp: targetTs,
       replayPlaying: false,
       replayPickingBar: false,
       replayBarCount: Math.max(0, s.replayBarCount - count),
-      replayStepEvent: null,
-      replayJumpSeq: s.replayJumpSeq + 1,
+      replayStepEvent: backStepEvent,
+      // Keep replayJumpSeq unchanged so ChartViewport trims in-place with ZERO blank/blink/re-fetch!
       activePrices: snappedBar
         ? {
             ...s.activePrices,

@@ -446,21 +446,30 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         let loadedCandles = res.candles;
         let processedSeq = stepSeqAtStart;
         const latestStore = useTradingStore.getState();
-        // If user clicked Play / Step Forward while this new timeframe window was loading, fold that step immediately!
+        // If user stepped Forward/Backward while this new timeframe window was loading, apply it immediately!
         if (
           replayActive &&
           latestStore.replayStepEvent &&
           latestStore.replayStepEvent.seq > stepSeqAtStart &&
-          latestStore.replayStepEvent.symbol === pane.symbol &&
-          latestStore.replayStepEvent.bars.length > 0
+          latestStore.replayStepEvent.symbol === pane.symbol
         ) {
-          loadedCandles = mergeExecBarsIntoChartCandles(
-            loadedCandles,
-            latestStore.replayStepEvent.bars,
-            pane.timeframe,
-            pane.symbol
-          );
-          processedSeq = latestStore.replayStepEvent.seq;
+          if (latestStore.replayStepEvent.direction === 'backward') {
+            const backTs = latestStore.replayStepEvent.asOf;
+            let endIdx = loadedCandles.length;
+            while (endIdx > 0 && loadedCandles[endIdx - 1].time > backTs) {
+              endIdx -= 1;
+            }
+            loadedCandles = endIdx < loadedCandles.length ? loadedCandles.slice(0, endIdx) : loadedCandles;
+            processedSeq = latestStore.replayStepEvent.seq;
+          } else if (latestStore.replayStepEvent.bars.length > 0) {
+            loadedCandles = mergeExecBarsIntoChartCandles(
+              loadedCandles,
+              latestStore.replayStepEvent.bars,
+              pane.timeframe,
+              pane.symbol
+            );
+            processedSeq = latestStore.replayStepEvent.seq;
+          }
         }
         lastProcessedStepSeqRef.current = processedSeq;
         lastLive1mRef.current = null;
@@ -503,12 +512,11 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     updateActivePrice,
   ]);
 
-  // Zero-fetch O(k) incremental bar merge during Replay Play / Step Forward
+  // Zero-fetch O(k) incremental bar merge (forward) & instant in-place trim (backward) during Bar Replay
   useEffect(() => {
     if (!replayActive || provenance !== 'real' || !replayStepEvent) return;
     if (replayStepEvent.seq <= lastProcessedStepSeqRef.current) return;
     if (replayStepEvent.symbol !== pane.symbol) return;
-    if (replayStepEvent.bars.length === 0) return;
 
     // Wait until realCandlesState has loaded the current (symbol, timeframe) before consuming the step
     if (
@@ -521,6 +529,98 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     }
 
     lastProcessedStepSeqRef.current = replayStepEvent.seq;
+
+    if (replayStepEvent.direction === 'backward') {
+      const targetTs = replayStepEvent.asOf;
+      let needsFullReload = false;
+      setRealCandlesState((prev) => {
+        if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || prev.candles.length === 0) {
+          return prev;
+        }
+        // Fast tail trim without allocating/blinking when stepping back within loaded buffer
+        let endIdx = prev.candles.length;
+        while (endIdx > 0 && prev.candles[endIdx - 1].time > targetTs) {
+          endIdx -= 1;
+        }
+        if (endIdx === 0) {
+          needsFullReload = true;
+          return prev;
+        }
+        if (endIdx === prev.candles.length) {
+          return prev;
+        }
+        return {
+          ...prev,
+          candles: prev.candles.slice(0, endIdx),
+        };
+      });
+
+      const stepTf = replayStepEvent.stepTf;
+      const isHtfPartial =
+        stepTf != null && TIMEFRAME_SECONDS[pane.timeframe] > TIMEFRAME_SECONDS[stepTf];
+
+      if (needsFullReload) {
+        // Rare edge case: rewound past entire loaded buffer — silently reload without blanking existing chart
+        void fetchChartCandlesWindow({
+          symbol: pane.symbol,
+          tf: pane.timeframe,
+          asOf: targetTs,
+          limit: computeJumpFetchLimit(pane.timeframe, replayContextHours),
+        })
+          .then((res) => {
+            if (res.candles.length > 0) {
+              setRealCandlesState((prev) => {
+                if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || !prev.replayActive) {
+                  return prev;
+                }
+                return { ...prev, candles: res.candles };
+              });
+            }
+          })
+          .catch(() => {});
+      } else if (isHtfPartial) {
+        // On a higher-timeframe pane during a smaller-TF step back, silently patch just the partial tail candle
+        void fetchChartCandlesWindow({
+          symbol: pane.symbol,
+          tf: pane.timeframe,
+          asOf: targetTs,
+          limit: 2,
+        })
+          .then((res) => {
+            if (res.candles.length === 0) return;
+            const tail = res.candles[res.candles.length - 1];
+            setRealCandlesState((prev) => {
+              if (
+                prev.symbol !== pane.symbol ||
+                prev.timeframe !== pane.timeframe ||
+                !prev.replayActive ||
+                prev.candles.length === 0
+              ) {
+                return prev;
+              }
+              const last = prev.candles[prev.candles.length - 1];
+              if (last.time !== tail.time) return prev;
+              if (
+                last.open === tail.open &&
+                last.high === tail.high &&
+                last.low === tail.low &&
+                last.close === tail.close &&
+                last.volume === tail.volume
+              ) {
+                return prev;
+              }
+              const next = prev.candles.slice();
+              next[next.length - 1] = tail;
+              return { ...prev, candles: next };
+            });
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    if (replayStepEvent.bars.length === 0) return;
+
     setRealCandlesState((prev) => {
       if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe) {
         return prev;
@@ -915,11 +1015,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     redrawOverlay,
   ]);
 
-  // Incrementally keep MTF Liquidity candles synced during Bar Replay Play / Step Forward (zero fetches)
+  // Incrementally keep MTF Liquidity candles synced during Bar Replay Play / Step Forward & Backward (zero fetches)
   useEffect(() => {
     if (!mtfLiquidityTfsKey || !replayActive || provenance !== 'real' || !replayStepEvent) return;
     if (replayStepEvent.seq <= mtfStepSeqRef.current) return;
-    if (replayStepEvent.symbol !== pane.symbol || replayStepEvent.bars.length === 0) return;
+    if (replayStepEvent.symbol !== pane.symbol) return;
+    if (replayStepEvent.direction !== 'backward' && replayStepEvent.bars.length === 0) return;
 
     mtfStepSeqRef.current = replayStepEvent.seq;
     const shouldInvert = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
@@ -928,8 +1029,19 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     let changed = false;
     for (const [tfKey, bars] of Object.entries(updated) as Array<[Timeframe, Candle[] | undefined]>) {
       if (!bars || bars.length === 0) continue;
-      updated[tfKey] = mergeExecBarsIntoChartCandles(bars, stepBars, tfKey, pane.symbol);
-      changed = true;
+      if (replayStepEvent.direction === 'backward') {
+        let endIdx = bars.length;
+        while (endIdx > 0 && bars[endIdx - 1].time > replayStepEvent.asOf) {
+          endIdx -= 1;
+        }
+        if (endIdx < bars.length) {
+          updated[tfKey] = bars.slice(0, endIdx);
+          changed = true;
+        }
+      } else {
+        updated[tfKey] = mergeExecBarsIntoChartCandles(bars, stepBars, tfKey, pane.symbol);
+        changed = true;
+      }
     }
     if (changed) {
       mtfCandlesRef.current = updated;
@@ -2059,12 +2171,11 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }, 40);
       scheduleOverlayRedraw(true);
       startLiveOverlaySync(500, true);
-    } else if (replayActive && latestCandleTime > prevLastTime && prevTotal > 0) {
-      // Smooth forward glide during Bar Replay Play / Step Forward without resetting user zoom
-      // (tracks newly appended candles even when window length hits buffer cap!)
+    } else if (replayActive && latestCandleTime !== prevLastTime && prevTotal > 0) {
+      // Smooth forward/backward glide during Bar Replay Step without resetting user zoom or autoScale
       const range = chart.timeScale().getVisibleLogicalRange();
-      const delta = total > prevTotal ? total - prevTotal : 0;
-      if (range && range.to >= prevTotal - 12 && delta > 0) {
+      const delta = total - prevTotal;
+      if (range && range.to >= prevTotal - 12 && delta !== 0) {
         isUpdatingRangeRef.current = true;
         chart.timeScale().setVisibleLogicalRange({
           from: range.from + delta,
