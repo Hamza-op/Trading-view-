@@ -363,6 +363,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const maximizedPaneId = useTradingStore((s) => s.maximizedPaneId);
   const toggleMaximizePane = useTradingStore((s) => s.toggleMaximizePane);
   const resetChartSeq = useTradingStore((s) => s.resetChartSeq);
+  const chartNavEvent = useTradingStore((s) => s.chartNavEvent);
 
   const isBlindMasked = blindMode && !blindRevealed;
   const spec = INSTRUMENTS[pane.symbol];
@@ -1791,6 +1792,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       rightPriceScale: {
         mode: scaleMode,
         autoScale: pane.autoScale,
+        invertScale: Boolean(pane.invertScale),
       },
       localization: {
         timeFormatter: (t: number) => {
@@ -1817,7 +1819,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       },
     });
     requestAnimationFrame(() => redrawOverlay());
-  }, [chartSettings, pane.priceScaleMode, pane.autoScale, isBlindMasked, redrawOverlay]);
+  }, [chartSettings, pane.priceScaleMode, pane.autoScale, pane.invertScale, isBlindMasked, redrawOverlay]);
 
   // 5. Sync visible time range across split panes when syncTime is enabled
   useEffect(() => {
@@ -3232,6 +3234,23 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
     }
 
+    // Middle-click (mouse wheel click) on any drawing -> instant TradingView delete!
+    if (e.button === 1 && !replayPickingBar) {
+      const midInfo = getPointerInfo(e, { allowTempMagnet: false });
+      if (midInfo) {
+        const symbolDrawings = getInteractiveSymbolDrawings();
+        for (const d of symbolDrawings) {
+          if (hitTestDrawing(d, { x: midInfo.x, y: midInfo.y }, midInfo.mapper, 10).hit) {
+            e.preventDefault();
+            e.stopPropagation();
+            deleteDrawing(d.id);
+            return;
+          }
+        }
+      }
+      return;
+    }
+
     if (e.button !== 0 || isDrawingMode || replayPickingBar) return;
 
     const target = e.target as HTMLElement | null;
@@ -3534,6 +3553,47 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       resetChartView();
     }
   });
+
+  // Listen to global TradingView chart navigation hotkeys (Arrow scroll, Ctrl+Arrow jump/zoom, Alt+Shift+Arrow first/last)
+  const prevChartNavSeqRef = useRef(chartNavEvent?.seq ?? 0);
+  useEffect(() => {
+    if (!chartNavEvent || chartNavEvent.seq === prevChartNavSeqRef.current) return;
+    prevChartNavSeqRef.current = chartNavEvent.seq;
+    if (chartNavEvent.paneId !== pane.id) return;
+    const chart = chartApiRef.current;
+    if (!chart) return;
+    const ts = chart.timeScale();
+    const lr = ts.getVisibleLogicalRange();
+    const total = candlesRef.current.length;
+    if (!lr || total === 0) return;
+
+    const span = lr.to - lr.from;
+    const act = chartNavEvent.action;
+    if (act === 'scroll_left') {
+      ts.setVisibleLogicalRange({ from: lr.from - 10, to: lr.to - 10 });
+    } else if (act === 'scroll_right') {
+      ts.setVisibleLogicalRange({ from: lr.from + 10, to: lr.to + 10 });
+    } else if (act === 'jump_left') {
+      const step = Math.max(25, Math.round(span * 0.45));
+      ts.setVisibleLogicalRange({ from: lr.from - step, to: lr.to - step });
+    } else if (act === 'jump_right') {
+      const step = Math.max(25, Math.round(span * 0.45));
+      ts.setVisibleLogicalRange({ from: lr.from + step, to: lr.to + step });
+    } else if (act === 'zoom_in') {
+      const nextSpan = Math.max(8, span * 0.78);
+      ts.setVisibleLogicalRange({ from: lr.to - nextSpan, to: lr.to });
+    } else if (act === 'zoom_out') {
+      const nextSpan = Math.min(4000, span * 1.28);
+      ts.setVisibleLogicalRange({ from: lr.to - nextSpan, to: lr.to });
+    } else if (act === 'jump_first') {
+      const w = Math.max(20, Math.min(span, 120));
+      ts.setVisibleLogicalRange({ from: -4, to: w - 4 });
+    } else if (act === 'jump_last') {
+      const w = Math.max(20, Math.min(span, 120));
+      ts.setVisibleLogicalRange({ from: Math.max(-4, total - w + 10), to: total + 10 });
+    }
+    startLiveOverlaySyncRef.current(280, true);
+  }, [chartNavEvent, pane.id]);
 
   const sessionStatus = useMemo(() => {
     const ts =

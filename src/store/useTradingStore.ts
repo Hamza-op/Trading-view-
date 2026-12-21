@@ -106,6 +106,22 @@ export interface ConfirmDialogRequest {
   onConfirm: () => void;
 }
 
+export type ChartNavAction =
+  | 'scroll_left'
+  | 'scroll_right'
+  | 'jump_left'
+  | 'jump_right'
+  | 'zoom_in'
+  | 'zoom_out'
+  | 'jump_first'
+  | 'jump_last';
+
+export interface ChartNavEvent {
+  seq: number;
+  paneId: string;
+  action: ChartNavAction;
+}
+
 export interface ReplayStepEvent {
   seq: number;
   symbol: SymbolId;
@@ -392,6 +408,8 @@ export interface TradingState {
   toastMessage: string | null;
   maximizedPaneId: string | null;
   resetChartSeq: number;
+  chartNavEvent: ChartNavEvent | null;
+  drawingClipboard: DrawingObject[];
 
   // Actions
   hydrateFromIndexedDB: () => Promise<void>;
@@ -412,6 +430,16 @@ export interface TradingState {
   setPanePriceScaleMode: (paneId: string, mode: PriceScaleModeType) => void;
   togglePaneAutoScale: (paneId: string) => void;
   togglePaneInvertJpyUsd: (paneId: string) => void;
+  togglePaneInvertScale: (paneId: string) => void;
+  cycleActivePane: (direction?: 1 | -1) => void;
+  cycleWatchlistSymbol: (direction?: 1 | -1) => void;
+  dispatchChartNav: (action: ChartNavAction) => void;
+  copySelectedDrawings: () => number;
+  pasteDrawings: () => string[];
+  selectAllDrawingsForActiveSymbol: () => number;
+  nudgeSelectedDrawings: (dxBars: number, dySteps: number) => void;
+  toggleLockSelectedOrAllDrawings: () => void;
+  saveWorkspaceNow: () => void;
   toggleSyncFlag: (flag: 'syncSymbol' | 'syncCrosshair' | 'syncTime' | 'syncDrawings') => void;
   setCrosshair: (data: CrosshairData) => void;
   setSyncedTimeRange: (range: { from: number; to: number; sourcePaneId: string } | null) => void;
@@ -795,6 +823,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   toastMessage: null,
   maximizedPaneId: null,
   resetChartSeq: 0,
+  chartNavEvent: null,
+  drawingClipboard: [],
 
   getProvenance: (symbol) => {
     const state = get();
@@ -3093,6 +3123,229 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       set({ toastMessage: null });
     }, 3200);
   },
+  togglePaneInvertScale: (paneId) => {
+    set((state) => ({
+      panes: state.panes.map((p) => (p.id === paneId ? { ...p, invertScale: !p.invertScale } : p)),
+    }));
+    const next = get().panes.find((p) => p.id === paneId);
+    get().showToast(next?.invertScale ? 'Price scale inverted' : 'Price scale normal');
+  },
+
+  cycleActivePane: (direction = 1) => {
+    const state = get();
+    const visibleCount =
+      state.layoutMode === '1'
+        ? 1
+        : state.layoutMode === '2h' || state.layoutMode === '2v'
+        ? 2
+        : state.layoutMode === '3'
+        ? 3
+        : 4;
+    const visible = state.panes.slice(0, visibleCount);
+    if (visible.length <= 1) return;
+    const curIdx = Math.max(0, visible.findIndex((p) => p.id === state.activePaneId));
+    const nextIdx = (curIdx + direction + visible.length) % visible.length;
+    set({ activePaneId: visible[nextIdx].id });
+  },
+
+  cycleWatchlistSymbol: (direction = 1) => {
+    const state = get();
+    if (state.replayActive && state.blindMode && !state.blindRevealed) {
+      state.showToast('Blind Mode active — reveal session before switching symbols');
+      return;
+    }
+    const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+    const symbols = Object.keys(INSTRUMENTS) as SymbolId[];
+    if (symbols.length <= 1) return;
+    const curIdx = Math.max(0, symbols.indexOf(activePane.symbol));
+    const nextSymbol = symbols[(curIdx + direction + symbols.length) % symbols.length];
+    state.setPaneSymbol(activePane.id, nextSymbol);
+  },
+
+  dispatchChartNav: (action) =>
+    set((state) => ({
+      chartNavEvent: {
+        seq: (state.chartNavEvent?.seq ?? 0) + 1,
+        paneId: state.activePaneId,
+        action,
+      },
+    })),
+
+  copySelectedDrawings: () => {
+    const state = get();
+    const selIds =
+      state.selectedDrawingIds.length > 0
+        ? state.selectedDrawingIds
+        : state.selectedDrawingId
+        ? [state.selectedDrawingId]
+        : [];
+    if (selIds.length === 0) return 0;
+    const idSet = new Set(selIds);
+    const copied = state.drawings
+      .filter((d) => idSet.has(d.id))
+      .map((d) => ({
+        ...d,
+        points: d.points.map((p) => ({ ...p })),
+        style: { ...d.style, fibLevels: d.style.fibLevels?.map((lv) => ({ ...lv })) },
+        positionMeta: d.positionMeta ? { ...d.positionMeta } : undefined,
+      }));
+    set({ drawingClipboard: copied });
+    state.showToast(`Copied ${copied.length} drawing${copied.length === 1 ? '' : 's'}`);
+    return copied.length;
+  },
+
+  pasteDrawings: () => {
+    const state = get();
+    if (state.drawingClipboard.length === 0) return [];
+    const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+    const tfSec = TIMEFRAME_SECONDS[activePane.timeframe];
+    let maxZ = state.drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
+    const now = Date.now();
+    const pasted: DrawingObject[] = state.drawingClipboard.map((orig, idx) => {
+      const targetSym = orig.symbol === activePane.symbol ? orig.symbol : activePane.symbol;
+      const spec = INSTRUMENTS[targetSym];
+      const priceShift = orig.symbol === activePane.symbol ? spec.pipSize * 4 : 0;
+      const timeShift = tfSec * 2;
+      maxZ += 1;
+      return {
+        ...orig,
+        id: `drw_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        symbol: targetSym,
+        name: `${orig.name} (Paste)`,
+        sessionId: state.activeSessionId,
+        points: orig.points.map((p) => ({
+          time: p.time + timeShift,
+          price: Number((p.price + priceShift).toFixed(spec.decimals)),
+        })),
+        style: {
+          ...orig.style,
+          fibLevels: orig.style.fibLevels?.map((lv) => ({ ...lv })),
+        },
+        positionMeta: orig.positionMeta
+          ? {
+              ...orig.positionMeta,
+              stopPrice: Number((orig.positionMeta.stopPrice + priceShift).toFixed(spec.decimals)),
+              targetPrice: Number((orig.positionMeta.targetPrice + priceShift).toFixed(spec.decimals)),
+            }
+          : undefined,
+        zIndex: maxZ,
+        createdAt: now + idx,
+      };
+    });
+    const undoStack = [...state.undoStack.slice(-39), state.drawings];
+    const drawings = [...state.drawings, ...pasted];
+    const pastedIds = pasted.map((d) => d.id);
+    void persistence.saveDrawings(drawings);
+    set({
+      drawings,
+      undoStack,
+      redoStack: [],
+      selectedDrawingIds: pastedIds,
+      selectedDrawingId: pastedIds[pastedIds.length - 1] ?? null,
+    });
+    state.showToast(`Pasted ${pasted.length} drawing${pasted.length === 1 ? '' : 's'}`);
+    return pastedIds;
+  },
+
+  selectAllDrawingsForActiveSymbol: () => {
+    const state = get();
+    const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+    const ids = state.drawings
+      .filter(
+        (d) =>
+          d.symbol === activePane.symbol &&
+          d.visible &&
+          (!d.sessionId || d.sessionId === state.activeSessionId)
+      )
+      .map((d) => d.id);
+    set({
+      selectedDrawingIds: ids,
+      selectedDrawingId: ids[ids.length - 1] ?? null,
+    });
+    if (ids.length > 0) {
+      state.showToast(`Selected ${ids.length} drawing${ids.length === 1 ? '' : 's'}`);
+    }
+    return ids.length;
+  },
+
+  nudgeSelectedDrawings: (dxBars, dySteps) => {
+    const state = get();
+    const selIds =
+      state.selectedDrawingIds.length > 0
+        ? state.selectedDrawingIds
+        : state.selectedDrawingId
+        ? [state.selectedDrawingId]
+        : [];
+    if (selIds.length === 0) return;
+    const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+    const tfSec = TIMEFRAME_SECONDS[activePane.timeframe];
+    const spec = INSTRUMENTS[activePane.symbol];
+    const dt = dxBars * tfSec;
+    const dp = dySteps * spec.pipSize;
+    const idSet = new Set(selIds);
+    let moved = false;
+    const drawings = state.drawings.map((d) => {
+      if (!idSet.has(d.id) || d.locked) return d;
+      moved = true;
+      return {
+        ...d,
+        points: d.points.map((p) => ({
+          time: p.time + dt,
+          price: Number((p.price + dp).toFixed(spec.decimals)),
+        })),
+        positionMeta: d.positionMeta
+          ? {
+              ...d.positionMeta,
+              stopPrice: Number((d.positionMeta.stopPrice + dp).toFixed(spec.decimals)),
+              targetPrice: Number((d.positionMeta.targetPrice + dp).toFixed(spec.decimals)),
+            }
+          : undefined,
+      };
+    });
+    if (!moved) return;
+    const undoStack = [...state.undoStack.slice(-39), state.drawings];
+    void persistence.saveDrawings(drawings);
+    set({ drawings, undoStack, redoStack: [] });
+  },
+
+  toggleLockSelectedOrAllDrawings: () => {
+    const state = get();
+    const selIds =
+      state.selectedDrawingIds.length > 0
+        ? state.selectedDrawingIds
+        : state.selectedDrawingId
+        ? [state.selectedDrawingId]
+        : [];
+    if (selIds.length > 0) {
+      const idSet = new Set(selIds);
+      const anyUnlocked = state.drawings.some((d) => idSet.has(d.id) && !d.locked);
+      const nextLocked = anyUnlocked;
+      const drawings = state.drawings.map((d) => (idSet.has(d.id) ? { ...d, locked: nextLocked } : d));
+      void persistence.saveDrawings(drawings);
+      set({ drawings });
+      state.showToast(nextLocked ? `Locked ${selIds.length} drawing(s)` : `Unlocked ${selIds.length} drawing(s)`);
+      return;
+    }
+    const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
+    const targetDrawings = state.drawings.filter((d) => d.symbol === activePane.symbol);
+    if (targetDrawings.length === 0) return;
+    const nextLocked = targetDrawings.some((d) => !d.locked);
+    const drawings = state.drawings.map((d) =>
+      d.symbol === activePane.symbol ? { ...d, locked: nextLocked } : d
+    );
+    void persistence.saveDrawings(drawings);
+    set({ drawings });
+    state.showToast(nextLocked ? 'All drawings locked' : 'All drawings unlocked');
+  },
+
+  saveWorkspaceNow: () => {
+    const state = get();
+    const snap = extractWorkspaceSnapshot(state);
+    saveLocalWorkspaceSnapshot(snap);
+    void persistence.saveWorkspace(snap);
+    state.showToast('Chart layout & workspace saved');
+  },
+
   toggleMaximizePane: (paneId) =>
     set((state) => ({
       maximizedPaneId: state.maximizedPaneId === paneId ? null : paneId,

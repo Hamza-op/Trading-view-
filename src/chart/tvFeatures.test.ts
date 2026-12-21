@@ -164,3 +164,85 @@ test('replay rewind: stepReplayBackward(1/5) and restartReplayToStart work acros
   if (useTradingStore.getState().replayActive) useTradingStore.getState().toggleReplayMode();
   useTradingStore.getState().clearCustomDataset(sym);
 });
+
+test('TradingView shortcuts store actions: copy/paste, select all, nudge, lock, invert, magnet, watchlist, nav', () => {
+  const st = useTradingStore.getState();
+  const paneId = st.activePaneId;
+  const origSym = st.panes[0].symbol;
+
+  // Invert price scale toggle
+  assert.ok(!useTradingStore.getState().panes[0].invertScale);
+  st.togglePaneInvertScale(paneId);
+  assert.equal(useTradingStore.getState().panes[0].invertScale, true);
+  st.togglePaneInvertScale(paneId);
+  assert.equal(useTradingStore.getState().panes[0].invertScale, false);
+
+  // Cycle magnet mode through 3 states back to starting mode
+  const initialMag = useTradingStore.getState().magnetMode;
+  st.cycleMagnetMode();
+  assert.notEqual(useTradingStore.getState().magnetMode, initialMag);
+  st.cycleMagnetMode();
+  st.cycleMagnetMode();
+  assert.equal(useTradingStore.getState().magnetMode, initialMag);
+
+  // Cycle watchlist symbol forward & backward
+  st.cycleWatchlistSymbol(1);
+  assert.notEqual(useTradingStore.getState().panes[0].symbol, origSym);
+  st.cycleWatchlistSymbol(-1);
+  assert.equal(useTradingStore.getState().panes[0].symbol, origSym);
+
+  // Dispatch chart navigation action
+  st.dispatchChartNav('zoom_in');
+  assert.equal(useTradingStore.getState().chartNavEvent?.action, 'zoom_in');
+
+  // Add a drawing, select all, copy, paste, nudge, lock, delete
+  const drwId = 'drw_shortcut_test_1';
+  st.addDrawing({
+    id: drwId,
+    symbol: origSym,
+    tool: 'trend_line',
+    name: 'Test Line',
+    points: [
+      { time: 1735689600, price: 2600 },
+      { time: 1735693200, price: 2610 },
+    ],
+    style: {
+      strokeColor: '#2962FF',
+      fillColor: '#2962FF',
+      fillOpacity: 0.15,
+      lineWidth: 2,
+      lineStyle: 'solid',
+      fontSize: 12,
+    },
+    visible: true,
+    locked: false,
+    visibleTimeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W', '1M'],
+    zIndex: 1,
+    createdAt: Date.now(),
+  });
+
+  const selCount = useTradingStore.getState().selectAllDrawingsForActiveSymbol();
+  assert.ok(selCount >= 1);
+  const copiedCount = useTradingStore.getState().copySelectedDrawings();
+  assert.ok(copiedCount >= 1);
+  const pastedIds = useTradingStore.getState().pasteDrawings();
+  assert.equal(pastedIds.length, copiedCount);
+
+  // Nudge pasted drawing right by 1 bar and up by 2 pips
+  const pastedBefore = useTradingStore.getState().drawings.find((d) => d.id === pastedIds[0])!;
+  const origT0 = pastedBefore.points[0].time;
+  const origP0 = pastedBefore.points[0].price;
+  useTradingStore.getState().nudgeSelectedDrawings(1, 2);
+  const pastedAfter = useTradingStore.getState().drawings.find((d) => d.id === pastedIds[0])!;
+  assert.ok(pastedAfter.points[0].time > origT0);
+  assert.ok(pastedAfter.points[0].price > origP0);
+
+  // Lock & unlock selected
+  useTradingStore.getState().toggleLockSelectedOrAllDrawings();
+  assert.equal(useTradingStore.getState().drawings.find((d) => d.id === pastedIds[0])?.locked, true);
+  useTradingStore.getState().toggleLockSelectedOrAllDrawings();
+  assert.equal(useTradingStore.getState().drawings.find((d) => d.id === pastedIds[0])?.locked, false);
+
+  // Clean up test drawings
+  useTradingStore.getState().deleteDrawings([drwId, ...pastedIds]);
+});

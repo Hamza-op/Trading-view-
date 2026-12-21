@@ -354,6 +354,7 @@ export interface ChartPaneState {
   priceScaleMode: PriceScaleModeType;
   autoScale: boolean;
   invertJpyUsd: boolean;
+  invertScale?: boolean;
 }
 
 export type OrderSide = 'buy' | 'sell';

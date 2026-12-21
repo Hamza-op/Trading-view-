@@ -186,7 +186,7 @@ export default function App() {
       }
 
       // Ctrl+K / Cmd+K -> Symbol Search (respects Blind Mode lock)
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (st.replayActive && st.blindMode && !st.blindRevealed) {
           st.showToast('Blind Mode active — reveal session before switching symbols');
@@ -196,8 +196,43 @@ export default function App() {
         return;
       }
 
+      // Ctrl+/ / Cmd+/ -> Keyboard Shortcuts (official TradingView shortcut!)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === '/' || e.code === 'Slash')) {
+        e.preventDefault();
+        st.setActiveModal(st.activeModal === 'shortcuts' ? null : 'shortcuts');
+        return;
+      }
+
+      // Ctrl+S / Cmd+S -> Save Workspace & Layout immediately (blocks browser Save Page dialog)
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        st.saveWorkspaceNow();
+        return;
+      }
+
+      // Ctrl+Alt+S -> Download PNG chart snapshot (official TradingView shortcut!)
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSnapshot('download');
+        return;
+      }
+
+      // Ctrl+Shift+C -> Copy chart snapshot image to clipboard
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        void handleSnapshot('clipboard');
+        return;
+      }
+
+      // Ctrl+Shift+I -> Open Indicators & Strategies modal
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        st.setActiveModal(st.activeModal === 'indicators' ? null : 'indicators');
+        return;
+      }
+
       // Ctrl+Shift+P -> Command Palette
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
         return;
@@ -205,11 +240,122 @@ export default function App() {
 
       if (isEditable) return;
 
+      // Ctrl+Alt+H -> Hide / Show all drawings (official TradingView shortcut!)
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        const next = !st.hideDrawings;
+        st.setVisibilityFlags({ hideDrawings: next });
+        st.showToast(next ? 'All drawings hidden' : 'All drawings visible');
+        return;
+      }
+
+      // Ctrl+Alt+I -> Hide / Show all indicators
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        const next = !st.hideIndicators;
+        st.setVisibilityFlags({ hideIndicators: next });
+        st.showToast(next ? 'All indicators hidden' : 'All indicators visible');
+        return;
+      }
+
+      // Ctrl+Alt+L -> Lock / Unlock selected (or all) drawings
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        st.toggleLockSelectedOrAllDrawings();
+        return;
+      }
+
+      // Ctrl+A -> Select all drawings on active chart
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        if (!st.activeModal) {
+          e.preventDefault();
+          st.selectAllDrawingsForActiveSymbol();
+          return;
+        }
+      }
+
+      // Ctrl+C / Ctrl+V -> Copy & Paste selected drawing(s)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        if (st.selectedDrawingIds.length > 0 || st.selectedDrawingId) {
+          e.preventDefault();
+          st.copySelectedDrawings();
+          return;
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
+        if (st.drawingClipboard.length > 0 && !st.activeModal) {
+          e.preventDefault();
+          st.pasteDrawings();
+          return;
+        }
+      }
+
+      // Tab / Shift+Tab -> Cycle active pane in multi-chart layouts (official TradingView shortcut!)
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !st.activeModal && st.layoutMode !== '1') {
+        e.preventDefault();
+        st.cycleActivePane(e.shiftKey ? -1 : 1);
+        return;
+      }
+
+      // Alt+Enter -> Toggle Maximize / Restore active chart pane (official TradingView shortcut!)
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Enter') {
+        e.preventDefault();
+        st.toggleMaximizePane(st.activePaneId);
+        return;
+      }
+
       // / -> Command Palette (when not typing in an input or modal)
       if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !st.activeModal) {
         e.preventDefault();
         setCommandPaletteOpen(true);
         return;
+      }
+
+      // , (Comma) -> Open Quick Interval Switcher (official TradingView shortcut!)
+      if (e.key === ',' && !e.ctrlKey && !e.metaKey && !e.altKey && !st.activeModal && !commandPaletteOpen) {
+        e.preventDefault();
+        setQuickIntervalValue('');
+        return;
+      }
+
+      // Alt+Shift+... TradingView Scale, Replay, Reset & Jump Shortcuts
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        const pane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
+        if (k === 'l') {
+          e.preventDefault();
+          const nextMode = pane.priceScaleMode === 'logarithmic' ? 'normal' : 'logarithmic';
+          st.setPanePriceScaleMode(pane.id, nextMode);
+          st.showToast(nextMode === 'logarithmic' ? 'Logarithmic scale ON' : 'Regular price scale');
+          return;
+        }
+        if (k === 'p') {
+          e.preventDefault();
+          const nextMode = pane.priceScaleMode === 'percentage' ? 'normal' : 'percentage';
+          st.setPanePriceScaleMode(pane.id, nextMode);
+          st.showToast(nextMode === 'percentage' ? 'Percentage scale ON' : 'Regular price scale');
+          return;
+        }
+        if (k === 'r') {
+          e.preventDefault();
+          st.setActiveTool('rectangle');
+          return;
+        }
+        if (k === 'b') {
+          e.preventDefault();
+          st.toggleReplayMode();
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          st.dispatchChartNav('jump_first');
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          st.dispatchChartNav('jump_last');
+          return;
+        }
       }
 
       // Shift+F -> Maximize / Restore active chart pane in split layout
@@ -290,8 +436,8 @@ export default function App() {
         }
       }
 
-      // TradingView Drawing Hotkeys: Alt+T/H/J/V/C/F/R/P/L/S
-      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      // TradingView Drawing & Panel Hotkeys: Alt+T/H/J/V/C/F/R/P/L/S/N/B/M/I/D/W
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         const k = e.key.toLowerCase();
         const altToolMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
           t: 'trend_line',
@@ -304,10 +450,42 @@ export default function App() {
           p: 'parallel_channel',
           l: 'long_position',
           s: 'short_position',
+          n: 'note',
+          b: 'brush',
         };
         if (altToolMap[k]) {
           e.preventDefault();
           st.setActiveTool(altToolMap[k]);
+          return;
+        }
+        if (k === 'm') {
+          e.preventDefault();
+          st.cycleMagnetMode();
+          return;
+        }
+        if (k === 'i') {
+          e.preventDefault();
+          st.togglePaneInvertScale(st.activePaneId);
+          return;
+        }
+        if (k === 'd') {
+          e.preventDefault();
+          if (st.rightSidebarOpen && st.rightSidebarTab === 'data_window') {
+            st.setRightSidebarOpen(false);
+          } else {
+            st.setRightSidebarTab('data_window');
+            st.setRightSidebarOpen(true);
+          }
+          return;
+        }
+        if (k === 'w') {
+          e.preventDefault();
+          if (st.rightSidebarOpen && st.rightSidebarTab === 'watchlist') {
+            st.setRightSidebarOpen(false);
+          } else {
+            st.setRightSidebarTab('watchlist');
+            st.setRightSidebarOpen(true);
+          }
           return;
         }
       }
@@ -345,22 +523,107 @@ export default function App() {
         }
       }
 
-      // Bar Replay playback hotkeys (Space = Play/Pause, → = Step Forward, ← = Step Back / Rewind)
+      // Bar Replay playback hotkeys (Space / Shift+↓ = Play/Pause, → / Shift+→ = Step Forward, ← = Step Back / Rewind)
       if (st.replayActive) {
-        if (e.code === 'Space') {
+        if (
+          e.code === 'Space' ||
+          (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'ArrowDown')
+        ) {
           e.preventDefault();
           st.setReplayPlaying(!st.replayPlaying);
           return;
         }
-        if (e.key === 'ArrowRight') {
+        if (e.key === 'ArrowRight' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           void st.stepReplayForward();
           return;
         }
-        if (e.key === 'ArrowLeft') {
+        if (e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           void st.stepReplayBackward(e.shiftKey ? 5 : 1);
           return;
+        }
+      }
+
+      // Chart Zoom & Navigation Shortcuts (Ctrl+Arrows, +/-, End, Arrow scroll, Drawing Nudge, Watchlist Space/Up/Down)
+      if (!st.activeModal && !commandPaletteOpen) {
+        // Ctrl+ArrowUp / Ctrl+ArrowDown or + / - -> Horizontal Zoom In / Out
+        if (
+          ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowUp') ||
+          (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '+' || e.key === '='))
+        ) {
+          e.preventDefault();
+          st.dispatchChartNav('zoom_in');
+          return;
+        }
+        if (
+          ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowDown') ||
+          (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '-')
+        ) {
+          e.preventDefault();
+          st.dispatchChartNav('zoom_out');
+          return;
+        }
+        // Ctrl+ArrowLeft / Ctrl+ArrowRight -> Jump Further Left / Right
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowLeft') {
+          e.preventDefault();
+          st.dispatchChartNav('jump_left');
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowRight') {
+          e.preventDefault();
+          st.dispatchChartNav('jump_right');
+          return;
+        }
+        // End key -> Jump to latest bar
+        if (e.key === 'End' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          st.dispatchChartNav('jump_last');
+          return;
+        }
+
+        const hasSelectedDrawings =
+          st.selectedDrawingIds.length > 0 || Boolean(st.selectedDrawingId);
+
+        // Nudge selected drawing(s) with Arrow keys (Shift = 5x)
+        if (
+          hasSelectedDrawings &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          (e.key === 'ArrowLeft' ||
+            e.key === 'ArrowRight' ||
+            e.key === 'ArrowUp' ||
+            e.key === 'ArrowDown')
+        ) {
+          e.preventDefault();
+          const mult = e.shiftKey ? 5 : 1;
+          if (e.key === 'ArrowLeft') st.nudgeSelectedDrawings(-mult, 0);
+          else if (e.key === 'ArrowRight') st.nudgeSelectedDrawings(mult, 0);
+          else if (e.key === 'ArrowUp') st.nudgeSelectedDrawings(0, mult);
+          else if (e.key === 'ArrowDown') st.nudgeSelectedDrawings(0, -mult);
+          return;
+        }
+
+        // Scroll chart Left / Right with Arrow keys (when not in Replay & no drawing selected)
+        if (!st.replayActive && !hasSelectedDrawings && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            st.dispatchChartNav('scroll_left');
+            return;
+          }
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            st.dispatchChartNav('scroll_right');
+            return;
+          }
+          // Watchlist quick-cycle: Space / ArrowDown = next symbol, Shift+Space / ArrowUp = prev symbol
+          if (e.code === 'Space' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const dir = e.key === 'ArrowUp' || (e.code === 'Space' && e.shiftKey) ? -1 : 1;
+            st.cycleWatchlistSymbol(dir);
+            return;
+          }
         }
       }
 
