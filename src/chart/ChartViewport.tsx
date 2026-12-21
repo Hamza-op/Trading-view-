@@ -784,6 +784,21 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const timeScale = chart.timeScale();
     const tfSec = TIMEFRAME_SECONDS[pane.timeframe];
 
+    // Lightweight Charts' logicalToCoordinate returns 0 for ANY non-integer logical index!
+    // Interpolating between floor(logical) and floor(logical)+1 keeps future/past & sub-bar
+    // timestamps accurate across timeframe switches (e.g. 30m -> 1H where offset is N + 0.5 bars).
+    const fractionalLogicalToCoordinate = (logical: number): number | null => {
+      if (!Number.isFinite(logical)) return null;
+      const base = Math.floor(logical);
+      const frac = logical - base;
+      const xBase = timeScale.logicalToCoordinate(base as never);
+      if (xBase == null) return null;
+      if (frac === 0) return xBase;
+      const xNext = timeScale.logicalToCoordinate((base + 1) as never);
+      if (xNext == null) return xBase;
+      return xBase + (xNext - xBase) * frac;
+    };
+
     const timeToX = (time: number): number | null => {
       const direct = timeScale.timeToCoordinate(time as Time);
       if (direct != null) return direct;
@@ -793,19 +808,28 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const last = candles[candles.length - 1];
       if (time <= first.time) {
         const diffBars = (time - first.time) / tfSec;
-        return timeScale.logicalToCoordinate(diffBars as never);
+        return fractionalLogicalToCoordinate(diffBars);
       }
       if (time >= last.time) {
         const diffBars = (time - last.time) / tfSec;
-        return timeScale.logicalToCoordinate((candles.length - 1 + diffBars) as never);
+        return fractionalLogicalToCoordinate(candles.length - 1 + diffBars);
       }
-      // Binary search nearest candle
+      // Binary search bracketing candles; interpolate sub-bar position smoothly across TF switches
       let lo = 0;
       let hi = candles.length - 1;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
         if (candles[mid].time < time) lo = mid + 1;
         else hi = mid;
+      }
+      if (lo > 0 && candles[lo].time > time) {
+        const prevTime = candles[lo - 1].time;
+        const span = candles[lo].time - prevTime;
+        if (span > 0 && span <= tfSec * 2) {
+          return fractionalLogicalToCoordinate(lo - 1 + (time - prevTime) / span);
+        }
+        // Across market closure / weekend gap, anchor to the containing/earlier bar rather than jumping forward
+        return timeScale.logicalToCoordinate((lo - 1) as never);
       }
       return timeScale.logicalToCoordinate(lo as never);
     };
@@ -2899,8 +2923,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       return;
     }
 
-    // 2. TradingView Click-Move-Click Measure Ruler (Measure tool or Shift+Click)
-    if (activeTool === 'measure' || e.shiftKey) {
+    // 2. TradingView Click-Move-Click Measure Ruler (ONLY when Measure tool is explicitly active;
+    //    never hijack Shift+Click while placing Trend Line / Rectangle / Fib / other drawing tools!)
+    if (activeTool === 'measure') {
       if (measureDraftRef.current && !measureLockedRef.current) {
         // Second click freezes ruler on screen
         measureDraftRef.current = {
@@ -3241,14 +3266,32 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       return;
     }
 
-    // 2. Shift+Click starts Measure Ruler in Crosshair mode
-    if (e.shiftKey) {
-      e.stopPropagation();
-      e.preventDefault();
-      measureDraftRef.current = createDrawingObject('measure', pane.symbol, [info.point, info.point], 999);
-      measureLockedRef.current = false;
-      redrawOverlay();
-      return;
+    // 2. Plain Shift+Click starts Measure Ruler in Crosshair/Cursor mode
+    //    (ignore Ctrl+Shift additive marquee select, Alt+Shift, or Shift+Drag on a selected drawing's anchor handle)
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const stNow = useTradingStore.getState();
+      const selectedSet = new Set(stNow.selectedDrawingIds);
+      const hitTol = e.pointerType === 'touch' ? 16 : 8;
+      let hitSelectedAnchor = false;
+      if (selectedSet.size > 0) {
+        const symbolDrawings = getInteractiveSymbolDrawings();
+        for (const d of symbolDrawings) {
+          if (!selectedSet.has(d.id) || d.locked) continue;
+          const res = hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol);
+          if (res.hit && res.anchorIndex >= 0) {
+            hitSelectedAnchor = true;
+            break;
+          }
+        }
+      }
+      if (!hitSelectedAnchor) {
+        e.stopPropagation();
+        e.preventDefault();
+        measureDraftRef.current = createDrawingObject('measure', pane.symbol, [info.point, info.point], 999);
+        measureLockedRef.current = false;
+        redrawOverlay();
+        return;
+      }
     }
 
     // 3. Ctrl/Cmd + Left-Click & Drag -> TradingView Marquee Multi-Selection (or Ctrl+Click toggle)
