@@ -8,6 +8,7 @@ import {
 } from './profileStorage';
 
 export const GITHUB_SYNC_CONFIG_KEY = 'quantreplay:gh_sync:v1';
+const TEAM_INVITE_HASH_PREFIX = 'team-sync=';
 const GITHUB_API_BASE = 'https://api.github.com';
 const DEFAULT_GH_OWNER = 'Hamza-op';
 const DEFAULT_GH_REPO = 'Trading-view-';
@@ -90,6 +91,100 @@ export function saveGitHubSyncConfig(
     );
   } catch {
     // Ignore storage errors
+  }
+}
+
+function toBase64Url(text: string): string {
+  return encodeBase64Utf8(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(b64url: string): string {
+  const padded = b64url.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  return decodeBase64Utf8(padded + '='.repeat(padLen));
+}
+
+/**
+ * Builds a private 1-click Team Invite URL carrying the GitHub sync config inside
+ * the `#team-sync=...` hash fragment (hash fragments are never sent to web servers).
+ * When a teammate clicks it once, their browser saves the config silently and wipes the hash.
+ */
+export function buildTeamInviteUrl(
+  config: GitHubSyncConfig,
+  prefillUsername?: string
+): string {
+  const payload: Record<string, string> = {
+    o: config.owner.trim(),
+    r: config.repo.trim(),
+    b: config.branch.trim() || DEFAULT_GH_BRANCH,
+    t: config.token.trim(),
+  };
+  const encoded = toBase64Url(JSON.stringify(payload));
+  if (typeof window === 'undefined') {
+    const qs = prefillUsername ? `?user=${encodeURIComponent(normalizeUsername(prefillUsername))}` : '';
+    return `${qs}#${TEAM_INVITE_HASH_PREFIX}${encoded}`;
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.delete('profile');
+  if (prefillUsername && isValidUsername(prefillUsername)) {
+    url.searchParams.set('user', normalizeUsername(prefillUsername));
+  } else {
+    url.searchParams.delete('user');
+  }
+  url.hash = `${TEAM_INVITE_HASH_PREFIX}${encoded}`;
+  return url.toString();
+}
+
+/**
+ * Checks if the page was opened via a 1-click `#team-sync=...` invite link.
+ * Saves the sync config to localStorage and immediately scrubs the hash from the URL bar.
+ */
+export function consumeTeamInviteFromUrl(): GitHubSyncConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const rawHash = window.location.hash.replace(/^#/, '');
+    if (!rawHash) return null;
+
+    const parts = rawHash.split('&');
+    const invitePart = parts.find((p) => p.startsWith(TEAM_INVITE_HASH_PREFIX));
+    if (!invitePart) return null;
+
+    const encoded = invitePart.slice(TEAM_INVITE_HASH_PREFIX.length);
+    if (!encoded) return null;
+
+    const parsed = JSON.parse(fromBase64Url(encoded)) as Partial<{
+      o: string;
+      r: string;
+      b: string;
+      t: string;
+    }>;
+
+    const defaults = inferDefaultGitHubRepo();
+    const owner = typeof parsed.o === 'string' && parsed.o.trim() ? parsed.o.trim() : defaults.owner;
+    const repo = typeof parsed.r === 'string' && parsed.r.trim() ? parsed.r.trim() : defaults.repo;
+    const branch = typeof parsed.b === 'string' && parsed.b.trim() ? parsed.b.trim() : defaults.branch;
+    const token = typeof parsed.t === 'string' ? parsed.t.trim() : '';
+
+    if (!owner || !repo || !token) return null;
+
+    const config: GitHubSyncConfig = {
+      owner,
+      repo,
+      branch,
+      token,
+      autoSync: true,
+    };
+    saveGitHubSyncConfig(config);
+
+    // Immediately scrub the invite hash from the address bar & history
+    const remainingParts = parts.filter((p) => !p.startsWith(TEAM_INVITE_HASH_PREFIX));
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.hash = remainingParts.length > 0 ? `#${remainingParts.join('&')}` : '';
+    window.history.replaceState(null, '', cleanUrl.toString());
+
+    return config;
+  } catch {
+    return null;
   }
 }
 

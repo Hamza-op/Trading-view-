@@ -97,7 +97,11 @@ import {
   updateUrlUsername,
   validateProfilePayload,
 } from '../data/profileStorage';
-import { loadGitHubSyncConfig, saveGitHubSyncConfig } from '../data/githubSync';
+import {
+  consumeTeamInviteFromUrl,
+  loadGitHubSyncConfig,
+  saveGitHubSyncConfig,
+} from '../data/githubSync';
 import {
   listAllAvailableProfiles,
   loadFreshestProfile,
@@ -967,6 +971,7 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
 }
 
 // Synchronous browser boot hydration so user's saved profile renders on frame 1 with zero reset flash
+const INITIAL_CONSUMED_TEAM_INVITE = consumeTeamInviteFromUrl();
 const INITIAL_URL_USERNAME = getUsernameFromUrl();
 const INITIAL_ACTIVE_USERNAME = INITIAL_URL_USERNAME ?? getActiveUsername();
 const INITIAL_BOOT_PROFILE = INITIAL_ACTIVE_USERNAME
@@ -974,7 +979,7 @@ const INITIAL_BOOT_PROFILE = INITIAL_ACTIVE_USERNAME
   : null;
 const INITIAL_LOCAL_WORKSPACE = loadLocalWorkspaceSnapshot();
 const INITIAL_LOCAL_BACKUP = loadLocalCoreBackup();
-const INITIAL_GH_CONFIG = loadGitHubSyncConfig();
+const INITIAL_GH_CONFIG = INITIAL_CONSUMED_TEAM_INVITE ?? loadGitHubSyncConfig();
 const INITIAL_KNOWN_PROFILES = listLocalProfileSummaries();
 const INITIAL_FAVBAR_POS = INITIAL_BOOT_PROFILE?.favoritesBarPos ?? loadLegacyFavBarPos();
 
@@ -1354,6 +1359,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       // Sync username profile (from ?user=... link or last remembered username) & discover team profiles
       const urlUser = getUsernameFromUrl();
       const targetUser = urlUser ?? get().activeProfileUsername ?? getActiveUsername();
+      const inviteConnected = Boolean(INITIAL_CONSUMED_TEAM_INVITE);
       void get().refreshKnownProfiles();
       if (targetUser) {
         const ghCfg = get().githubSyncConfig;
@@ -1378,13 +1384,24 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             }
           }
           setActiveUsername(loaded.profile.username);
-          if (urlUser) {
+          if (inviteConnected) {
+            get().showToast(
+              `Team sync connected — loaded @${loaded.profile.username}`,
+              'success'
+            );
+          } else if (urlUser) {
             get().showToast(`Loaded profile @${loaded.profile.username}`, 'success');
           }
         } else if (urlUser) {
           // Direct ?user=name link for a brand new teammate -> create profile cleanly
           await get().switchProfile(urlUser, { seedFromCurrent: false, silent: false });
+        } else if (inviteConnected) {
+          set({ activeModal: 'profile' });
+          get().showToast('Team sync connected! Pick or enter your username.', 'success');
         }
+      } else if (inviteConnected) {
+        set({ activeModal: 'profile' });
+        get().showToast('Team sync connected! Pick or enter your username.', 'success');
       }
     } catch {
       await datasetsTask.catch(() => {});

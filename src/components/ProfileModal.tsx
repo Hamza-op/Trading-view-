@@ -12,6 +12,7 @@ import {
   Link2,
   Loader2,
   RefreshCw,
+  Share2,
   Trash2,
   Upload,
   User,
@@ -27,7 +28,7 @@ import {
   isValidUsername,
   normalizeUsername,
 } from '../data/profileStorage';
-import { testGitHubConnection } from '../data/githubSync';
+import { buildTeamInviteUrl, testGitHubConnection } from '../data/githubSync';
 
 function formatRelativeTime(ts: number | null): string {
   if (!ts || !Number.isFinite(ts) || ts <= 0) return 'Synced on GitHub';
@@ -132,6 +133,33 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
       showToast(`Copied direct link for @${uname}`, 'success');
     } catch {
       showToast(link, 'info');
+    }
+  };
+
+  const handleCopyTeamInviteLink = async (prefillUsername?: string) => {
+    const cfgToShare = {
+      owner: (ghOwner || ghConfig.owner).trim(),
+      repo: (ghRepo || ghConfig.repo).trim(),
+      branch: (ghBranch || ghConfig.branch || 'profiles-data').trim(),
+      token: (ghToken || ghConfig.token).trim(),
+      autoSync: true,
+    };
+    if (!cfgToShare.token) {
+      showToast('Paste your GitHub token in the GitHub Sync tab first', 'warning');
+      setTab('github');
+      return;
+    }
+    const inviteUrl = buildTeamInviteUrl(cfgToShare, prefillUsername);
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      showToast(
+        prefillUsername
+          ? `Copied 1-click invite link for @${prefillUsername} (share privately in team chat)`
+          : 'Copied 1-click Team Invite Link! Share privately in your team chat.',
+        'success'
+      );
+    } catch {
+      showToast('Clipboard blocked — copy from address bar or allow clipboard', 'warning');
     }
   };
 
@@ -540,14 +568,25 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                 />
               </div>
 
-              {!ghConfig.token && (
+              {ghConfig.token ? (
+                <button
+                  type="button"
+                  data-testid="copy-team-invite-btn"
+                  onClick={() => void handleCopyTeamInviteLink()}
+                  title="Copy a 1-click private link so teammates connect GitHub sync automatically without touching any token"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#089981]/15 hover:bg-[#089981]/25 border border-[#089981]/45 text-[#26A69A] font-medium text-[11px] transition-colors"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Copy Team Invite Link</span>
+                </button>
+              ) : (
                 <button
                   type="button"
                   onClick={() => setTab('github')}
                   className="inline-flex items-center gap-1 text-[11px] text-[#7CA8FF] hover:underline"
                 >
                   <GitBranch className="w-3.5 h-3.5" />
-                  <span>Connect GitHub auto-save →</span>
+                  <span>Admin: Connect GitHub auto-save →</span>
                 </button>
               )}
             </div>
@@ -672,6 +711,29 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                 }`}
               >
                 {ghTestResult.message}
+              </div>
+            )}
+
+            {/* 1-Click Team Invite Box (Teammates never touch a token!) */}
+            {(ghToken.trim() || ghConfig.token) && (
+              <div className="rounded-md bg-[#089981]/10 border border-[#089981]/35 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="space-y-0.5 min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-[#26A69A] flex items-center gap-1.5">
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>1-Click Private Team Invite Link</span>
+                  </div>
+                  <p className="text-[11px] text-[#9598A1] leading-snug">
+                    Send this link privately in your team chat. Teammates click it once — their browser connects automatically and wipes the link, so they never see or paste a token.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyTeamInviteLink()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#089981] hover:bg-[#07806c] text-white font-semibold text-xs shrink-0 transition-colors"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Copy Invite Link</span>
+                </button>
               </div>
             )}
 
