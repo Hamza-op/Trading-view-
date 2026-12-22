@@ -14,6 +14,7 @@ import {
   DrawingObject,
   DrawingTemplate,
   DrawingToolId,
+  GitHubSyncConfig,
   IndicatorInstance,
   IndicatorType,
   InstrumentFriction,
@@ -22,11 +23,13 @@ import {
   MarketTick,
   OpenPosition,
   OrderDraft,
+  OrderPanelPrefs,
   OrderSide,
   OrderType,
   PendingOrder,
   PriceAlert,
   PriceScaleModeType,
+  ProfileSyncStatus,
   ReplayStepSize,
   ReplayedWindow,
   SavedRun,
@@ -34,6 +37,9 @@ import {
   StrategyDefinition,
   SymbolId,
   Timeframe,
+  ToastTone,
+  UserProfileData,
+  UserProfileSummary,
 } from '../data/types';
 import {
   INSTRUMENTS,
@@ -78,6 +84,27 @@ import {
   saveLocalWorkspaceSnapshot,
   selectNewestWorkspaceSnapshot,
 } from '../data/browserStorage';
+import {
+  DEFAULT_ORDER_PANEL_PREFS,
+  getActiveUsername,
+  getAvatarColor,
+  getUsernameFromUrl,
+  isValidUsername,
+  listLocalProfileSummaries,
+  loadLocalProfile,
+  normalizeUsername,
+  setActiveUsername,
+  updateUrlUsername,
+  validateProfilePayload,
+} from '../data/profileStorage';
+import { loadGitHubSyncConfig, saveGitHubSyncConfig } from '../data/githubSync';
+import {
+  listAllAvailableProfiles,
+  loadFreshestProfile,
+  removeProfileLocally,
+  saveProfileLocally,
+  syncProfileRemotely,
+} from '../data/profileSyncManager';
 import { DEFAULT_INDICATORS, createIndicatorInstance, filterValidIndicators } from '../indicators/catalog';
 import { DEFAULT_DRAWING_TEMPLATES, DEFAULT_FAVORITE_TOOLS } from '../drawings/catalog';
 import {
@@ -381,9 +408,21 @@ export interface TradingState {
   orderDraft: OrderDraft | null;
   quickOrderLotsBySymbol: Record<SymbolId, number>;
   quickOrderMode: 'lots' | 'risk';
+  orderPanelPrefs: OrderPanelPrefs;
+  favoritesBarPos: { x: number; y: number };
   alerts: PriceAlert[];
   checklistItems: ChecklistItem[];
   selectedChecklistIds: string[];
+
+  // Team Username Profiles & GitHub Sync
+  activeProfileUsername: string | null;
+  activeProfileDisplayName: string | null;
+  activeProfileAvatarColor: string;
+  profileSyncStatus: ProfileSyncStatus;
+  profileSyncError: string | null;
+  profileLastSavedAt: number | null;
+  knownProfiles: UserProfileSummary[];
+  githubSyncConfig: GitHubSyncConfig;
 
   // Automated Strategy Tester
   strategies: StrategyDefinition[];
@@ -403,9 +442,11 @@ export interface TradingState {
     | 'data_importer'
     | 'data_manager'
     | 'go_to_date'
-    | 'shortcuts';
+    | 'shortcuts'
+    | 'profile';
   confirmDialog: ConfirmDialogRequest | null;
   toastMessage: string | null;
+  toastTone: ToastTone;
   maximizedPaneId: string | null;
   resetChartSeq: number;
   chartNavEvent: ChartNavEvent | null;
@@ -557,7 +598,25 @@ export interface TradingState {
   ) => void;
   setQuickOrderLots: (symbol: SymbolId, lots: number) => void;
   setQuickOrderMode: (mode: 'lots' | 'risk') => void;
+  updateOrderPanelPrefs: (patch: Partial<OrderPanelPrefs>) => void;
+  setFavoritesBarPos: (pos: { x: number; y: number }) => void;
   openOrderTicketWithDraft: (draft: Omit<OrderDraft, 'seq'>) => void;
+
+  // Username Profile & GitHub Sync Actions
+  switchProfile: (
+    username: string,
+    options?: { displayName?: string; seedFromCurrent?: boolean; silent?: boolean }
+  ) => Promise<boolean>;
+  refreshKnownProfiles: () => Promise<void>;
+  setGitHubSyncConfig: (patch: Partial<GitHubSyncConfig>) => void;
+  syncActiveProfileNow: (options?: { silent?: boolean; force?: boolean }) => Promise<void>;
+  copySettingsFromProfile: (
+    sourceUsername: string,
+    mode?: 'settings_only' | 'full'
+  ) => Promise<boolean>;
+  exportActiveProfileJson: () => string;
+  importProfileJson: (rawJson: string) => Promise<boolean>;
+  deleteUserProfile: (username: string) => Promise<void>;
   addAlert: (params: {
     symbol: SymbolId;
     price: number;
@@ -595,7 +654,8 @@ export interface TradingState {
   setActiveModal: (modal: TradingState['activeModal']) => void;
   requestConfirm: (dialog: ConfirmDialogRequest) => void;
   closeConfirm: () => void;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, tone?: ToastTone) => void;
+  dismissToast: () => void;
   toggleMaximizePane: (paneId: string) => void;
   triggerResetChart: () => void;
 }
@@ -688,31 +748,264 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let stepInFlight = false;
 let replayOpSeq = 0;
 let replayStepSeq = 0;
+let suppressProfileAutoSync = false;
 
-// Synchronous browser boot hydration so user's saved state renders on frame 1 with zero reset flash
+function loadLegacyFavBarPos(): { x: number; y: number } {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem('quantreplay:favbar_pos:v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: number; y?: number };
+        if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+          return { x: parsed.x, y: parsed.y };
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { x: 64, y: 204 };
+}
+
+function buildUserProfileSnapshot(
+  state: TradingState,
+  username: string,
+  displayName?: string
+): UserProfileData {
+  const norm = normalizeUsername(username);
+  const cleaned = stripInlineScreenshotsForPersistence(state.positions, state.closedTrades);
+  return {
+    version: 2,
+    username: norm,
+    displayName: displayName?.trim() || state.activeProfileDisplayName || norm,
+    avatarColor: state.activeProfileAvatarColor || getAvatarColor(norm),
+    updatedAt: Date.now(),
+
+    demoModeEnabled: Boolean(state.demoModeEnabled),
+    layoutMode: state.layoutMode,
+    panes: state.panes.map((p) => ({ ...p })),
+    activePaneId: state.activePaneId,
+    syncSymbol: Boolean(state.syncSymbol),
+    syncCrosshair: Boolean(state.syncCrosshair),
+    syncTime: Boolean(state.syncTime),
+    syncDrawings: Boolean(state.syncDrawings),
+    magnetMode: state.magnetMode,
+    stayInDrawingMode: Boolean(state.stayInDrawingMode),
+    lockAllDrawings: Boolean(state.lockAllDrawings),
+    hideDrawings: Boolean(state.hideDrawings),
+    hideIndicators: Boolean(state.hideIndicators),
+    hidePositions: Boolean(state.hidePositions),
+    showFavoritesBar: Boolean(state.showFavoritesBar),
+    favoritesBarPos: { ...state.favoritesBarPos },
+    rightSidebarOpen: Boolean(state.rightSidebarOpen),
+    rightSidebarTab: state.rightSidebarTab,
+    bottomDrawerOpen: Boolean(state.bottomDrawerOpen),
+    bottomDrawerTab: state.bottomDrawerTab,
+    bottomDrawerHeight: state.bottomDrawerHeight,
+    orderPanelOpen: Boolean(state.orderPanelOpen),
+
+    chartSettings: { ...state.chartSettings },
+    chartTemplates: state.chartTemplates,
+    defaultChartTemplateId: state.defaultChartTemplateId,
+    favoriteTimeframes: [...state.favoriteTimeframes],
+    favoriteChartTypes: [...state.favoriteChartTypes],
+    favoriteTools: [...state.favoriteTools],
+    indicators: state.indicators,
+
+    quickOrderLotsBySymbol: { ...state.quickOrderLotsBySymbol },
+    quickOrderMode: state.quickOrderMode,
+    orderPanelPrefs: { ...state.orderPanelPrefs },
+    frictions: { ...state.frictions },
+    checklistItems: state.checklistItems,
+    selectedChecklistIds: [...state.selectedChecklistIds],
+
+    activeSessionId: state.activeSessionId,
+    drawings: state.drawings,
+    drawingTemplates: state.drawingTemplates,
+    alerts: state.alerts.slice(0, 100),
+
+    replayActive: Boolean(state.replayActive),
+    replayTimestamp: state.replayTimestamp,
+    replayStartTs: state.replayStartTs,
+    replayBarCount: state.replayBarCount,
+    replaySpeed: state.replaySpeed,
+    replayStepSize: state.replayStepSize,
+    blindMode: Boolean(state.blindMode),
+    blindRevealed: Boolean(state.blindRevealed),
+    replayedWindows: state.replayedWindows,
+
+    startingBalance: state.startingBalance,
+    balance: state.balance,
+    positions: cleaned.positions,
+    pendingOrders: state.pendingOrders,
+    closedTrades: cleaned.closedTrades,
+    savedRuns: state.savedRuns,
+    strategies: state.strategies,
+  };
+}
+
+function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
+  const sessionId = profile.activeSessionId || makeSessionId();
+  const mergedTemplates =
+    profile.drawingTemplates && profile.drawingTemplates.length > 0
+      ? [
+          ...profile.drawingTemplates,
+          ...DEFAULT_DRAWING_TEMPLATES.filter(
+            (dt) => !profile.drawingTemplates.some((t) => t.id === dt.id)
+          ),
+        ]
+      : DEFAULT_DRAWING_TEMPLATES;
+  const mergedStrategies =
+    profile.strategies && profile.strategies.length > 0
+      ? [
+          ...profile.strategies,
+          ...BUILT_IN_STRATEGIES.filter((bs) => !profile.strategies!.some((s) => s.id === bs.id)),
+        ]
+      : BUILT_IN_STRATEGIES;
+
+  return {
+    activeProfileUsername: profile.username,
+    activeProfileDisplayName: profile.displayName || profile.username,
+    activeProfileAvatarColor: profile.avatarColor || getAvatarColor(profile.username),
+    profileLastSavedAt: profile.updatedAt,
+    profileSyncError: null,
+
+    demoModeEnabled: false,
+    layoutMode: profile.layoutMode ?? '1',
+    panes: profile.panes && profile.panes.length >= 4 ? profile.panes : INITIAL_PANES,
+    activePaneId: profile.activePaneId ?? 'pane-1',
+    syncSymbol: profile.syncSymbol ?? true,
+    syncCrosshair: profile.syncCrosshair ?? true,
+    syncTime: profile.syncTime ?? true,
+    syncDrawings: profile.syncDrawings ?? true,
+    magnetMode: profile.magnetMode ?? 'off',
+    stayInDrawingMode: profile.stayInDrawingMode ?? false,
+    lockAllDrawings: profile.lockAllDrawings ?? false,
+    hideDrawings: profile.hideDrawings ?? false,
+    hideIndicators: profile.hideIndicators ?? false,
+    hidePositions: profile.hidePositions ?? false,
+    showFavoritesBar: profile.showFavoritesBar ?? false,
+    favoritesBarPos: profile.favoritesBarPos ?? { x: 64, y: 204 },
+    rightSidebarOpen: profile.rightSidebarOpen ?? true,
+    rightSidebarTab: profile.rightSidebarTab ?? 'watchlist',
+    bottomDrawerOpen: profile.bottomDrawerOpen ?? false,
+    bottomDrawerTab: profile.bottomDrawerTab ?? 'positions',
+    bottomDrawerHeight: profile.bottomDrawerHeight ?? 290,
+    orderPanelOpen: profile.orderPanelOpen ?? false,
+
+    chartSettings: profile.chartSettings
+      ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(profile.chartSettings) }
+      : DEFAULT_CHART_SETTINGS,
+    chartTemplates: Array.isArray(profile.chartTemplates) ? profile.chartTemplates : [],
+    defaultChartTemplateId: profile.defaultChartTemplateId ?? null,
+    favoriteTimeframes:
+      Array.isArray(profile.favoriteTimeframes) && profile.favoriteTimeframes.length > 0
+        ? profile.favoriteTimeframes
+        : ['1m', '5m', '15m', '30m', '1H', '4H', '1D'],
+    favoriteChartTypes:
+      Array.isArray(profile.favoriteChartTypes) && profile.favoriteChartTypes.length > 0
+        ? profile.favoriteChartTypes
+        : ['candles', 'line'],
+    favoriteTools:
+      Array.isArray(profile.favoriteTools) && profile.favoriteTools.length > 0
+        ? profile.favoriteTools
+        : DEFAULT_FAVORITE_TOOLS,
+    indicators: Array.isArray(profile.indicators)
+      ? filterValidIndicators(profile.indicators)
+      : DEFAULT_INDICATORS,
+
+    quickOrderLotsBySymbol: {
+      ...DEFAULT_QUICK_LOTS,
+      ...(profile.quickOrderLotsBySymbol ?? {}),
+    },
+    quickOrderMode: profile.quickOrderMode ?? 'lots',
+    orderPanelPrefs: {
+      ...DEFAULT_ORDER_PANEL_PREFS,
+      ...(profile.orderPanelPrefs ?? {}),
+    },
+    frictions: { ...INITIAL_FRICTIONS, ...(profile.frictions ?? {}) },
+    checklistItems:
+      Array.isArray(profile.checklistItems) && profile.checklistItems.length > 0
+        ? profile.checklistItems
+        : DEFAULT_CHECKLIST_ITEMS,
+    selectedChecklistIds: Array.isArray(profile.selectedChecklistIds)
+      ? profile.selectedChecklistIds
+      : [],
+
+    activeSessionId: sessionId,
+    drawings: (profile.drawings ?? []).map((d) => (d.sessionId ? d : { ...d, sessionId })),
+    drawingTemplates: mergedTemplates,
+    selectedDrawingId: null,
+    selectedDrawingIds: [],
+    editingDrawingSettingsId: null,
+    undoStack: [],
+    redoStack: [],
+    alerts: Array.isArray(profile.alerts) ? profile.alerts : [],
+
+    replayActive: Boolean(profile.replayActive),
+    replayPickingBar: false,
+    replayPlaying: false,
+    replayTimestamp: profile.replayTimestamp ?? null,
+    replayStartTs: profile.replayStartTs ?? null,
+    replayBarCount: profile.replayBarCount ?? 0,
+    replaySpeed: profile.replaySpeed ?? 2,
+    replayStepSize: profile.replayStepSize ?? 'chart',
+    blindMode: Boolean(profile.blindMode),
+    blindRevealed: Boolean(profile.blindRevealed),
+    replayedWindows: Array.isArray(profile.replayedWindows) ? profile.replayedWindows : [],
+
+    startingBalance: profile.startingBalance ?? 10000,
+    balance: profile.balance ?? 10000,
+    positions: Array.isArray(profile.positions) ? profile.positions : [],
+    pendingOrders: Array.isArray(profile.pendingOrders) ? profile.pendingOrders : [],
+    closedTrades: Array.isArray(profile.closedTrades) ? profile.closedTrades : [],
+    savedRuns: Array.isArray(profile.savedRuns) ? profile.savedRuns : [],
+    viewingRunId: null,
+    highlightedTradeId: null,
+    strategies: mergedStrategies,
+  };
+}
+
+// Synchronous browser boot hydration so user's saved profile renders on frame 1 with zero reset flash
+const INITIAL_URL_USERNAME = getUsernameFromUrl();
+const INITIAL_ACTIVE_USERNAME = INITIAL_URL_USERNAME ?? getActiveUsername();
+const INITIAL_BOOT_PROFILE = INITIAL_ACTIVE_USERNAME
+  ? loadLocalProfile(INITIAL_ACTIVE_USERNAME)
+  : null;
 const INITIAL_LOCAL_WORKSPACE = loadLocalWorkspaceSnapshot();
 const INITIAL_LOCAL_BACKUP = loadLocalCoreBackup();
+const INITIAL_GH_CONFIG = loadGitHubSyncConfig();
+const INITIAL_KNOWN_PROFILES = listLocalProfileSummaries();
+const INITIAL_FAVBAR_POS = INITIAL_BOOT_PROFILE?.favoritesBarPos ?? loadLegacyFavBarPos();
 
 const INITIAL_MERGED_PANES: ChartPaneState[] =
-  INITIAL_LOCAL_WORKSPACE?.panes && INITIAL_LOCAL_WORKSPACE.panes.length >= 4
+  INITIAL_BOOT_PROFILE?.panes && INITIAL_BOOT_PROFILE.panes.length >= 4
+    ? INITIAL_BOOT_PROFILE.panes
+    : INITIAL_LOCAL_WORKSPACE?.panes && INITIAL_LOCAL_WORKSPACE.panes.length >= 4
     ? INITIAL_LOCAL_WORKSPACE.panes
     : INITIAL_PANES;
 
-const INITIAL_MERGED_FRICTIONS: Record<SymbolId, InstrumentFriction> = INITIAL_LOCAL_WORKSPACE?.frictions
+const INITIAL_MERGED_FRICTIONS: Record<SymbolId, InstrumentFriction> = INITIAL_BOOT_PROFILE?.frictions
+  ? { ...INITIAL_FRICTIONS, ...INITIAL_BOOT_PROFILE.frictions }
+  : INITIAL_LOCAL_WORKSPACE?.frictions
   ? { ...INITIAL_FRICTIONS, ...INITIAL_LOCAL_WORKSPACE.frictions }
   : INITIAL_FRICTIONS;
 
+const INITIAL_RAW_TEMPLATES =
+  INITIAL_BOOT_PROFILE?.drawingTemplates ?? INITIAL_LOCAL_BACKUP?.drawingTemplates;
+
 const INITIAL_MERGED_TEMPLATES: DrawingTemplate[] =
-  INITIAL_LOCAL_BACKUP?.drawingTemplates && INITIAL_LOCAL_BACKUP.drawingTemplates.length > 0
+  INITIAL_RAW_TEMPLATES && INITIAL_RAW_TEMPLATES.length > 0
     ? [
-        ...INITIAL_LOCAL_BACKUP.drawingTemplates,
+        ...INITIAL_RAW_TEMPLATES,
         ...DEFAULT_DRAWING_TEMPLATES.filter(
-          (dt) => !INITIAL_LOCAL_BACKUP.drawingTemplates!.some((t) => t.id === dt.id)
+          (dt) => !INITIAL_RAW_TEMPLATES.some((t) => t.id === dt.id)
         ),
       ]
     : DEFAULT_DRAWING_TEMPLATES;
 
-const INITIAL_SESSION_ID = INITIAL_LOCAL_BACKUP?.activeSessionId || makeSessionId();
+const INITIAL_SESSION_ID =
+  INITIAL_BOOT_PROFILE?.activeSessionId || INITIAL_LOCAL_BACKUP?.activeSessionId || makeSessionId();
 
 export const useTradingStore = create<TradingState>((set, get) => ({
   hydrated: false,
@@ -731,40 +1024,58 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   liveStreamEnabled: false,
   liveTicks: {},
 
-  layoutMode: INITIAL_LOCAL_WORKSPACE?.layoutMode ?? '1',
+  layoutMode: INITIAL_BOOT_PROFILE?.layoutMode ?? INITIAL_LOCAL_WORKSPACE?.layoutMode ?? '1',
   panes: INITIAL_MERGED_PANES,
-  activePaneId: INITIAL_LOCAL_WORKSPACE?.activePaneId ?? 'pane-1',
-  syncSymbol: INITIAL_LOCAL_WORKSPACE?.syncSymbol ?? true,
-  syncCrosshair: INITIAL_LOCAL_WORKSPACE?.syncCrosshair ?? true,
-  syncTime: INITIAL_LOCAL_WORKSPACE?.syncTime ?? true,
-  syncDrawings: INITIAL_LOCAL_WORKSPACE?.syncDrawings ?? true,
+  activePaneId: INITIAL_BOOT_PROFILE?.activePaneId ?? INITIAL_LOCAL_WORKSPACE?.activePaneId ?? 'pane-1',
+  syncSymbol: INITIAL_BOOT_PROFILE?.syncSymbol ?? INITIAL_LOCAL_WORKSPACE?.syncSymbol ?? true,
+  syncCrosshair: INITIAL_BOOT_PROFILE?.syncCrosshair ?? INITIAL_LOCAL_WORKSPACE?.syncCrosshair ?? true,
+  syncTime: INITIAL_BOOT_PROFILE?.syncTime ?? INITIAL_LOCAL_WORKSPACE?.syncTime ?? true,
+  syncDrawings: INITIAL_BOOT_PROFILE?.syncDrawings ?? INITIAL_LOCAL_WORKSPACE?.syncDrawings ?? true,
   crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
   syncedTimeRange: null,
 
   favoriteTimeframes:
+    INITIAL_BOOT_PROFILE?.favoriteTimeframes ??
     INITIAL_LOCAL_BACKUP?.favoriteTimeframes ?? ['1m', '5m', '15m', '30m', '1H', '4H', '1D'],
-  favoriteChartTypes: INITIAL_LOCAL_BACKUP?.favoriteChartTypes ?? ['candles', 'line'],
-  chartSettings: INITIAL_LOCAL_BACKUP?.chartSettings
+  favoriteChartTypes:
+    INITIAL_BOOT_PROFILE?.favoriteChartTypes ??
+    INITIAL_LOCAL_BACKUP?.favoriteChartTypes ?? ['candles', 'line'],
+  chartSettings: INITIAL_BOOT_PROFILE?.chartSettings
+    ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(INITIAL_BOOT_PROFILE.chartSettings) }
+    : INITIAL_LOCAL_BACKUP?.chartSettings
     ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(INITIAL_LOCAL_BACKUP.chartSettings) }
     : DEFAULT_CHART_SETTINGS,
-  chartTemplates: INITIAL_LOCAL_BACKUP?.chartTemplates ?? [],
-  defaultChartTemplateId: INITIAL_LOCAL_BACKUP?.defaultChartTemplateId ?? null,
+  chartTemplates: INITIAL_BOOT_PROFILE?.chartTemplates ?? INITIAL_LOCAL_BACKUP?.chartTemplates ?? [],
+  defaultChartTemplateId:
+    INITIAL_BOOT_PROFILE?.defaultChartTemplateId ??
+    INITIAL_LOCAL_BACKUP?.defaultChartTemplateId ??
+    null,
 
-  indicators: INITIAL_LOCAL_BACKUP?.indicators
+  indicators: INITIAL_BOOT_PROFILE?.indicators
+    ? filterValidIndicators(INITIAL_BOOT_PROFILE.indicators)
+    : INITIAL_LOCAL_BACKUP?.indicators
     ? filterValidIndicators(INITIAL_LOCAL_BACKUP.indicators)
     : DEFAULT_INDICATORS,
 
   activeSessionId: INITIAL_SESSION_ID,
   activeTool: 'crosshair',
-  magnetMode: INITIAL_LOCAL_WORKSPACE?.magnetMode ?? 'off',
-  stayInDrawingMode: INITIAL_LOCAL_WORKSPACE?.stayInDrawingMode ?? false,
-  lockAllDrawings: INITIAL_LOCAL_WORKSPACE?.lockAllDrawings ?? false,
-  hideDrawings: INITIAL_LOCAL_WORKSPACE?.hideDrawings ?? false,
-  hideIndicators: INITIAL_LOCAL_WORKSPACE?.hideIndicators ?? false,
-  hidePositions: INITIAL_LOCAL_WORKSPACE?.hidePositions ?? false,
-  favoriteTools: INITIAL_LOCAL_BACKUP?.favoriteTools ?? DEFAULT_FAVORITE_TOOLS,
-  showFavoritesBar: INITIAL_LOCAL_WORKSPACE?.showFavoritesBar ?? false,
-  drawings: (INITIAL_LOCAL_BACKUP?.drawings ?? []).map((d) =>
+  magnetMode: INITIAL_BOOT_PROFILE?.magnetMode ?? INITIAL_LOCAL_WORKSPACE?.magnetMode ?? 'off',
+  stayInDrawingMode:
+    INITIAL_BOOT_PROFILE?.stayInDrawingMode ?? INITIAL_LOCAL_WORKSPACE?.stayInDrawingMode ?? false,
+  lockAllDrawings:
+    INITIAL_BOOT_PROFILE?.lockAllDrawings ?? INITIAL_LOCAL_WORKSPACE?.lockAllDrawings ?? false,
+  hideDrawings: INITIAL_BOOT_PROFILE?.hideDrawings ?? INITIAL_LOCAL_WORKSPACE?.hideDrawings ?? false,
+  hideIndicators:
+    INITIAL_BOOT_PROFILE?.hideIndicators ?? INITIAL_LOCAL_WORKSPACE?.hideIndicators ?? false,
+  hidePositions:
+    INITIAL_BOOT_PROFILE?.hidePositions ?? INITIAL_LOCAL_WORKSPACE?.hidePositions ?? false,
+  favoriteTools:
+    INITIAL_BOOT_PROFILE?.favoriteTools ??
+    INITIAL_LOCAL_BACKUP?.favoriteTools ??
+    DEFAULT_FAVORITE_TOOLS,
+  showFavoritesBar:
+    INITIAL_BOOT_PROFILE?.showFavoritesBar ?? INITIAL_LOCAL_WORKSPACE?.showFavoritesBar ?? false,
+  drawings: (INITIAL_BOOT_PROFILE?.drawings ?? INITIAL_LOCAL_BACKUP?.drawings ?? []).map((d) =>
     d.sessionId ? d : { ...d, sessionId: INITIAL_SESSION_ID }
   ),
   selectedDrawingId: null,
@@ -774,53 +1085,102 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   undoStack: [],
   redoStack: [],
 
-  replayActive: INITIAL_LOCAL_WORKSPACE?.replayActive ?? false,
+  replayActive: INITIAL_BOOT_PROFILE?.replayActive ?? INITIAL_LOCAL_WORKSPACE?.replayActive ?? false,
   replayPickingBar: false,
   replayPlaying: false,
-  replaySpeed: INITIAL_LOCAL_WORKSPACE?.replaySpeed ?? 2,
-  replayStepSize: INITIAL_LOCAL_WORKSPACE?.replayStepSize ?? 'chart',
-  replayTimestamp: INITIAL_LOCAL_WORKSPACE?.replayTimestamp ?? null,
-  replayStartTs: INITIAL_LOCAL_WORKSPACE?.replayStartTs ?? null,
-  replayBarCount: INITIAL_LOCAL_WORKSPACE?.replayBarCount ?? 0,
+  replaySpeed: INITIAL_BOOT_PROFILE?.replaySpeed ?? INITIAL_LOCAL_WORKSPACE?.replaySpeed ?? 2,
+  replayStepSize:
+    INITIAL_BOOT_PROFILE?.replayStepSize ?? INITIAL_LOCAL_WORKSPACE?.replayStepSize ?? 'chart',
+  replayTimestamp:
+    INITIAL_BOOT_PROFILE?.replayTimestamp ?? INITIAL_LOCAL_WORKSPACE?.replayTimestamp ?? null,
+  replayStartTs:
+    INITIAL_BOOT_PROFILE?.replayStartTs ?? INITIAL_LOCAL_WORKSPACE?.replayStartTs ?? null,
+  replayBarCount:
+    INITIAL_BOOT_PROFILE?.replayBarCount ?? INITIAL_LOCAL_WORKSPACE?.replayBarCount ?? 0,
   replayJumpSeq: 0,
   replayContextHours: 24,
   replayStepEvent: null,
   replayDatePickerOpen: false,
-  blindMode: INITIAL_LOCAL_WORKSPACE?.blindMode ?? false,
-  blindRevealed: INITIAL_LOCAL_WORKSPACE?.blindRevealed ?? false,
-  replayedWindows: INITIAL_LOCAL_BACKUP?.replayedWindows ?? [],
+  blindMode: INITIAL_BOOT_PROFILE?.blindMode ?? INITIAL_LOCAL_WORKSPACE?.blindMode ?? false,
+  blindRevealed:
+    INITIAL_BOOT_PROFILE?.blindRevealed ?? INITIAL_LOCAL_WORKSPACE?.blindRevealed ?? false,
+  replayedWindows:
+    INITIAL_BOOT_PROFILE?.replayedWindows ?? INITIAL_LOCAL_BACKUP?.replayedWindows ?? [],
 
-  startingBalance: INITIAL_LOCAL_BACKUP?.startingBalance ?? 10000,
-  balance: INITIAL_LOCAL_BACKUP?.balance ?? 10000,
-  positions: INITIAL_LOCAL_BACKUP?.positions ?? [],
-  pendingOrders: INITIAL_LOCAL_BACKUP?.pendingOrders ?? [],
-  closedTrades: INITIAL_LOCAL_BACKUP?.closedTrades ?? [],
-  savedRuns: INITIAL_LOCAL_BACKUP?.savedRuns ?? [],
+  startingBalance:
+    INITIAL_BOOT_PROFILE?.startingBalance ?? INITIAL_LOCAL_BACKUP?.startingBalance ?? 10000,
+  balance: INITIAL_BOOT_PROFILE?.balance ?? INITIAL_LOCAL_BACKUP?.balance ?? 10000,
+  positions: INITIAL_BOOT_PROFILE?.positions ?? INITIAL_LOCAL_BACKUP?.positions ?? [],
+  pendingOrders: INITIAL_BOOT_PROFILE?.pendingOrders ?? INITIAL_LOCAL_BACKUP?.pendingOrders ?? [],
+  closedTrades: INITIAL_BOOT_PROFILE?.closedTrades ?? INITIAL_LOCAL_BACKUP?.closedTrades ?? [],
+  savedRuns: INITIAL_BOOT_PROFILE?.savedRuns ?? INITIAL_LOCAL_BACKUP?.savedRuns ?? [],
   viewingRunId: null,
   highlightedTradeId: null,
   frictions: INITIAL_MERGED_FRICTIONS,
-  orderPanelOpen: INITIAL_LOCAL_WORKSPACE?.orderPanelOpen ?? false,
+  orderPanelOpen:
+    INITIAL_BOOT_PROFILE?.orderPanelOpen ?? INITIAL_LOCAL_WORKSPACE?.orderPanelOpen ?? false,
   orderDraft: null,
-  quickOrderLotsBySymbol: { ...DEFAULT_QUICK_LOTS },
-  quickOrderMode: 'lots',
-  alerts: loadSavedAlerts(),
+  quickOrderLotsBySymbol: {
+    ...DEFAULT_QUICK_LOTS,
+    ...(INITIAL_BOOT_PROFILE?.quickOrderLotsBySymbol ?? {}),
+  },
+  quickOrderMode: INITIAL_BOOT_PROFILE?.quickOrderMode ?? 'lots',
+  orderPanelPrefs: {
+    ...DEFAULT_ORDER_PANEL_PREFS,
+    ...(INITIAL_BOOT_PROFILE?.orderPanelPrefs ?? {}),
+  },
+  favoritesBarPos: INITIAL_FAVBAR_POS,
+  alerts: INITIAL_BOOT_PROFILE?.alerts ?? loadSavedAlerts(),
   checklistItems:
-    INITIAL_LOCAL_BACKUP?.checklistItems && INITIAL_LOCAL_BACKUP.checklistItems.length > 0
+    INITIAL_BOOT_PROFILE?.checklistItems && INITIAL_BOOT_PROFILE.checklistItems.length > 0
+      ? INITIAL_BOOT_PROFILE.checklistItems
+      : INITIAL_LOCAL_BACKUP?.checklistItems && INITIAL_LOCAL_BACKUP.checklistItems.length > 0
       ? INITIAL_LOCAL_BACKUP.checklistItems
       : DEFAULT_CHECKLIST_ITEMS,
-  selectedChecklistIds: INITIAL_LOCAL_WORKSPACE?.selectedChecklistIds ?? [],
+  selectedChecklistIds:
+    INITIAL_BOOT_PROFILE?.selectedChecklistIds ??
+    INITIAL_LOCAL_WORKSPACE?.selectedChecklistIds ??
+    [],
 
-  strategies: BUILT_IN_STRATEGIES,
+  activeProfileUsername: INITIAL_ACTIVE_USERNAME,
+  activeProfileDisplayName:
+    INITIAL_BOOT_PROFILE?.displayName ?? INITIAL_ACTIVE_USERNAME ?? null,
+  activeProfileAvatarColor:
+    INITIAL_BOOT_PROFILE?.avatarColor ??
+    (INITIAL_ACTIVE_USERNAME ? getAvatarColor(INITIAL_ACTIVE_USERNAME) : '#2962FF'),
+  profileSyncStatus: 'local',
+  profileSyncError: null,
+  profileLastSavedAt: INITIAL_BOOT_PROFILE?.updatedAt ?? null,
+  knownProfiles: INITIAL_KNOWN_PROFILES,
+  githubSyncConfig: INITIAL_GH_CONFIG,
+
+  strategies:
+    INITIAL_BOOT_PROFILE?.strategies && INITIAL_BOOT_PROFILE.strategies.length > 0
+      ? [
+          ...INITIAL_BOOT_PROFILE.strategies,
+          ...BUILT_IN_STRATEGIES.filter(
+            (bs) => !INITIAL_BOOT_PROFILE.strategies!.some((s) => s.id === bs.id)
+          ),
+        ]
+      : BUILT_IN_STRATEGIES,
   activeStrategyResult: null,
 
-  rightSidebarOpen: INITIAL_LOCAL_WORKSPACE?.rightSidebarOpen ?? true,
-  rightSidebarTab: INITIAL_LOCAL_WORKSPACE?.rightSidebarTab ?? 'watchlist',
-  bottomDrawerOpen: INITIAL_LOCAL_WORKSPACE?.bottomDrawerOpen ?? false,
-  bottomDrawerTab: INITIAL_LOCAL_WORKSPACE?.bottomDrawerTab ?? 'positions',
-  bottomDrawerHeight: INITIAL_LOCAL_WORKSPACE?.bottomDrawerHeight ?? 290,
+  rightSidebarOpen:
+    INITIAL_BOOT_PROFILE?.rightSidebarOpen ?? INITIAL_LOCAL_WORKSPACE?.rightSidebarOpen ?? true,
+  rightSidebarTab:
+    INITIAL_BOOT_PROFILE?.rightSidebarTab ?? INITIAL_LOCAL_WORKSPACE?.rightSidebarTab ?? 'watchlist',
+  bottomDrawerOpen:
+    INITIAL_BOOT_PROFILE?.bottomDrawerOpen ?? INITIAL_LOCAL_WORKSPACE?.bottomDrawerOpen ?? false,
+  bottomDrawerTab:
+    INITIAL_BOOT_PROFILE?.bottomDrawerTab ??
+    INITIAL_LOCAL_WORKSPACE?.bottomDrawerTab ??
+    'positions',
+  bottomDrawerHeight:
+    INITIAL_BOOT_PROFILE?.bottomDrawerHeight ?? INITIAL_LOCAL_WORKSPACE?.bottomDrawerHeight ?? 290,
   activeModal: null,
   confirmDialog: null,
   toastMessage: null,
+  toastTone: 'info',
   maximizedPaneId: null,
   resetChartSeq: 0,
   chartNavEvent: null,
@@ -990,6 +1350,42 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
       // Await parallel server datasets fetch started at the top of hydration
       await datasetsTask;
+
+      // Sync username profile (from ?user=... link or last remembered username) & discover team profiles
+      const urlUser = getUsernameFromUrl();
+      const targetUser = urlUser ?? get().activeProfileUsername ?? getActiveUsername();
+      void get().refreshKnownProfiles();
+      if (targetUser) {
+        const ghCfg = get().githubSyncConfig;
+        const loaded = await loadFreshestProfile(targetUser, ghCfg);
+        if (loaded.profile) {
+          const curSaved = get().profileLastSavedAt ?? 0;
+          const isDifferentUser = get().activeProfileUsername !== loaded.profile.username;
+          if (isDifferentUser || loaded.profile.updatedAt > curSaved || urlUser != null) {
+            suppressProfileAutoSync = true;
+            try {
+              set({
+                ...profileToStorePatch(loaded.profile),
+                profileSyncStatus:
+                  loaded.source === 'github'
+                    ? 'synced_github'
+                    : loaded.source === 'server'
+                    ? 'synced_server'
+                    : 'local',
+              });
+            } finally {
+              suppressProfileAutoSync = false;
+            }
+          }
+          setActiveUsername(loaded.profile.username);
+          if (urlUser) {
+            get().showToast(`Loaded profile @${loaded.profile.username}`, 'success');
+          }
+        } else if (urlUser) {
+          // Direct ?user=name link for a brand new teammate -> create profile cleanly
+          await get().switchProfile(urlUser, { seedFromCurrent: false, silent: false });
+        }
+      }
     } catch {
       await datasetsTask.catch(() => {});
       set({ hydrated: true, datasetsLoading: false });
@@ -3010,11 +3406,382 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   setQuickOrderMode: (quickOrderMode) => set({ quickOrderMode }),
 
+  updateOrderPanelPrefs: (patch) =>
+    set((state) => ({
+      orderPanelPrefs: { ...state.orderPanelPrefs, ...patch },
+    })),
+
+  setFavoritesBarPos: (pos) => {
+    set({ favoritesBarPos: pos });
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('quantreplay:favbar_pos:v1', JSON.stringify(pos));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  },
+
   openOrderTicketWithDraft: (draft) =>
     set({
       orderDraft: { ...draft, seq: ++orderDraftSeq },
       orderPanelOpen: true,
     }),
+
+  refreshKnownProfiles: async () => {
+    const cfg = get().githubSyncConfig;
+    const { profiles } = await listAllAvailableProfiles(cfg);
+    set({ knownProfiles: profiles });
+  },
+
+  setGitHubSyncConfig: (patch) => {
+    const next: GitHubSyncConfig = {
+      ...get().githubSyncConfig,
+      ...patch,
+    };
+    saveGitHubSyncConfig(next);
+    set({ githubSyncConfig: next, profileSyncError: null });
+    void get().refreshKnownProfiles();
+  },
+
+  switchProfile: async (rawUsername, options) => {
+    const norm = normalizeUsername(rawUsername);
+    if (!isValidUsername(norm)) {
+      get().showToast('Username must be 2–24 chars (letters, numbers, - or _)', 'warning');
+      return false;
+    }
+
+    const prevState = get();
+    // Flush previous profile before switching so zero edits are lost
+    if (prevState.activeProfileUsername && prevState.activeProfileUsername !== norm) {
+      const prevSnap = buildUserProfileSnapshot(prevState, prevState.activeProfileUsername);
+      saveProfileLocally(prevSnap);
+      void syncProfileRemotely(prevSnap, { ghConfig: prevState.githubSyncConfig });
+    }
+
+    set({ profileSyncStatus: 'saving', profileSyncError: null });
+    const ghCfg = get().githubSyncConfig;
+    const loaded = await loadFreshestProfile(norm, ghCfg);
+
+    if (loaded.profile) {
+      suppressProfileAutoSync = true;
+      try {
+        set({
+          ...profileToStorePatch(loaded.profile),
+          profileSyncStatus:
+            loaded.source === 'github'
+              ? 'synced_github'
+              : loaded.source === 'server'
+              ? 'synced_server'
+              : 'local',
+          profileSyncError: loaded.githubError ?? null,
+        });
+      } finally {
+        suppressProfileAutoSync = false;
+      }
+      setActiveUsername(norm);
+      updateUrlUsername(norm);
+      saveAlertsToStorage(loaded.profile.alerts);
+      void get().refreshKnownProfiles();
+      if (!options?.silent) {
+        const srcLabel =
+          loaded.source === 'github'
+            ? ' from GitHub'
+            : loaded.source === 'server'
+            ? ' from server'
+            : '';
+        get().showToast(`Switched to @${norm}${srcLabel}`, 'success');
+      }
+      return true;
+    }
+
+    // Create a new profile (either seeding current workspace or clean factory defaults)
+    const displayName = options?.displayName?.trim() || norm;
+    const avatarColor = getAvatarColor(norm);
+    const seedFromCurrent =
+      options?.seedFromCurrent ?? prevState.activeProfileUsername == null;
+
+    let newProfile: UserProfileData;
+    if (seedFromCurrent) {
+      newProfile = {
+        ...buildUserProfileSnapshot(get(), norm, displayName),
+        avatarColor,
+      };
+    } else {
+      const freshSession = makeSessionId();
+      newProfile = {
+        version: 2,
+        username: norm,
+        displayName,
+        avatarColor,
+        updatedAt: Date.now(),
+        demoModeEnabled: false,
+        layoutMode: '1',
+        panes: INITIAL_PANES.map((p) => ({ ...p })),
+        activePaneId: 'pane-1',
+        syncSymbol: true,
+        syncCrosshair: true,
+        syncTime: true,
+        syncDrawings: true,
+        magnetMode: 'off',
+        stayInDrawingMode: false,
+        lockAllDrawings: false,
+        hideDrawings: false,
+        hideIndicators: false,
+        hidePositions: false,
+        showFavoritesBar: false,
+        favoritesBarPos: { x: 64, y: 204 },
+        rightSidebarOpen: true,
+        rightSidebarTab: 'watchlist',
+        bottomDrawerOpen: false,
+        bottomDrawerTab: 'positions',
+        bottomDrawerHeight: 290,
+        orderPanelOpen: false,
+        chartSettings: { ...DEFAULT_CHART_SETTINGS },
+        chartTemplates: [],
+        defaultChartTemplateId: null,
+        favoriteTimeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D'],
+        favoriteChartTypes: ['candles', 'line'],
+        favoriteTools: [...DEFAULT_FAVORITE_TOOLS],
+        indicators: DEFAULT_INDICATORS.map((ind) => ({ ...ind })),
+        quickOrderLotsBySymbol: { ...DEFAULT_QUICK_LOTS },
+        quickOrderMode: 'lots',
+        orderPanelPrefs: { ...DEFAULT_ORDER_PANEL_PREFS },
+        frictions: { ...INITIAL_FRICTIONS },
+        checklistItems: DEFAULT_CHECKLIST_ITEMS.map((c) => ({ ...c })),
+        selectedChecklistIds: [],
+        activeSessionId: freshSession,
+        drawings: [],
+        drawingTemplates: [...DEFAULT_DRAWING_TEMPLATES],
+        alerts: [],
+        replayActive: false,
+        replayTimestamp: null,
+        replayStartTs: null,
+        replayBarCount: 0,
+        replaySpeed: 2,
+        replayStepSize: 'chart',
+        blindMode: false,
+        blindRevealed: false,
+        replayedWindows: [],
+        startingBalance: 10000,
+        balance: 10000,
+        positions: [],
+        pendingOrders: [],
+        closedTrades: [],
+        savedRuns: [],
+        strategies: BUILT_IN_STRATEGIES,
+      };
+    }
+
+    suppressProfileAutoSync = true;
+    try {
+      set({
+        ...profileToStorePatch(newProfile),
+        profileSyncStatus: 'saving',
+      });
+    } finally {
+      suppressProfileAutoSync = false;
+    }
+
+    setActiveUsername(norm);
+    updateUrlUsername(norm);
+    saveProfileLocally(newProfile);
+    saveAlertsToStorage(newProfile.alerts);
+
+    const syncRes = await syncProfileRemotely(newProfile, { ghConfig: ghCfg, force: true });
+    set({
+      profileSyncStatus: syncRes.status,
+      profileSyncError: syncRes.message ?? null,
+      profileLastSavedAt: newProfile.updatedAt,
+    });
+    void get().refreshKnownProfiles();
+
+    if (!options?.silent) {
+      if (syncRes.status === 'synced_github') {
+        get().showToast(`Created @${norm} & synced to GitHub`, 'success');
+      } else if (syncRes.status === 'error') {
+        get().showToast(`Created @${norm} locally (GitHub sync: ${syncRes.message})`, 'warning');
+      } else {
+        get().showToast(`Profile @${norm} ready — all changes auto-save`, 'success');
+      }
+    }
+    return true;
+  },
+
+  syncActiveProfileNow: async (options) => {
+    const state = get();
+    const uname = state.activeProfileUsername;
+    if (!uname) {
+      const snap = extractWorkspaceSnapshot(state);
+      saveLocalWorkspaceSnapshot(snap);
+      void persistence.saveWorkspace(snap);
+      if (!options?.silent) {
+        state.showToast('Workspace saved locally (pick a username to sync)', 'info');
+      }
+      return;
+    }
+
+    const profile = buildUserProfileSnapshot(state, uname);
+    saveProfileLocally(profile);
+    set({ profileSyncStatus: 'saving', profileSyncError: null });
+
+    const syncRes = await syncProfileRemotely(profile, {
+      ghConfig: state.githubSyncConfig,
+      force: options?.force ?? true,
+    });
+
+    set({
+      profileSyncStatus: syncRes.status,
+      profileSyncError: syncRes.message ?? null,
+      profileLastSavedAt: profile.updatedAt,
+    });
+    void get().refreshKnownProfiles();
+
+    if (!options?.silent) {
+      if (syncRes.status === 'synced_github') {
+        get().showToast(`@${uname} saved to GitHub`, 'success');
+      } else if (syncRes.status === 'synced_server') {
+        get().showToast(`@${uname} saved to server`, 'success');
+      } else if (syncRes.status === 'error') {
+        get().showToast(`Saved locally — GitHub error: ${syncRes.message}`, 'error');
+      } else {
+        get().showToast(`@${uname} saved locally`, 'success');
+      }
+    }
+  },
+
+  copySettingsFromProfile: async (sourceUsername, mode = 'settings_only') => {
+    const normSource = normalizeUsername(sourceUsername);
+    if (!isValidUsername(normSource)) return false;
+
+    const ghCfg = get().githubSyncConfig;
+    const loaded = await loadFreshestProfile(normSource, ghCfg);
+    if (!loaded.profile) {
+      get().showToast(`Profile @${normSource} not found`, 'error');
+      return false;
+    }
+
+    const src = loaded.profile;
+    const cur = get();
+
+    if (mode === 'full') {
+      const fullPatch = profileToStorePatch(src);
+      set({
+        ...fullPatch,
+        activeProfileUsername: cur.activeProfileUsername,
+        activeProfileDisplayName: cur.activeProfileDisplayName,
+        activeProfileAvatarColor: cur.activeProfileAvatarColor,
+      });
+    } else {
+      // Copy visual/indicator/layout/order settings while preserving your own drawings, trades & balance
+      set({
+        layoutMode: src.layoutMode ?? cur.layoutMode,
+        panes: src.panes && src.panes.length >= 4 ? src.panes : cur.panes,
+        activePaneId: src.activePaneId ?? cur.activePaneId,
+        syncSymbol: src.syncSymbol ?? cur.syncSymbol,
+        syncCrosshair: src.syncCrosshair ?? cur.syncCrosshair,
+        syncTime: src.syncTime ?? cur.syncTime,
+        syncDrawings: src.syncDrawings ?? cur.syncDrawings,
+        chartSettings: src.chartSettings
+          ? { ...DEFAULT_CHART_SETTINGS, ...normalizeChartSettings(src.chartSettings) }
+          : cur.chartSettings,
+        chartTemplates: src.chartTemplates ?? cur.chartTemplates,
+        defaultChartTemplateId: src.defaultChartTemplateId ?? cur.defaultChartTemplateId,
+        favoriteTimeframes: src.favoriteTimeframes ?? cur.favoriteTimeframes,
+        favoriteChartTypes: src.favoriteChartTypes ?? cur.favoriteChartTypes,
+        favoriteTools: src.favoriteTools ?? cur.favoriteTools,
+        showFavoritesBar: src.showFavoritesBar ?? cur.showFavoritesBar,
+        indicators: Array.isArray(src.indicators)
+          ? filterValidIndicators(src.indicators)
+          : cur.indicators,
+        drawingTemplates:
+          src.drawingTemplates && src.drawingTemplates.length > 0
+            ? src.drawingTemplates
+            : cur.drawingTemplates,
+        quickOrderLotsBySymbol: {
+          ...cur.quickOrderLotsBySymbol,
+          ...(src.quickOrderLotsBySymbol ?? {}),
+        },
+        quickOrderMode: src.quickOrderMode ?? cur.quickOrderMode,
+        orderPanelPrefs: { ...DEFAULT_ORDER_PANEL_PREFS, ...(src.orderPanelPrefs ?? {}) },
+        checklistItems:
+          src.checklistItems && src.checklistItems.length > 0
+            ? src.checklistItems
+            : cur.checklistItems,
+      });
+    }
+
+    if (get().activeProfileUsername) {
+      await get().syncActiveProfileNow({ silent: true, force: true });
+    }
+    get().showToast(
+      mode === 'full'
+        ? `Cloned full workspace from @${normSource}`
+        : `Copied chart settings, indicators & layout from @${normSource}`,
+      'success'
+    );
+    return true;
+  },
+
+  exportActiveProfileJson: () => {
+    const state = get();
+    const uname = state.activeProfileUsername || 'guest';
+    const profile = buildUserProfileSnapshot(state, uname);
+    return JSON.stringify(profile, null, 2);
+  },
+
+  importProfileJson: async (rawJson) => {
+    try {
+      const parsed = JSON.parse(rawJson) as unknown;
+      const fallbackName = get().activeProfileUsername || 'imported';
+      const validated = validateProfilePayload(parsed, fallbackName);
+      if (!validated) {
+        get().showToast('Invalid QuantReplay profile JSON file', 'error');
+        return false;
+      }
+      const targetUsername = get().activeProfileUsername || validated.username;
+      const merged: UserProfileData = {
+        ...validated,
+        username: targetUsername,
+        displayName: get().activeProfileDisplayName || validated.displayName || targetUsername,
+        updatedAt: Date.now(),
+      };
+      suppressProfileAutoSync = true;
+      try {
+        set(profileToStorePatch(merged));
+      } finally {
+        suppressProfileAutoSync = false;
+      }
+      setActiveUsername(targetUsername);
+      updateUrlUsername(targetUsername);
+      saveProfileLocally(merged);
+      await get().syncActiveProfileNow({ silent: true, force: true });
+      get().showToast(`Imported profile into @${targetUsername}`, 'success');
+      return true;
+    } catch {
+      get().showToast('Could not parse profile JSON file', 'error');
+      return false;
+    }
+  },
+
+  deleteUserProfile: async (username) => {
+    const norm = normalizeUsername(username);
+    if (!isValidUsername(norm)) return;
+    await removeProfileLocally(norm);
+    if (get().activeProfileUsername === norm) {
+      setActiveUsername(null);
+      updateUrlUsername(null);
+      set({
+        activeProfileUsername: null,
+        activeProfileDisplayName: null,
+        profileSyncStatus: 'local',
+        profileSyncError: null,
+        profileLastSavedAt: null,
+      });
+    }
+    await get().refreshKnownProfiles();
+    get().showToast(`Removed local profile @${norm}`, 'info');
+  },
 
   addAlert: ({ symbol, price, condition = 'crossing', message = '' }) => {
     const spec = INSTRUMENTS[symbol];
@@ -3116,12 +3883,17 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   requestConfirm: (confirmDialog) => set({ confirmDialog }),
   closeConfirm: () => set({ confirmDialog: null }),
 
-  showToast: (msg) => {
+  showToast: (msg, tone = 'info') => {
     if (toastTimer) clearTimeout(toastTimer);
-    set({ toastMessage: msg });
+    set({ toastMessage: msg, toastTone: tone });
     toastTimer = setTimeout(() => {
       set({ toastMessage: null });
-    }, 3200);
+    }, 3400);
+  },
+
+  dismissToast: () => {
+    if (toastTimer) clearTimeout(toastTimer);
+    set({ toastMessage: null });
   },
   togglePaneInvertScale: (paneId) => {
     set((state) => ({
@@ -3343,7 +4115,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const snap = extractWorkspaceSnapshot(state);
     saveLocalWorkspaceSnapshot(snap);
     void persistence.saveWorkspace(snap);
-    state.showToast('Chart layout & workspace saved');
+    if (state.activeProfileUsername) {
+      void state.syncActiveProfileNow({ force: true });
+    } else {
+      state.showToast('Chart layout & workspace saved', 'success');
+    }
   },
 
   toggleMaximizePane: (paneId) =>
@@ -3388,15 +4164,23 @@ if (typeof window !== 'undefined') {
       indicators: state.indicators,
       checklistItems: state.checklistItems,
     });
+
+    if (state.activeProfileUsername && !suppressProfileAutoSync) {
+      const profile = buildUserProfileSnapshot(state, state.activeProfileUsername);
+      saveProfileLocally(profile);
+    }
   };
 
   let workspaceLocalTimer: ReturnType<typeof setTimeout> | null = null;
   let coreLocalTimer: ReturnType<typeof setTimeout> | null = null;
+  let profileLocalTimer: ReturnType<typeof setTimeout> | null = null;
+  let profileRemoteTimer: ReturnType<typeof setTimeout> | null = null;
 
   useTradingStore.subscribe((state, prev) => {
     if (!state.hydrated) return;
 
-    if (hasWorkspaceChanged(prev, state)) {
+    const workspaceChanged = hasWorkspaceChanged(prev, state);
+    if (workspaceChanged) {
       if (workspaceLocalTimer) clearTimeout(workspaceLocalTimer);
       workspaceLocalTimer = setTimeout(() => {
         workspaceLocalTimer = null;
@@ -3432,6 +4216,14 @@ if (typeof window !== 'undefined') {
       prev.indicators !== state.indicators ||
       prev.checklistItems !== state.checklistItems;
 
+    const extraProfileChanged =
+      prev.quickOrderLotsBySymbol !== state.quickOrderLotsBySymbol ||
+      prev.quickOrderMode !== state.quickOrderMode ||
+      prev.orderPanelPrefs !== state.orderPanelPrefs ||
+      prev.favoritesBarPos !== state.favoritesBarPos ||
+      prev.alerts !== state.alerts ||
+      prev.strategies !== state.strategies;
+
     if (coreChanged) {
       if (coreLocalTimer) clearTimeout(coreLocalTimer);
       coreLocalTimer = setTimeout(() => {
@@ -3460,6 +4252,43 @@ if (typeof window !== 'undefined') {
         });
       }, 180);
     }
+
+    // Automatic per-username profile persistence (instant local + debounced GitHub/Server push)
+    if (
+      state.activeProfileUsername &&
+      !suppressProfileAutoSync &&
+      (workspaceChanged || coreChanged || extraProfileChanged)
+    ) {
+      if (profileLocalTimer) clearTimeout(profileLocalTimer);
+      profileLocalTimer = setTimeout(() => {
+        profileLocalTimer = null;
+        const latest = useTradingStore.getState();
+        if (!latest.activeProfileUsername) return;
+        const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
+        saveProfileLocally(profile);
+        useTradingStore.setState({ profileLastSavedAt: profile.updatedAt });
+      }, 220);
+
+      if (profileRemoteTimer) clearTimeout(profileRemoteTimer);
+      profileRemoteTimer = setTimeout(() => {
+        profileRemoteTimer = null;
+        const latest = useTradingStore.getState();
+        if (!latest.activeProfileUsername) return;
+        const cfg = latest.githubSyncConfig;
+        const hasGhWrite = Boolean(cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && cfg.autoSync);
+        if (hasGhWrite) {
+          useTradingStore.setState({ profileSyncStatus: 'saving', profileSyncError: null });
+        }
+        const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
+        void syncProfileRemotely(profile, { ghConfig: cfg, force: false }).then((res) => {
+          useTradingStore.setState({
+            profileSyncStatus: res.status,
+            profileSyncError: res.message ?? null,
+            profileLastSavedAt: profile.updatedAt,
+          });
+        });
+      }, 3500);
+    }
   });
 
   window.addEventListener('pagehide', () => {
@@ -3470,7 +4299,13 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       const state = useTradingStore.getState();
-      if (state.hydrated) flushAllToBrowserStorage(state);
+      if (state.hydrated) {
+        flushAllToBrowserStorage(state);
+        if (state.activeProfileUsername && !suppressProfileAutoSync) {
+          const profile = buildUserProfileSnapshot(state, state.activeProfileUsername);
+          void syncProfileRemotely(profile, { ghConfig: state.githubSyncConfig, force: false });
+        }
+      }
     }
   });
 }

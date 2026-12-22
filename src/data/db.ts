@@ -19,7 +19,7 @@ import {
 } from './types';
 
 const DB_NAME = 'QuantReplayDB';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 
 export type StoreName =
   | 'datasets'
@@ -31,7 +31,8 @@ export type StoreName =
   | 'history_chunks'
   | 'screenshots'
   | 'runs'
-  | 'replayed_windows';
+  | 'replayed_windows'
+  | 'profiles';
 
 export interface HistoryChunkRecord {
   key: string;
@@ -85,6 +86,7 @@ function openDB(): Promise<IDBDatabase> {
         'screenshots',
         'runs',
         'replayed_windows',
+        'profiles',
       ];
       for (const name of stores) {
         if (!db.objectStoreNames.contains(name)) {
@@ -137,6 +139,21 @@ export async function dbGet<T>(storeName: StoreName, key: string): Promise<T | n
     });
   } catch {
     return null;
+  }
+}
+
+export async function dbGetAll<T>(storeName: StoreName): Promise<T[]> {
+  if (!isIndexedDbAvailable()) return [];
+  try {
+    const db = await openDB();
+    return await new Promise<T[]>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as T[]) : []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
   }
 }
 
@@ -402,6 +419,13 @@ export const persistence = {
     dbSet('preferences', 'workspace_v1', workspace),
   loadWorkspace: () =>
     dbGet<import('./browserStorage').PersistedWorkspaceSnapshot>('preferences', 'workspace_v1'),
+
+  saveProfile: (username: string, profile: import('./types').UserProfileData) =>
+    dbSet('profiles', username, profile),
+  loadProfile: (username: string) =>
+    dbGet<import('./types').UserProfileData>('profiles', username),
+  deleteProfile: (username: string) => dbDelete('profiles', username),
+  listProfiles: () => dbGetAll<import('./types').UserProfileData>('profiles'),
 
   saveHistoryChunk,
   loadHistoryChunk,

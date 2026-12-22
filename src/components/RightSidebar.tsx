@@ -60,6 +60,7 @@ export const RightSidebar: React.FC = () => {
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
   const frictions = useTradingStore((s) => s.frictions);
   const alerts = useTradingStore((s) => s.alerts);
+  const positions = useTradingStore((s) => s.positions);
   const liveTicks = useTradingStore((s) => s.liveTicks);
   const quickOrderLotsBySymbol = useTradingStore((s) => s.quickOrderLotsBySymbol);
 
@@ -87,6 +88,7 @@ export const RightSidebar: React.FC = () => {
   const [renameDraft, setRenameDraft] = useState('');
   const [foldersCollapsed, setFoldersCollapsed] = useState<Record<string, boolean>>({});
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({});
+  const [watchlistFilter, setWatchlistFilter] = useState('');
   const [alertPriceInput, setAlertPriceInput] = useState<string>('');
   const [alertCond, setAlertCond] = useState<AlertCondition>('crossing');
   const [alertMsg, setAlertMsg] = useState<string>('');
@@ -155,12 +157,35 @@ export const RightSidebar: React.FC = () => {
   const activeRow = watchlistRows.find((r) => r.inst.id === activePane.symbol) ?? watchlistRows[0];
 
   const groupedWatchlist = useMemo(() => {
+    const q = watchlistFilter.trim().toLowerCase();
     const order = ['Crypto', 'Metals', 'Indices', 'Forex'] as const;
-    return order.map((cls) => ({
-      section: cls,
-      rows: watchlistRows.filter((r) => r.inst.assetClass === cls),
-    }));
-  }, [watchlistRows]);
+    return order
+      .map((cls) => ({
+        section: cls,
+        rows: watchlistRows.filter((r) => {
+          if (r.inst.assetClass !== cls) return false;
+          if (!q) return true;
+          return (
+            r.inst.ticker.toLowerCase().includes(q) ||
+            r.inst.displayName.toLowerCase().includes(q) ||
+            r.inst.id.toLowerCase().includes(q)
+          );
+        }),
+      }))
+      .filter((g) => g.rows.length > 0);
+  }, [watchlistRows, watchlistFilter]);
+
+  const symbolBadgeStats = useMemo(() => {
+    const posCount: Record<string, number> = {};
+    const alertCount: Record<string, number> = {};
+    for (const p of positions) {
+      posCount[p.symbol] = (posCount[p.symbol] ?? 0) + 1;
+    }
+    for (const a of alerts) {
+      if (a.active) alertCount[a.symbol] = (alertCount[a.symbol] ?? 0) + 1;
+    }
+    return { posCount, alertCount };
+  }, [positions, alerts]);
 
   const symbolDrawings = useMemo(
     () =>
@@ -289,6 +314,18 @@ export const RightSidebar: React.FC = () => {
               </div>
             ) : (
               <>
+                {/* Quick Filter */}
+                <div className="px-2.5 pb-1.5 shrink-0">
+                  <input
+                    type="text"
+                    value={watchlistFilter}
+                    onChange={(e) => setWatchlistFilter(e.target.value)}
+                    placeholder="Filter symbols..."
+                    aria-label="Filter watchlist symbols"
+                    className="w-full h-7 bg-[#161616] border border-[#2E2E2E] focus:border-[#2962FF] rounded px-2 text-[11.5px] text-[#DBDBDB] placeholder:text-[#787B86] focus:outline-none"
+                  />
+                </div>
+
                 {/* 4-Column Header */}
                 <div className="grid grid-cols-[minmax(88px,1fr)_64px_50px_48px] gap-1 px-2.5 py-1.5 text-[12px] text-[#9598A1] border-b border-[#2E2E2E] shrink-0">
                   <span>Symbol</span>
@@ -347,6 +384,20 @@ export const RightSidebar: React.FC = () => {
                                   <span className="text-[12.5px] font-medium truncate">
                                     {inst.ticker.replace('/', '')}
                                   </span>
+                                  {(symbolBadgeStats.posCount[inst.id] ?? 0) > 0 && (
+                                    <span
+                                      title={`${symbolBadgeStats.posCount[inst.id]} open position(s)`}
+                                      className="px-1 py-px rounded bg-[#2962FF]/25 text-[#7CA8FF] text-[9.5px] font-semibold tabular-nums shrink-0"
+                                    >
+                                      {symbolBadgeStats.posCount[inst.id]}P
+                                    </span>
+                                  )}
+                                  {(symbolBadgeStats.alertCount[inst.id] ?? 0) > 0 && (
+                                    <Bell
+                                      aria-label={`${symbolBadgeStats.alertCount[inst.id]} active alert(s)`}
+                                      className="w-3 h-3 text-[#F7A600] shrink-0"
+                                    />
+                                  )}
                                 </div>
                                 {hasData && price != null ? (
                                   <>

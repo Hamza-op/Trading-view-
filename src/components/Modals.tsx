@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Database,
@@ -58,6 +58,8 @@ export const Modals: React.FC = () => {
 const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'All' | AssetClass>('All');
+  const [activeIdx, setActiveIdx] = useState(0);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const panes = useTradingStore((s) => s.panes);
   const serverDatasets = useTradingStore((s) => s.serverDatasets);
@@ -81,6 +83,22 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     );
   });
 
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [query, filter]);
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector(`[data-sym-idx="${activeIdx}"]`);
+    if (el && 'scrollIntoView' in el) {
+      (el as HTMLElement).scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIdx]);
+
+  const handleSelect = (symbolId: SymbolId) => {
+    setPaneSymbol(activePane.id, symbolId);
+    onClose();
+  };
+
   return (
     <div
       role="dialog"
@@ -88,7 +106,10 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       className="w-full max-w-xl max-h-[88dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
-        <h2 className="text-sm font-semibold text-[#DBDBDB]">Symbol Search</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-[#DBDBDB]">Symbol Search</h2>
+          <span className="hidden sm:inline text-[10px] text-[#787B86]">↑↓ navigate · ↵ select</span>
+        </div>
         <button type="button" onClick={onClose} aria-label="Close Symbol Search" className="text-[#9598A1] hover:text-[#DBDBDB]">
           <X className="w-4 h-4" />
         </button>
@@ -109,6 +130,18 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setActiveIdx((i) => Math.min(Math.max(0, filtered.length - 1), i + 1));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setActiveIdx((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter' && filtered[activeIdx]) {
+                    e.preventDefault();
+                    handleSelect(filtered[activeIdx].id);
+                  }
+                }}
                 placeholder="Search XAUUSD, BTCUSD, USTEC, DE30, EURUSD, USDJPY..."
                 className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-xs text-[#DBDBDB] focus:outline-none focus:border-[#2962FF]"
               />
@@ -131,52 +164,67 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           </div>
 
-          <div className="max-h-80 overflow-y-auto divide-y divide-[#2E2E2E]/60">
-            {filtered.map((inst) => {
-              const ds = serverDatasets[inst.id];
-              const hasReal = (ds?.barCount ?? 0) > 0;
-              const hasCsv = (customDatasets[inst.id]?.length ?? 0) > 0;
-              return (
-                <button
-                  key={inst.id}
-                  type="button"
-                  onClick={() => {
-                    setPaneSymbol(activePane.id, inst.id);
-                    onClose();
-                  }}
-                  className={`w-full flex items-center justify-between px-4 py-2.5 text-left hover:bg-[#2E2E2E]/70 transition-colors ${
-                    activePane.symbol === inst.id ? 'bg-[#2962FF]/15' : ''
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#DBDBDB]">
-                      <span>{inst.ticker}</span>
-                      <span className="font-mono text-[11px] font-normal text-[#9598A1]">
-                        {inst.id}
-                      </span>
-                      {hasCsv ? (
-                        <span className="px-1.5 py-0.5 rounded bg-[#2962FF]/15 text-[#60A5FA] text-[10px] font-mono">
-                          CSV
+          <div ref={listRef} className="max-h-80 overflow-y-auto divide-y divide-[#2E2E2E]/60">
+            {filtered.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[#787B86]">No matching instruments</div>
+            ) : (
+              filtered.map((inst, idx) => {
+                const ds = serverDatasets[inst.id];
+                const hasReal = (ds?.barCount ?? 0) > 0;
+                const hasCsv = (customDatasets[inst.id]?.length ?? 0) > 0;
+                const isFocused = idx === activeIdx;
+                return (
+                  <button
+                    key={inst.id}
+                    type="button"
+                    data-sym-idx={idx}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => handleSelect(inst.id)}
+                    className={`w-full flex items-center justify-between px-4 py-2.5 text-left transition-colors ${
+                      isFocused
+                        ? 'bg-[#2962FF]/20'
+                        : activePane.symbol === inst.id
+                        ? 'bg-[#2962FF]/10 hover:bg-[#2E2E2E]/70'
+                        : 'hover:bg-[#2E2E2E]/70'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#DBDBDB]">
+                        <span>{inst.ticker}</span>
+                        <span className="font-mono text-[11px] font-normal text-[#9598A1]">
+                          {inst.id}
                         </span>
-                      ) : hasReal ? (
-                        <span className="px-1.5 py-0.5 rounded bg-[#089981]/15 text-[#089981] text-[10px] font-mono">
-                          REAL · {ds!.source}
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-[#2E2E2E] text-[#9598A1] text-[10px] font-mono">
-                          Not synced
-                        </span>
+                        {hasCsv ? (
+                          <span className="px-1.5 py-0.5 rounded bg-[#2962FF]/15 text-[#60A5FA] text-[10px] font-mono">
+                            CSV
+                          </span>
+                        ) : hasReal ? (
+                          <span className="px-1.5 py-0.5 rounded bg-[#089981]/15 text-[#089981] text-[10px] font-mono">
+                            REAL · {ds!.source}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-[#2E2E2E] text-[#9598A1] text-[10px] font-mono">
+                            Not synced
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[#9598A1] truncate">{inst.description}</div>
+                    </div>
+                    <div className="text-right text-[11px] text-[#9598A1] font-mono shrink-0 ml-3 flex items-center gap-2">
+                      <div>
+                        <div>{inst.assetClass}</div>
+                        <div className="text-[10px]">{inst.exchange}</div>
+                      </div>
+                      {isFocused && (
+                        <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#3D3D3D] text-[10px] text-[#DBDBDB]">
+                          ↵
+                        </kbd>
                       )}
                     </div>
-                    <div className="text-[11px] text-[#9598A1] truncate">{inst.description}</div>
-                  </div>
-                  <div className="text-right text-[11px] text-[#9598A1] font-mono shrink-0 ml-3">
-                    <div>{inst.assetClass}</div>
-                    <div className="text-[10px]">{inst.exchange}</div>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })
+            )}
           </div>
         </>
       )}

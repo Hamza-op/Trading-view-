@@ -540,3 +540,111 @@ export interface StrategyBacktestResult {
   provenance?: DataProvenance;
   runAt: number;
 }
+
+export interface OrderPanelPrefs {
+  sizeMode: 'lots' | 'risk_pct' | 'risk_usd';
+  riskValue: number;
+  tpEnabled: boolean;
+  slEnabled: boolean;
+  tpPips: number;
+  slPips: number;
+  tag: string;
+}
+
+export type ToastTone = 'info' | 'success' | 'warning' | 'error';
+
+export type ProfileSyncStatus =
+  | 'local'
+  | 'saving'
+  | 'synced_github'
+  | 'synced_server'
+  | 'error';
+
+export interface GitHubSyncConfig {
+  owner: string;
+  repo: string;
+  branch: string;
+  token: string;
+  autoSync: boolean;
+}
+
+export interface UserProfileSummary {
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  updatedAt: number;
+  source: 'local' | 'github' | 'server' | 'both';
+}
+
+export interface UserProfileData {
+  version: 2;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  updatedAt: number;
+
+  // Workspace & Layout
+  demoModeEnabled: boolean;
+  layoutMode: LayoutMode;
+  panes: ChartPaneState[];
+  activePaneId: string;
+  syncSymbol: boolean;
+  syncCrosshair: boolean;
+  syncTime: boolean;
+  syncDrawings: boolean;
+  magnetMode: MagnetMode;
+  stayInDrawingMode: boolean;
+  lockAllDrawings: boolean;
+  hideDrawings: boolean;
+  hideIndicators: boolean;
+  hidePositions: boolean;
+  showFavoritesBar: boolean;
+  favoritesBarPos?: { x: number; y: number };
+  rightSidebarOpen: boolean;
+  rightSidebarTab: 'watchlist' | 'alerts' | 'object_tree' | 'data_window';
+  bottomDrawerOpen: boolean;
+  bottomDrawerTab: 'positions' | 'journal' | 'analytics' | 'runs' | 'strategy';
+  bottomDrawerHeight: number;
+  orderPanelOpen: boolean;
+
+  // Chart Visuals, Templates, Favorites & Indicators
+  chartSettings: ChartSettings;
+  chartTemplates: ChartTemplate[];
+  defaultChartTemplateId: string | null;
+  favoriteTimeframes: Timeframe[];
+  favoriteChartTypes: ChartType[];
+  favoriteTools: DrawingToolId[];
+  indicators: IndicatorInstance[];
+
+  // Order Panel & Risk Defaults
+  quickOrderLotsBySymbol: Record<SymbolId, number>;
+  quickOrderMode: 'lots' | 'risk';
+  orderPanelPrefs: OrderPanelPrefs;
+  frictions: Record<SymbolId, InstrumentFriction>;
+  checklistItems: ChecklistItem[];
+  selectedChecklistIds: string[];
+
+  // Drawings, Alerts, Replay & Broker State
+  activeSessionId: string;
+  drawings: DrawingObject[];
+  drawingTemplates: DrawingTemplate[];
+  alerts: PriceAlert[];
+
+  replayActive: boolean;
+  replayTimestamp: number | null;
+  replayStartTs: number | null;
+  replayBarCount: number;
+  replaySpeed: number;
+  replayStepSize: ReplayStepSize;
+  blindMode: boolean;
+  blindRevealed: boolean;
+  replayedWindows: ReplayedWindow[];
+
+  startingBalance: number;
+  balance: number;
+  positions: OpenPosition[];
+  pendingOrders: PendingOrder[];
+  closedTrades: ClosedTrade[];
+  savedRuns: SavedRun[];
+  strategies?: StrategyDefinition[];
+}

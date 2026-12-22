@@ -9,13 +9,16 @@ import {
   Camera,
   CandlestickChart,
   ChevronDown,
+  Cloud,
+  CloudOff,
   Database,
   EyeOff,
   HelpCircle,
   LayoutGrid,
+  Loader2,
   Maximize,
-  Menu,
   Minimize,
+  MoreVertical,
   PanelRight,
   Redo2,
   Rewind,
@@ -24,9 +27,11 @@ import {
   Star,
   TrendingUp,
   Undo2,
+  User,
 } from 'lucide-react';
 import { ChartType, LayoutMode, Timeframe } from '../data/types';
 import { INSTRUMENT_LIST, TIMEFRAMES, getDisplayTicker } from '../data/instruments';
+import { getAvatarInitials } from '../data/profileStorage';
 import { useTradingStore } from '../store/useTradingStore';
 
 interface TopToolbarProps {
@@ -162,6 +167,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
   const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
   const activeAlertsCount = useTradingStore((s) => s.alerts.filter((a) => a.active).length);
+  const activeProfileUsername = useTradingStore((s) => s.activeProfileUsername);
+  const activeProfileDisplayName = useTradingStore((s) => s.activeProfileDisplayName);
+  const activeProfileAvatarColor = useTradingStore((s) => s.activeProfileAvatarColor);
+  const profileSyncStatus = useTradingStore((s) => s.profileSyncStatus);
+  const profileSyncError = useTradingStore((s) => s.profileSyncError);
   const showToast = useTradingStore((s) => s.showToast);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
@@ -174,7 +184,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     (inst) => (serverDatasets[inst.id]?.barCount ?? 0) > 0
   ).length;
 
-  const [openMenu, setOpenMenu] = useState<null | 'tf' | 'chartType' | 'layout' | 'camera'>(null);
+  const [openMenu, setOpenMenu] = useState<null | 'tf' | 'chartType' | 'layout' | 'camera' | 'mobileMore'>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
 
@@ -254,14 +264,66 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     >
       {/* Left cluster */}
       <div className="flex items-center min-w-0 h-full">
+        {/* Team Profile Switcher & Live Sync Status Pill */}
         <button
           type="button"
-          onClick={() => setActiveModal('settings')}
-          title="Settings"
-          aria-label="Workspace menu"
-          className="tv-btn tv-btn-icon hidden sm:inline-flex shrink-0"
+          data-testid="toolbar-profile-btn"
+          onClick={() => setActiveModal('profile')}
+          title={
+            activeProfileUsername
+              ? `@${activeProfileUsername} — ${
+                  profileSyncStatus === 'synced_github'
+                    ? 'Synced to GitHub'
+                    : profileSyncStatus === 'synced_server'
+                    ? 'Synced to server'
+                    : profileSyncStatus === 'saving'
+                    ? 'Saving changes...'
+                    : profileSyncStatus === 'error'
+                    ? `Sync error: ${profileSyncError || 'click to fix'}`
+                    : 'Saved locally — click to connect GitHub sync or switch user'
+                }`
+              : 'Pick your username to load & auto-save all settings'
+          }
+          aria-label="Team Profile Switcher"
+          className="tv-btn shrink-0 !px-1.5 sm:!px-2 gap-1.5"
         >
-          <Menu {...ICON} />
+          <span
+            className="relative w-[22px] h-[22px] rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+            style={{
+              backgroundColor: activeProfileUsername ? activeProfileAvatarColor : '#2E2E2E',
+            }}
+          >
+            {activeProfileUsername ? (
+              getAvatarInitials(activeProfileDisplayName || activeProfileUsername)
+            ) : (
+              <User className="w-3.5 h-3.5 text-[#DBDBDB]" strokeWidth={1.75} />
+            )}
+            {activeProfileUsername && (
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[#0F0F0F] ${
+                  profileSyncStatus === 'synced_github' || profileSyncStatus === 'synced_server'
+                    ? 'bg-[#089981]'
+                    : profileSyncStatus === 'saving'
+                    ? 'bg-[#2962FF] animate-pulse'
+                    : profileSyncStatus === 'error'
+                    ? 'bg-[#F23645]'
+                    : 'bg-[#9598A1]'
+                }`}
+              />
+            )}
+          </span>
+          <span className="hidden sm:inline text-[12.5px] font-medium text-[#DBDBDB] max-w-[92px] truncate">
+            {activeProfileUsername ? `@${activeProfileUsername}` : 'Profile'}
+          </span>
+          {activeProfileUsername && profileSyncStatus === 'saving' && (
+            <Loader2 className="hidden md:inline w-3 h-3 text-[#7CA8FF] animate-spin shrink-0" />
+          )}
+          {activeProfileUsername && profileSyncStatus === 'synced_github' && (
+            <Cloud className="hidden md:inline w-3.5 h-3.5 text-[#089981] shrink-0" />
+          )}
+          {activeProfileUsername && profileSyncStatus === 'error' && (
+            <CloudOff className="hidden md:inline w-3.5 h-3.5 text-[#F23645] shrink-0" />
+          )}
         </button>
 
         <div className="tv-sep hidden sm:block" />
@@ -493,7 +555,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           </button>
         )}
 
-        <div className="tv-sep hidden 2xl:block" />
+        <div className="tv-sep hidden lg:block" />
 
         <button
           type="button"
@@ -501,7 +563,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           disabled={undoStack.length === 0}
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
-          className="tv-btn tv-btn-icon hidden 2xl:inline-flex shrink-0"
+          className="tv-btn tv-btn-icon hidden lg:inline-flex shrink-0"
         >
           <Undo2 {...ICON} />
         </button>
@@ -511,7 +573,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           disabled={redoStack.length === 0}
           title="Redo (Ctrl+Y)"
           aria-label="Redo"
-          className="tv-btn tv-btn-icon hidden 2xl:inline-flex shrink-0"
+          className="tv-btn tv-btn-icon hidden lg:inline-flex shrink-0"
         >
           <Redo2 {...ICON} />
         </button>
@@ -680,6 +742,97 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
             <span className="sm:hidden absolute top-1.5 right-1 w-2 h-2 rounded-full bg-[#F7A600]" />
           )}
         </button>
+
+        {/* Mobile Quick Actions Overflow Menu */}
+        <div className="relative sm:hidden flex items-center h-full">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'mobileMore' ? null : 'mobileMore')}
+            aria-label="More Actions"
+            className={`tv-btn tv-btn-icon ${openMenu === 'mobileMore' ? 'bg-[#2E2E2E]' : ''}`}
+          >
+            <MoreVertical className="w-[18px] h-[18px]" strokeWidth={1.6} />
+          </button>
+
+          {openMenu === 'mobileMore' && (
+            <div className="tv-menu absolute top-full right-0 mt-1 w-52 z-50">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setActiveModal('profile');
+                }}
+                className="tv-menu-item"
+              >
+                <User className="w-4 h-4 text-[#2962FF]" />
+                <span>{activeProfileUsername ? `@${activeProfileUsername}` : 'Team Profile'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setRightSidebarTab('alerts');
+                  setRightSidebarOpen(true);
+                }}
+                className="tv-menu-item justify-between"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Bell className="w-4 h-4 text-[#F7A600]" />
+                  <span>Price Alerts</span>
+                </span>
+                {activeAlertsCount > 0 && (
+                  <span className="text-[11px] text-[#F7A600] font-semibold">{activeAlertsCount}</span>
+                )}
+              </button>
+              {!isBlindHidden && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    openGoToDate();
+                  }}
+                  className="tv-menu-item"
+                >
+                  <Calendar className="w-4 h-4 text-[#9598A1]" />
+                  <span>Go to Date</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onSnapshot('download');
+                }}
+                className="tv-menu-item"
+              >
+                <Camera className="w-4 h-4 text-[#9598A1]" />
+                <span>Download Snapshot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setActiveModal('data_manager');
+                }}
+                className="tv-menu-item"
+              >
+                <Database className="w-4 h-4 text-[#089981]" />
+                <span>Market Data</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setActiveModal('shortcuts');
+                }}
+                className="tv-menu-item"
+              >
+                <HelpCircle className="w-4 h-4 text-[#9598A1]" />
+                <span>Shortcuts</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

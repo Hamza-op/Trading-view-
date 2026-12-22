@@ -6,6 +6,7 @@ import path from 'path';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import { registerMarketApi } from './server/marketApi.ts';
+import { registerProfilesApi } from './server/profilesApi.ts';
 import { ALL_SYMBOLS } from './scripts/data/db.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -126,6 +127,9 @@ async function startServer() {
 
   // Real historical 1m SQLite + live Spot/Mid Market API
   const marketApi = registerMarketApi(app);
+
+  // Username-only team profile storage API (data/profiles/<username>.json)
+  registerProfilesApi(app);
 
   const server = http.createServer(app);
 

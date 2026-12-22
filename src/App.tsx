@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { INSTRUMENTS, pipsToPrice } from './data/instruments';
 import { startLiveFeedClient } from './data/liveFeedClient';
 import { useTradingStore } from './store/useTradingStore';
@@ -11,6 +12,7 @@ import { FloatingPropertiesBar } from './components/FloatingPropertiesBar';
 import { RightToolRail } from './components/RightToolRail';
 import { ReplayBar } from './components/ReplayBar';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 // Lazy-load heavy panels & modals so the initial chart paints fast
 const BottomDrawer = lazy(() =>
@@ -40,6 +42,9 @@ const CommandPalette = lazy(() =>
 const QuickIntervalModal = lazy(() =>
   import('./components/QuickIntervalModal').then((m) => ({ default: m.QuickIntervalModal }))
 );
+const ProfileModal = lazy(() =>
+  import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
+);
 
 export default function App() {
   const layoutMode = useTradingStore((s) => s.layoutMode);
@@ -47,6 +52,7 @@ export default function App() {
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const maximizedPaneId = useTradingStore((s) => s.maximizedPaneId);
   const toastMessage = useTradingStore((s) => s.toastMessage);
+  const toastTone = useTradingStore((s) => s.toastTone);
   const activeModal = useTradingStore((s) => s.activeModal);
   const editingDrawingSettingsId = useTradingStore((s) => s.editingDrawingSettingsId);
   const orderPanelOpen = useTradingStore((s) => s.orderPanelOpen);
@@ -57,6 +63,9 @@ export default function App() {
 
   const hydrateFromIndexedDB = useTradingStore((s) => s.hydrateFromIndexedDB);
   const showToast = useTradingStore((s) => s.showToast);
+  const dismissToast = useTradingStore((s) => s.dismissToast);
+  const setActiveModal = useTradingStore((s) => s.setActiveModal);
+  const removeAllIndicators = useTradingStore((s) => s.removeAllIndicators);
 
   const captureCallbacksRef = useRef<Record<string, () => string | null>>({});
 
@@ -716,6 +725,7 @@ export default function App() {
     : 'grid-cols-1 md:grid-cols-2 grid-rows-4 md:grid-rows-2';
 
   return (
+    <ErrorBoundary scope="QuantReplay Workspace">
     <div className="h-[100dvh] w-full flex flex-col overflow-hidden bg-[#2E2E2E] text-[#DBDBDB] gap-[2px] md:gap-[4px]">
       {/* Top Toolbar */}
       <TopToolbar onSnapshot={handleSnapshot} />
@@ -735,11 +745,18 @@ export default function App() {
                   layoutMode === '3' && idx === 0 ? 'md:row-span-2' : ''
                 }`}
               >
-                <ChartViewport
-                  pane={pane}
-                  isActive={pane.id === activePaneId}
-                  onRegisterCapture={registerCapture}
-                />
+                <ErrorBoundary
+                  scope={`Chart (${pane.symbol})`}
+                  compact
+                  onResetExtra={removeAllIndicators}
+                  resetExtraLabel="Clear Indicators & Retry"
+                >
+                  <ChartViewport
+                    pane={pane}
+                    isActive={pane.id === activePaneId}
+                    onRegisterCapture={registerCapture}
+                  />
+                </ErrorBoundary>
               </div>
             ))}
           </div>
@@ -772,9 +789,17 @@ export default function App() {
       <FloatingFavoritesBar />
       <FloatingPropertiesBar />
       <ReplayBar />
-      {activeModal && activeModal !== 'data_manager' && activeModal !== 'shortcuts' && (
+      {activeModal &&
+        activeModal !== 'data_manager' &&
+        activeModal !== 'shortcuts' &&
+        activeModal !== 'profile' && (
+          <Suspense fallback={null}>
+            <Modals />
+          </Suspense>
+        )}
+      {activeModal === 'profile' && (
         <Suspense fallback={null}>
-          <Modals />
+          <ProfileModal onClose={() => setActiveModal(null)} />
         </Suspense>
       )}
       {activeModal === 'data_manager' && (
@@ -825,11 +850,37 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed top-[50px] left-1/2 -translate-x-1/2 sm:top-auto sm:translate-x-0 sm:bottom-12 sm:left-16 z-40 max-w-[92vw] bg-[#1E1E1E]/95 border border-[#2E2E2E] text-[#DBDBDB] px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-[12px] sm:text-[13px] pointer-events-none"
+          className={`fixed top-[50px] left-1/2 -translate-x-1/2 sm:top-auto sm:translate-x-0 sm:bottom-12 sm:left-16 z-40 max-w-[92vw] bg-[#1E1E1E]/95 border text-[#DBDBDB] px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-[12px] sm:text-[13px] flex items-center gap-2 ${
+            toastTone === 'success'
+              ? 'border-[#089981]/60'
+              : toastTone === 'error'
+              ? 'border-[#F23645]/60'
+              : toastTone === 'warning'
+              ? 'border-[#F7A600]/60'
+              : 'border-[#2E2E2E]'
+          }`}
         >
-          {toastMessage}
+          {toastTone === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-[#089981] shrink-0" />
+          ) : toastTone === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-[#F23645] shrink-0" />
+          ) : toastTone === 'warning' ? (
+            <AlertTriangle className="w-4 h-4 text-[#F7A600] shrink-0" />
+          ) : (
+            <Info className="w-4 h-4 text-[#7CA8FF] shrink-0" />
+          )}
+          <span className="leading-snug">{toastMessage}</span>
+          <button
+            type="button"
+            onClick={dismissToast}
+            aria-label="Dismiss notification"
+            className="p-0.5 -mr-1 text-[#787B86] hover:text-[#F2F2F2] shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
     </div>
+    </ErrorBoundary>
   );
 }

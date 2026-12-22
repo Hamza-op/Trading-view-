@@ -26,6 +26,9 @@ interface OrderPanelProps {
 }
 
 const LOT_PRESETS = [0.01, 0.05, 0.1, 0.25, 0.5, 1];
+const RISK_PCT_PRESETS = [0.25, 0.5, 1, 2];
+const RISK_USD_PRESETS = [50, 100, 250, 500];
+const RR_PRESETS = [1, 2, 3, 5];
 
 export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) => {
   const open = useTradingStore((s) => s.orderPanelOpen);
@@ -42,12 +45,14 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const liveTicks = useTradingStore((s) => s.liveTicks);
   const positions = useTradingStore((s) => s.positions);
   const quickOrderLotsBySymbol = useTradingStore((s) => s.quickOrderLotsBySymbol);
+  const orderPanelPrefs = useTradingStore((s) => s.orderPanelPrefs);
   const checklistItems = useTradingStore((s) => s.checklistItems);
   const selectedChecklistIds = useTradingStore((s) => s.selectedChecklistIds);
 
   const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
   const placeOrder = useTradingStore((s) => s.placeOrder);
   const setQuickOrderLots = useTradingStore((s) => s.setQuickOrderLots);
+  const updateOrderPanelPrefs = useTradingStore((s) => s.updateOrderPanelPrefs);
   const setStartingBalance = useTradingStore((s) => s.setStartingBalance);
   const updateFriction = useTradingStore((s) => s.updateFriction);
   const flattenAllPositions = useTradingStore((s) => s.flattenAllPositions);
@@ -76,14 +81,18 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
 
   const [orderType, setOrderType] = useState<OrderType>('market');
   const [side, setSide] = useState<OrderSide>('buy');
-  const [sizeMode, setSizeMode] = useState<'lots' | 'risk_pct' | 'risk_usd'>('lots');
-  const [riskValue, setRiskValue] = useState<number>(1);
-  const [tpEnabled, setTpEnabled] = useState<boolean>(true);
-  const [slEnabled, setSlEnabled] = useState<boolean>(true);
-  const [tpPips, setTpPips] = useState<number>(40);
-  const [slPips, setSlPips] = useState<number>(20);
+  const { sizeMode, riskValue, tpEnabled, slEnabled, tpPips, slPips, tag } = orderPanelPrefs;
+  const setSizeMode = (v: 'lots' | 'risk_pct' | 'risk_usd') => updateOrderPanelPrefs({ sizeMode: v });
+  const setRiskValue = (v: number) => updateOrderPanelPrefs({ riskValue: v });
+  const setTpEnabled = (v: boolean) => updateOrderPanelPrefs({ tpEnabled: v });
+  const setSlEnabled = (v: boolean) => updateOrderPanelPrefs({ slEnabled: v });
+  const setTpPips = (v: number) => updateOrderPanelPrefs({ tpPips: v });
+  const setSlPips = (v: number) => updateOrderPanelPrefs({ slPips: v });
+  const setTag = (v: string) => updateOrderPanelPrefs({ tag: v });
+
+  const [tpPriceDraft, setTpPriceDraft] = useState<string | null>(null);
+  const [slPriceDraft, setSlPriceDraft] = useState<string | null>(null);
   const [entryPriceInput, setEntryPriceInput] = useState<string>('');
-  const [tag, setTag] = useState<string>('A+ Setup');
   const [showExtras, setShowExtras] = useState(false);
   const [showFriction, setShowFriction] = useState(false);
   const [editingChecklist, setEditingChecklist] = useState(false);
@@ -108,6 +117,8 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   // Keep limit/stop entry default aligned when switching symbols
   useEffect(() => {
     setEntryPriceInput(currentPrice.toFixed(spec.decimals));
+    setTpPriceDraft(null);
+    setSlPriceDraft(null);
   }, [activePane.symbol, spec.decimals]);
 
   const effectiveEntry =
@@ -172,19 +183,38 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const askParts = splitTradingViewPrice(askPrice, activePane.symbol);
 
   const handleSlPriceChange = (raw: string) => {
-    const px = Number(raw);
+    setSlPriceDraft(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const px = Number(trimmed);
     if (!Number.isFinite(px) || px <= 0) return;
     const dist = side === 'buy' ? effectiveEntry - px : px - effectiveEntry;
+    if (dist < 0) return;
     const nextPips = Math.max(0, Number(priceToPips(dist, activePane.symbol).toFixed(1)));
     setSlPips(nextPips);
   };
 
   const handleTpPriceChange = (raw: string) => {
-    const px = Number(raw);
+    setTpPriceDraft(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const px = Number(trimmed);
     if (!Number.isFinite(px) || px <= 0) return;
     const dist = side === 'buy' ? px - effectiveEntry : effectiveEntry - px;
+    if (dist < 0) return;
     const nextPips = Math.max(0, Number(priceToPips(dist, activePane.symbol).toFixed(1)));
     setTpPips(nextPips);
+  };
+
+  const applyRrPreset = (ratio: number) => {
+    const baseSl = slPips > 0 ? slPips : 20;
+    updateOrderPanelPrefs({
+      slEnabled: true,
+      tpEnabled: true,
+      slPips: baseSl,
+      tpPips: Number((baseSl * ratio).toFixed(1)),
+    });
+    setTpPriceDraft(null);
   };
 
   const handleSubmit = (execSide: OrderSide) => {
@@ -508,25 +538,43 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
               </div>
             </>
           ) : (
-            <div className="grid grid-cols-2 gap-1.5">
-              <div className="bg-[#0F0F0F] border border-[#2E2E2E] focus-within:border-[#2962FF] rounded px-2 py-1">
-                <div className="text-[10px] text-[#9598A1]">
-                  {sizeMode === 'risk_pct' ? 'Risk % Balance' : 'Risk Amount ($)'}
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="bg-[#0F0F0F] border border-[#2E2E2E] focus-within:border-[#2962FF] rounded px-2 py-1">
+                  <div className="text-[10px] text-[#9598A1]">
+                    {sizeMode === 'risk_pct' ? 'Risk % Balance' : 'Risk Amount ($)'}
+                  </div>
+                  <input
+                    type="number"
+                    min={0.1}
+                    step={sizeMode === 'risk_pct' ? 0.25 : 25}
+                    value={riskValue}
+                    onChange={(e) => setRiskValue(Math.max(0.01, Number(e.target.value)))}
+                    className="w-full bg-transparent text-[12.5px] tabular-nums text-[#F2F2F2] focus:outline-none"
+                  />
                 </div>
-                <input
-                  type="number"
-                  min={0.1}
-                  step={sizeMode === 'risk_pct' ? 0.25 : 25}
-                  value={riskValue}
-                  onChange={(e) => setRiskValue(Math.max(0.01, Number(e.target.value)))}
-                  className="w-full bg-transparent text-[12.5px] tabular-nums text-[#F2F2F2] focus:outline-none"
-                />
+                <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 flex flex-col justify-center">
+                  <div className="text-[10px] text-[#9598A1]">Auto Lots</div>
+                  <div className="text-[12.5px] font-semibold tabular-nums text-[#F2F2F2]">
+                    {effectiveLots.toFixed(2)}
+                  </div>
+                </div>
               </div>
-              <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 flex flex-col justify-center">
-                <div className="text-[10px] text-[#9598A1]">Auto Lots</div>
-                <div className="text-[12.5px] font-semibold tabular-nums text-[#F2F2F2]">
-                  {effectiveLots.toFixed(2)}
-                </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(sizeMode === 'risk_pct' ? RISK_PCT_PRESETS : RISK_USD_PRESETS).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRiskValue(preset)}
+                    className={`py-0.5 rounded text-[10.5px] tabular-nums transition-colors ${
+                      Math.abs(riskValue - preset) < 0.001
+                        ? 'bg-[#2962FF]/25 text-[#60A5FA] border border-[#2962FF]/50'
+                        : 'bg-[#0F0F0F] text-[#9598A1] hover:text-[#DBDBDB] border border-[#2E2E2E]'
+                    }`}
+                  >
+                    {sizeMode === 'risk_pct' ? `${preset}%` : `$${preset}`}
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -553,28 +601,69 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
               )}
             </div>
             {tpEnabled && (
-              <div className="grid grid-cols-2 gap-1.5">
-                <label className="block bg-[#0F0F0F] border border-[#2E2E2E] focus-within:border-[#089981] rounded px-2 py-1">
-                  <span className="text-[9.5px] text-[#9598A1] block">Price</span>
-                  <input
-                    type="number"
-                    step={spec.tickSize}
-                    value={takeProfitPrice ?? ''}
-                    onChange={(e) => handleTpPriceChange(e.target.value)}
-                    className="w-full bg-transparent text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none"
-                  />
-                </label>
-                <label className="block bg-[#0F0F0F] border border-[#2E2E2E] focus-within:border-[#089981] rounded px-2 py-1">
-                  <span className="text-[9.5px] text-[#9598A1] block">Pips</span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={tpPips}
-                    onChange={(e) => setTpPips(Math.max(0, Number(e.target.value)))}
-                    className="w-full bg-transparent text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none"
-                  />
-                </label>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="block bg-[#0F0F0F] border border-[#2E2E2E] focus-within:border-[#089981] rounded px-2 py-1">
+                    <span className="text-[9.5px] text-[#9598A1] block">Price</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={
+                        tpPriceDraft !== null
+                          ? tpPriceDraft
+                          : takeProfitPrice != null
+                          ? takeProfitPrice.toFixed(spec.decimals)
+                          : ''
+                      }
+                      onFocus={() =>
+                        setTpPriceDraft(
+                          takeProfitPrice != null ? takeProfitPrice.toFixed(spec.decimals) : ''
+                        )
+                      }
+                      onChange={(e) => handleTpPriceChange(e.target.value)}
+                      onBlur={() => setTpPriceDraft(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                      }}
+                      className="w-full bg-transparent text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none"
+                    />
+                  </label>
+                  <label className="block bg-[#0F0F0F] border border-[#2E2E2E] focus-within:border-[#089981] rounded px-2 py-1">
+                    <span className="text-[9.5px] text-[#9598A1] block">Pips</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={tpPips}
+                      onChange={(e) => {
+                        setTpPriceDraft(null);
+                        setTpPips(Math.max(0, Number(e.target.value)));
+                      }}
+                      className="w-full bg-transparent text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-[#787B86] mr-0.5">R:R</span>
+                  {RR_PRESETS.map((r) => {
+                    const active =
+                      slEnabled && slPips > 0 && Math.abs(tpPips / slPips - r) < 0.05;
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => applyRrPreset(r)}
+                        className={`flex-1 py-0.5 rounded text-[10px] tabular-nums transition-colors ${
+                          active
+                            ? 'bg-[#089981]/20 text-[#089981] border border-[#089981]/50 font-medium'
+                            : 'bg-[#0F0F0F] text-[#9598A1] hover:text-[#DBDBDB] border border-[#2E2E2E]'
+                        }`}
+                      >
+                        1:{r}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -602,10 +691,25 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                 <label className="block bg-[#0F0F0F] border border-[#2E2E2E] focus-within:border-[#F23645] rounded px-2 py-1">
                   <span className="text-[9.5px] text-[#9598A1] block">Price</span>
                   <input
-                    type="number"
-                    step={spec.tickSize}
-                    value={stopLossPrice ?? ''}
+                    type="text"
+                    inputMode="decimal"
+                    value={
+                      slPriceDraft !== null
+                        ? slPriceDraft
+                        : stopLossPrice != null
+                        ? stopLossPrice.toFixed(spec.decimals)
+                        : ''
+                    }
+                    onFocus={() =>
+                      setSlPriceDraft(
+                        stopLossPrice != null ? stopLossPrice.toFixed(spec.decimals) : ''
+                      )
+                    }
                     onChange={(e) => handleSlPriceChange(e.target.value)}
+                    onBlur={() => setSlPriceDraft(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                    }}
                     className="w-full bg-transparent text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none"
                   />
                 </label>
@@ -616,7 +720,10 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                     min={0}
                     step={1}
                     value={slPips}
-                    onChange={(e) => setSlPips(Math.max(0, Number(e.target.value)))}
+                    onChange={(e) => {
+                      setSlPriceDraft(null);
+                      setSlPips(Math.max(0, Number(e.target.value)));
+                    }}
                     className="w-full bg-transparent text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none"
                   />
                 </label>

@@ -8,45 +8,33 @@ export const FloatingFavoritesBar: React.FC = () => {
   const showFavoritesBar = useTradingStore((s) => s.showFavoritesBar);
   const favoriteTools = useTradingStore((s) => s.favoriteTools);
   const activeTool = useTradingStore((s) => s.activeTool);
+  const pos = useTradingStore((s) => s.favoritesBarPos);
   const setActiveTool = useTradingStore((s) => s.setActiveTool);
   const setShowFavoritesBar = useTradingStore((s) => s.setShowFavoritesBar);
+  const setFavoritesBarPos = useTradingStore((s) => s.setFavoritesBarPos);
 
-  const [pos, setPos] = useState(() => {
-    try {
-      const raw = localStorage.getItem('quantreplay:favbar_pos:v1');
-      if (raw) {
-        const parsed = JSON.parse(raw) as { x?: number; y?: number };
-        if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
-          return { x: parsed.x, y: parsed.y };
-        }
-      }
-    } catch {
-      // Ignore storage read errors
-    }
-    return { x: 64, y: 204 };
-  });
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
   const draggingRef = useRef<{ dx: number; dy: number } | null>(null);
 
   if (!showFavoritesBar || favoriteTools.length === 0) return null;
 
+  const currentPos = dragPos ?? pos;
+
   const onPointerDown = (e: React.PointerEvent) => {
-    draggingRef.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y };
-    let latestPos = pos;
+    draggingRef.current = { dx: e.clientX - currentPos.x, dy: e.clientY - currentPos.y };
+    let latestPos = currentPos;
     const onMove = (ev: PointerEvent) => {
       if (!draggingRef.current) return;
       latestPos = {
         x: Math.max(52, Math.min(window.innerWidth - 200, ev.clientX - draggingRef.current.dx)),
         y: Math.max(46, Math.min(window.innerHeight - 54, ev.clientY - draggingRef.current.dy)),
       };
-      setPos(latestPos);
+      setDragPos(latestPos);
     };
     const onUp = () => {
       draggingRef.current = null;
-      try {
-        localStorage.setItem('quantreplay:favbar_pos:v1', JSON.stringify(latestPos));
-      } catch {
-        // Ignore storage write errors
-      }
+      setDragPos(null);
+      setFavoritesBarPos(latestPos);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
@@ -56,12 +44,12 @@ export const FloatingFavoritesBar: React.FC = () => {
 
   const clampedLeft =
     typeof window !== 'undefined'
-      ? Math.max(50, Math.min(pos.x, Math.max(50, window.innerWidth - 220)))
-      : pos.x;
+      ? Math.max(50, Math.min(currentPos.x, Math.max(50, window.innerWidth - 220)))
+      : currentPos.x;
   const clampedTop =
     typeof window !== 'undefined'
-      ? Math.max(46, Math.min(pos.y, Math.max(46, window.innerHeight - 64)))
-      : pos.y;
+      ? Math.max(46, Math.min(currentPos.y, Math.max(46, window.innerHeight - 64)))
+      : currentPos.y;
 
   return (
     <div

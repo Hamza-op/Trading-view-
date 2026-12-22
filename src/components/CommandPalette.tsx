@@ -12,10 +12,12 @@ import {
   HelpCircle,
   Maximize2,
   PlayCircle,
+  RefreshCw,
   RotateCcw,
   Search,
   Shuffle,
   TrendingUp,
+  Users,
   X,
 } from 'lucide-react';
 import { ChartType, Timeframe } from '../data/types';
@@ -88,6 +90,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
   const setVisibilityFlags = useTradingStore((s) => s.setVisibilityFlags);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
+  const activeProfileUsername = useTradingStore((s) => s.activeProfileUsername);
+  const syncActiveProfileNow = useTradingStore((s) => s.syncActiveProfileNow);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
@@ -98,6 +102,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const items = useMemo<CommandItem[]>(() => {
     const out: CommandItem[] = [
+      {
+        id: 'act-profile',
+        group: 'Actions',
+        label: activeProfileUsername
+          ? `Switch Team Profile (Current: @${activeProfileUsername})`
+          : 'Select / Create Team Profile',
+        keywords: 'profile user username switch team github sync settings',
+        icon: <Users className="w-4 h-4 text-[#2962FF]" />,
+        run: () => setActiveModal('profile'),
+      },
+      {
+        id: 'act-sync-profile',
+        group: 'Actions',
+        label: 'Save & Sync Profile Now',
+        hint: 'Ctrl+S',
+        keywords: 'save sync profile github backup cloud',
+        icon: <RefreshCw className="w-4 h-4 text-[#089981]" />,
+        run: () => void syncActiveProfileNow({ force: true }),
+      },
       {
         id: 'act-replay',
         group: 'Actions',
@@ -276,6 +299,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return out;
   }, [
     activePane.id,
+    activeProfileUsername,
     addIndicator,
     hideDrawings,
     hideIndicators,
@@ -298,6 +322,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setRightSidebarOpen,
     setRightSidebarTab,
     setVisibilityFlags,
+    syncActiveProfileNow,
     toggleReplayMode,
   ]);
 
