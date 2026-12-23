@@ -3,6 +3,7 @@ import { ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import { DrawingObject, DrawingStyle, Timeframe } from '../data/types';
 import { INSTRUMENTS, TIMEFRAMES } from '../data/instruments';
 import { DEFAULT_FIB_LEVELS, cloneDrawingStyle, createDefaultDrawingStyle } from '../drawings/catalog';
+import { getActiveDrawingAccent, isLightHexColor } from '../chart/chartThemes';
 import { hexToRgba } from '../drawings/math';
 import { useTradingStore } from '../store/useTradingStore';
 
@@ -510,7 +511,12 @@ export const DrawingSettingsModal: React.FC = () => {
   };
 
   const handleApplyDefault = () => {
-    const factory = createDefaultDrawingStyle(drawing.tool);
+    const cs = useTradingStore.getState().chartSettings;
+    const factory = createDefaultDrawingStyle(
+      drawing.tool,
+      getActiveDrawingAccent(cs),
+      isLightHexColor(cs.backgroundColor)
+    );
     updateDrawing(drawing.id, { style: factory, visibleTimeframes: [...TIMEFRAMES] }, true);
     setToolDefaults(drawing.tool, undefined, []);
     setTplOpen(false);

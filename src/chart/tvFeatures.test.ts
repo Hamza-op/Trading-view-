@@ -483,3 +483,172 @@ test('Exness order math: pending Limit/Stop detection, Price/Pips/USD/% brackets
   // Margin at 1:500 for 0.1 lot XAUUSD @ 3650 = (0.1 * 100 * 3650) / 500 = $73.00
   assert.equal(computeOrderMarginUsd('OANDA:XAUUSD', 0.1, 3650, 500), 73);
 });
+
+test('Sandstorm default theme, matching wicks, dark/light themes, and 1-click Theme <-> Classic Blue markings', () => {
+  const st = useTradingStore.getState();
+  st.resetChartSettingsToOriginal();
+
+  // Default Sandstorm theme: wicks match bodies, no grid lines, golden theme markings
+  const def = useTradingStore.getState().chartSettings;
+  assert.equal(def.backgroundColor, '#0D0D0D');
+  assert.equal(def.bullColor, '#FF9800');
+  assert.equal(def.bearColor, '#FFFFFF');
+  assert.equal(def.wickBullColor, def.bullColor);
+  assert.equal(def.wickBearColor, def.bearColor);
+  assert.equal(def.showGrid, false);
+  assert.equal(def.gridMode, 'none');
+  assert.equal(def.drawingColorMode, 'theme');
+  assert.equal(def.themeAccentColor, '#FFB300');
+
+  // Add a golden trend line & rectangle
+  const tl = createDrawingObject(
+    'trend_line',
+    'BTCUSD',
+    [
+      { time: 1735916400, price: 45000 },
+      { time: 1735920000, price: 46000 },
+    ],
+    1
+  );
+  const rect = createDrawingObject(
+    'rectangle',
+    'BTCUSD',
+    [
+      { time: 1735916400, price: 45200 },
+      { time: 1735920000, price: 45800 },
+    ],
+    2
+  );
+  assert.equal(tl.style.strokeColor, '#FFB300');
+  assert.equal(rect.style.strokeColor, '#FFB300');
+  st.addDrawing(tl);
+  st.addDrawing(rect);
+
+  // Switch to a light eye-care theme (Soft Mist): markings follow theme accent (#0D9488)
+  st.applyChartTheme('soft_mist', { silent: true });
+  const afterMist = useTradingStore.getState();
+  assert.equal(afterMist.chartSettings.backgroundColor, '#EEF1F5');
+  assert.equal(afterMist.chartSettings.wickBullColor, afterMist.chartSettings.bullColor);
+  assert.equal(afterMist.chartSettings.wickBearColor, afterMist.chartSettings.bearColor);
+  assert.equal(afterMist.chartSettings.showGrid, false);
+  assert.equal(afterMist.drawings.find((d) => d.id === tl.id)?.style.strokeColor, '#0D9488');
+  assert.equal(afterMist.drawings.find((d) => d.id === rect.id)?.style.fillColor, '#0D9488');
+
+  // 1-click toggle to Classic Blue (#2962FF)
+  st.toggleDrawingColorMode();
+  const afterBlue = useTradingStore.getState();
+  assert.equal(afterBlue.chartSettings.drawingColorMode, 'classic_blue');
+  assert.equal(afterBlue.drawings.find((d) => d.id === tl.id)?.style.strokeColor, '#2962FF');
+  assert.equal(afterBlue.drawings.find((d) => d.id === rect.id)?.style.strokeColor, '#2962FF');
+
+  // Switching theme while in Classic Blue mode keeps markings blue (#2962FF)
+  st.applyChartTheme('sandstorm', { silent: true });
+  const afterSandBlue = useTradingStore.getState();
+  assert.equal(afterSandBlue.chartSettings.backgroundColor, '#0D0D0D');
+  assert.equal(afterSandBlue.drawings.find((d) => d.id === tl.id)?.style.strokeColor, '#2962FF');
+
+  // Toggle back to Theme Color -> instantly restores Golden (#FFB300)
+  st.toggleDrawingColorMode();
+  const afterGold = useTradingStore.getState();
+  assert.equal(afterGold.chartSettings.drawingColorMode, 'theme');
+  assert.equal(afterGold.drawings.find((d) => d.id === tl.id)?.style.strokeColor, '#FFB300');
+
+  // Cleanup
+  st.deleteDrawings([tl.id, rect.id]);
+  st.resetChartSettingsToOriginal();
+});
+
+test('synced lot/risk/SL/TP prefs, Exness Auto BE/Trailing Stop, and saved Order & SL/TP Hit History', () => {
+  const st = useTradingStore.getState();
+  st.clearOrderHistory();
+
+  // 1. Syncing lot size & sizing mode keeps quickOrderMode & orderPanelPrefs in lockstep
+  st.setQuickOrderLots('BTCUSD', 0.35);
+  assert.equal(useTradingStore.getState().quickOrderLotsBySymbol.BTCUSD, 0.35);
+
+  st.updateOrderPanelPrefs({
+    sizeMode: 'risk_pct',
+    riskValue: 1.5,
+    slEnabled: true,
+    slPips: 25,
+    tpEnabled: true,
+    tpPips: 50,
+    oneClickTrading: true,
+    leverage: 1000,
+    autoBreakEvenEnabled: true,
+    autoBreakEvenTriggerPips: 10,
+    autoBreakEvenOffsetPips: 2,
+    trailingStopEnabled: false,
+  });
+  assert.equal(useTradingStore.getState().quickOrderMode, 'risk');
+  assert.equal(useTradingStore.getState().orderPanelPrefs.leverage, 1000);
+
+  st.setQuickOrderMode('lots');
+  assert.equal(useTradingStore.getState().orderPanelPrefs.sizeMode, 'lots');
+
+  // 2. Place market order + trigger Auto Break-Even + trigger TP Hit on live ticks -> all saved in orderHistory
+  st.updateActivePrice('BTCUSD', 50000, 1735916400);
+  st.placeOrder({
+    symbol: 'BTCUSD',
+    side: 'buy',
+    type: 'market',
+    stopLoss: 49900,
+    takeProfit: 50300,
+    lots: 0.35,
+    timeframe: '15m',
+    source: 'Price Scale +',
+  });
+
+  const histAfterPlace = useTradingStore.getState().orderHistory;
+  assert.equal(histAfterPlace[0].kind, 'order_placed');
+  assert.equal(histAfterPlace[0].lots, 0.35);
+  assert.equal(histAfterPlace[0].stopLoss, 49900);
+  assert.equal(histAfterPlace[0].takeProfit, 50300);
+  assert.equal(histAfterPlace[0].source, 'Price Scale +');
+
+  // Price moves +150 -> triggers Auto Break-Even (trigger=10p, offset=2p)
+  st.applyLiveTicks([
+    {
+      symbol: 'BTCUSD',
+      price: 50150,
+      prevClose: 50000,
+      updatedAt: 1735916460 * 1000,
+      source: 'binance',
+      candle: { time: 1735916460, open: 50000, high: 50150, low: 50000, close: 50150, volume: 10 },
+      isFinal: false,
+    },
+  ]);
+  const posAfterBe = useTradingStore.getState().positions.find((p) => p.symbol === 'BTCUSD');
+  assert.ok(posAfterBe, 'Position should remain open after Auto BE move');
+  assert.ok(posAfterBe!.stopLoss! >= posAfterBe!.entryPrice, 'SL must move to at least breakeven');
+  assert.ok(
+    useTradingStore.getState().orderHistory.some((e) => e.kind === 'breakeven_triggered'),
+    'Auto Break-Even event must be saved in orderHistory'
+  );
+
+  // Price hits TP @ 50350 -> logs tp_hit in orderHistory
+  st.applyLiveTicks([
+    {
+      symbol: 'BTCUSD',
+      price: 50350,
+      prevClose: 50000,
+      updatedAt: 1735916520 * 1000,
+      source: 'binance',
+      candle: { time: 1735916520, open: 50150, high: 50350, low: 50150, close: 50350, volume: 10 },
+      isFinal: false,
+    },
+  ]);
+  const tpEv = useTradingStore.getState().orderHistory.find((e) => e.kind === 'tp_hit');
+  assert.ok(tpEv, 'TP Hit event must be saved in orderHistory');
+  assert.ok((tpEv!.pnlUsd ?? 0) > 0, 'TP Hit should record positive P&L');
+
+  // Cleanup
+  st.clearOrderHistory();
+  st.updateOrderPanelPrefs({
+    autoBreakEvenEnabled: false,
+    trailingStopEnabled: false,
+    sizeMode: 'lots',
+    leverage: 500,
+  });
+  st.setQuickOrderLots('BTCUSD', 0.1);
+});

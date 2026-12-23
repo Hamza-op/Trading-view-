@@ -297,6 +297,28 @@ export function closePositionPartialOrFull(params: {
   return { closedTrade, remainingPosition };
 }
 
+export interface BrokerProtectionRules {
+  autoBreakEvenEnabled?: boolean;
+  autoBreakEvenTriggerPips?: number;
+  autoBreakEvenOffsetPips?: number;
+  trailingStopEnabled?: boolean;
+  trailingStopPips?: number;
+}
+
+export interface BrokerSlModification {
+  positionId: string;
+  symbol: SymbolId;
+  side: OrderSide;
+  lots: number;
+  entryPrice: number;
+  oldSl: number | null;
+  newSl: number;
+  takeProfit: number | null;
+  price: number;
+  reason: 'breakeven' | 'trailing';
+  time: number;
+}
+
 /**
  * Evaluates all pending orders and open positions for a symbol on a new replay/backtest bar.
  * Gap-aware fills:
@@ -305,6 +327,7 @@ export function closePositionPartialOrFull(params: {
  * - Stop-loss fills at `bar.open +/- adverse slippage` if the bar gaps past SL, else `SL +/- adverse slippage`.
  * - Take-profit fills at `bar.open` if the bar gaps past TP in favour, else `TP`.
  * - Conservative priority: if both SL and TP sit inside the same candle range, SL triggers first.
+ * - Optional Exness-style Auto Break-Even & Trailing Stop adjustments run on surviving positions.
  */
 export function processBarForBroker(params: {
   symbol: SymbolId;
@@ -312,18 +335,23 @@ export function processBarForBroker(params: {
   pendingOrders: PendingOrder[];
   positions: OpenPosition[];
   friction: InstrumentFriction;
+  protection?: BrokerProtectionRules;
 }): {
   pendingOrders: PendingOrder[];
   positions: OpenPosition[];
   newlyClosed: ClosedTrade[];
+  filledOrders: Array<{ order: PendingOrder; position: OpenPosition }>;
+  slModifications: BrokerSlModification[];
 } {
-  const { symbol, bar, friction } = params;
+  const { symbol, bar, friction, protection } = params;
   const halfSpread = pipsToPrice(friction.spreadPips / 2, symbol);
   const slippage = pipsToPrice(friction.slippagePips, symbol);
 
   const remainingPending: PendingOrder[] = [];
   const activePositions: OpenPosition[] = [...params.positions];
   const newlyClosed: ClosedTrade[] = [];
+  const filledOrders: Array<{ order: PendingOrder; position: OpenPosition }> = [];
+  const slModifications: BrokerSlModification[] = [];
 
   // 1. Check Pending Orders (Limit / Stop) with gap-aware fill pricing
   for (const ord of params.pendingOrders) {
@@ -359,7 +387,7 @@ export function processBarForBroker(params: {
         ord.stopLoss != null
           ? Math.max(1, Math.abs(calculatePnlUsd(symbol, ord.side, fillPrice, ord.stopLoss, ord.lots)))
           : Math.max(1, Math.abs(calculatePnlUsd(symbol, ord.side, fillPrice, fillPrice * 0.995, ord.lots)));
-      activePositions.push({
+      const createdPos: OpenPosition = {
         id: `pos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         symbol: ord.symbol,
         side: ord.side,
@@ -376,13 +404,15 @@ export function processBarForBroker(params: {
         maePrice: fillPrice,
         mfePrice: fillPrice,
         plannedR: computePlannedR(ord.side, fillPrice, ord.stopLoss, ord.takeProfit),
-      });
+      };
+      activePositions.push(createdPos);
+      filledOrders.push({ order: ord, position: createdPos });
     } else {
       remainingPending.push(ord);
     }
   }
 
-  // 2. Check Open Positions for SL / TP hits + update MAE/MFE
+  // 2. Check Open Positions for SL / TP hits + update MAE/MFE + Exness Auto BE / Trailing Stop
   const survivingPositions: OpenPosition[] = [];
   for (const pos of activePositions) {
     if (pos.symbol !== symbol) {
@@ -398,7 +428,7 @@ export function processBarForBroker(params: {
       pos.side === 'buy'
         ? Math.max(pos.mfePrice ?? pos.entryPrice, bar.high)
         : Math.min(pos.mfePrice ?? pos.entryPrice, bar.low);
-    const trackedPos: OpenPosition = {
+    let trackedPos: OpenPosition = {
       ...pos,
       maePrice: updatedMae,
       mfePrice: updatedMfe,
@@ -454,6 +484,70 @@ export function processBarForBroker(params: {
       });
       newlyClosed.push(closedTrade);
     } else {
+      // Exness-style Auto Break-Even & Trailing Stop protection on surviving positions
+      if (protection) {
+        const favPrice = trackedPos.side === 'buy' ? bar.high : bar.low;
+        const profitDist =
+          trackedPos.side === 'buy'
+            ? favPrice - trackedPos.entryPrice
+            : trackedPos.entryPrice - favPrice;
+        let nextSl = trackedPos.stopLoss;
+        let modReason: 'breakeven' | 'trailing' | null = null;
+
+        if (protection.autoBreakEvenEnabled && (protection.autoBreakEvenTriggerPips ?? 0) > 0) {
+          const triggerDist = pipsToPrice(protection.autoBreakEvenTriggerPips!, symbol);
+          const offsetDist = pipsToPrice(Math.max(0, protection.autoBreakEvenOffsetPips ?? 0), symbol);
+          if (profitDist >= triggerDist) {
+            const beSl = roundPrice(
+              symbol,
+              trackedPos.side === 'buy'
+                ? trackedPos.entryPrice + offsetDist
+                : trackedPos.entryPrice - offsetDist
+            );
+            const improves =
+              nextSl == null ||
+              (trackedPos.side === 'buy' ? beSl > nextSl : beSl < nextSl);
+            if (improves) {
+              nextSl = beSl;
+              modReason = 'breakeven';
+            }
+          }
+        }
+
+        if (protection.trailingStopEnabled && (protection.trailingStopPips ?? 0) > 0) {
+          const trailDist = pipsToPrice(protection.trailingStopPips!, symbol);
+          if (profitDist >= trailDist) {
+            const trailSl = roundPrice(
+              symbol,
+              trackedPos.side === 'buy' ? favPrice - trailDist : favPrice + trailDist
+            );
+            const improves =
+              nextSl == null ||
+              (trackedPos.side === 'buy' ? trailSl > nextSl : trailSl < nextSl);
+            if (improves) {
+              nextSl = trailSl;
+              modReason = 'trailing';
+            }
+          }
+        }
+
+        if (modReason && nextSl != null && nextSl !== trackedPos.stopLoss) {
+          slModifications.push({
+            positionId: trackedPos.id,
+            symbol,
+            side: trackedPos.side,
+            lots: trackedPos.lots,
+            entryPrice: trackedPos.entryPrice,
+            oldSl: trackedPos.stopLoss,
+            newSl: nextSl,
+            takeProfit: trackedPos.takeProfit,
+            price: bar.close,
+            reason: modReason,
+            time: bar.time,
+          });
+          trackedPos = { ...trackedPos, stopLoss: nextSl };
+        }
+      }
       survivingPositions.push(trackedPos);
     }
   }
@@ -462,6 +556,8 @@ export function processBarForBroker(params: {
     pendingOrders: remainingPending,
     positions: survivingPositions,
     newlyClosed,
+    filledOrders,
+    slModifications,
   };
 }
 

@@ -128,21 +128,32 @@ export function computeOrderMarginUsd(
   const safeLev = Math.max(1, leverage);
   const safeLots = Math.max(0, lots);
   if (safeLots <= 0 || !Number.isFinite(entryPrice) || entryPrice <= 0) return 0;
-  // For USD-base pair (USDJPY), notional USD is lots * contractSize directly;
-  // for XXX/USD pairs, Metals, Indices, and Crypto, notional USD is lots * contractSize * entryPrice.
-  const notionalUsd =
-    symbol === 'USDJPY'
-      ? safeLots * spec.contractSize
-      : safeLots * spec.contractSize * entryPrice;
+  // For USD-base pairs (USDJPY, USDCAD, USDCHF), notional USD is lots * contractSize directly;
+  // for GBP-quoted pairs/indices (EURGBP, UK100) approximate GBP->USD (~1.27);
+  // for XXX/USD pairs, Metals, Commodities, ETFs, US Indices, and Crypto: lots * contractSize * entryPrice.
+  const isUsdBase = symbol === 'USDJPY' || symbol === 'USDCAD' || symbol === 'USDCHF';
+  const quoteToUsd = symbol === 'EURGBP' || symbol === 'UK100' ? 1.27 : 1;
+  const notionalUsd = isUsdBase
+    ? safeLots * spec.contractSize
+    : safeLots * spec.contractSize * entryPrice * quoteToUsd;
   return Number((notionalUsd / safeLev).toFixed(2));
 }
 
 export function formatOrderVolumeUnits(symbol: SymbolId, lots: number): string {
   const spec = INSTRUMENTS[symbol];
   const units = lots * spec.contractSize;
-  if (symbol === 'OANDA:XAUUSD') return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} oz`;
+  if (symbol === 'OANDA:XAUUSD' || symbol === 'XAGUSD') {
+    return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} oz`;
+  }
+  if (symbol === 'USOIL') return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} bbl`;
   if (symbol === 'BTCUSD') return `${units.toLocaleString(undefined, { maximumFractionDigits: 4 })} BTC`;
-  if (symbol === 'EURUSD') return `${Math.round(units).toLocaleString()} EUR`;
-  if (symbol === 'USDJPY') return `${Math.round(units).toLocaleString()} USD`;
+  if (symbol === 'EURUSD' || symbol === 'EURGBP') return `${Math.round(units).toLocaleString()} EUR`;
+  if (symbol === 'NZDUSD') return `${Math.round(units).toLocaleString()} NZD`;
+  if (symbol === 'USDJPY' || symbol === 'USDCAD' || symbol === 'USDCHF') {
+    return `${Math.round(units).toLocaleString()} USD`;
+  }
+  if (symbol === 'SPY' || symbol === 'VOO' || symbol === 'DIA' || symbol === 'AGG') {
+    return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} shares`;
+  }
   return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} contracts`;
 }

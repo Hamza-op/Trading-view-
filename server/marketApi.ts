@@ -65,7 +65,7 @@ export interface ApiCandle {
 
 export interface ApiDatasetInfo {
   symbol: SymbolId;
-  source: 'binance' | 'dukascopy';
+  source: 'binance' | 'dukascopy' | 'yahoo';
   sourceSymbol: string;
   priceType: 'spot' | 'mid' | 'bid';
   note: string;

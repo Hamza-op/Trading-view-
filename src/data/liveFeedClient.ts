@@ -1,7 +1,11 @@
 import type { Candle, SymbolId, Timeframe } from './types';
 import { getLatestRealQuote, isStaticHostingMode } from './marketClient';
-import { fetchTvScannerQuotes } from './tvScanner';
-import { fetchBrowserDukascopyMidCandles, supportsBrowserDukascopy } from './dukascopyBrowser';
+import { fetchTvScannerQuotes, TV_SCANNER_NON_CRYPTO_SYMBOLS } from './tvScanner';
+import {
+  BROWSER_DUKASCOPY_SYMBOL_IDS,
+  fetchBrowserDukascopyMidCandles,
+  supportsBrowserDukascopy,
+} from './dukascopyBrowser';
 
 export interface LiveTickMessage {
   symbol: SymbolId;
@@ -22,8 +26,8 @@ const BINANCE_BROWSER_WS_URLS = [
   'wss://stream.binance.com:9443/stream?streams=btcusdt@kline_1m/btcusdt@bookTicker',
 ];
 
-const STATIC_TV_SYMBOLS: SymbolId[] = ['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'];
-const STATIC_DUKA_SYMBOLS: SymbolId[] = ['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'USTEC', 'DE30'];
+const STATIC_TV_SYMBOLS: SymbolId[] = TV_SCANNER_NON_CRYPTO_SYMBOLS;
+const STATIC_DUKA_SYMBOLS: SymbolId[] = BROWSER_DUKASCOPY_SYMBOL_IDS;
 const staticRecent1mBuffers = new Map<SymbolId, Candle[]>();
 
 function isFlatCandle(c: Candle): boolean {

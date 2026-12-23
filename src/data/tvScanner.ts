@@ -6,11 +6,28 @@ import { getUtcBucketStart } from './replayHelpers';
  */
 export const TV_SCANNER_TICKERS: Partial<Record<SymbolId, string>> = {
   'OANDA:XAUUSD': 'OANDA:XAUUSD',
+  XAGUSD: 'OANDA:XAGUSD',
+  USOIL: 'TVC:USOIL',
   EURUSD: 'OANDA:EURUSD',
   USDJPY: 'OANDA:USDJPY',
+  NZDUSD: 'OANDA:NZDUSD',
+  USDCAD: 'OANDA:USDCAD',
+  USDCHF: 'OANDA:USDCHF',
+  EURGBP: 'OANDA:EURGBP',
+  US500: 'SP:SPX',
+  US30: 'OANDA:US30USD',
   DE30: 'OANDA:DE30EUR',
+  UK100: 'TVC:UKX',
+  SPY: 'AMEX:SPY',
+  VOO: 'AMEX:VOO',
+  DIA: 'AMEX:DIA',
+  AGG: 'AMEX:AGG',
   BTCUSD: 'BINANCE:BTCUSDT',
 };
+
+export const TV_SCANNER_NON_CRYPTO_SYMBOLS: SymbolId[] = (
+  Object.keys(TV_SCANNER_TICKERS) as SymbolId[]
+).filter((s) => s !== 'BTCUSD');
 
 const TICKER_TO_SYMBOL = new Map<string, SymbolId>();
 for (const [sym, tvTicker] of Object.entries(TV_SCANNER_TICKERS)) {
@@ -161,7 +178,7 @@ let inFlightScan: Promise<Map<SymbolId, TvScannerSymbolQuote>> | null = null;
  * `scanner.tradingview.com/global/scan` endpoint (2.5s coalesced cache).
  */
 export async function fetchTvScannerQuotes(
-  symbols: SymbolId[] = ['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'],
+  symbols: SymbolId[] = TV_SCANNER_NON_CRYPTO_SYMBOLS,
   maxAgeMs = 2500
 ): Promise<Map<SymbolId, TvScannerSymbolQuote>> {
   if (cachedMap && Date.now() - cachedAt < maxAgeMs) {

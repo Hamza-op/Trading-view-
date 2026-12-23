@@ -86,6 +86,7 @@ import {
   snapMarkerTimeToCandles,
 } from '../data/replayHelpers';
 import { formatBarCountdown, formatTimestampInTz, toHeikinAshi, toRenko } from './transforms';
+import { getActiveDrawingAccent, isLightHexColor } from './chartThemes';
 import { computeJumpFetchLimit, computeJumpVisibleRange } from './jumpHelpers';
 import {
   calcADX,
@@ -103,6 +104,7 @@ import {
   computeResizedDrawingPoints,
   doesDrawingIntersectRect,
   hitTestDrawing,
+  hexToRgba,
   snapPointToOHLCWithMeta,
 } from '../drawings/math';
 import { renderChartOverlay } from '../drawings/renderer';
@@ -158,12 +160,16 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     decimals: number;
     lastCandle: Candle | null;
     prevCandle: Candle | null;
+    bullColor: string;
+    bearColor: string;
   }>({
     symbol: pane.symbol,
     invertJpyUsd: pane.invertJpyUsd,
     decimals: 2,
     lastCandle: null,
     prevCandle: null,
+    bullColor: '#FF9800',
+    bearColor: '#FFFFFF',
   });
   const overlaySizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const lastAxisWidthRef = useRef<number>(68);
@@ -326,6 +332,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const alerts = useTradingStore((s) => s.alerts);
   const quickOrderLotsBySymbol = useTradingStore((s) => s.quickOrderLotsBySymbol);
   const quickOrderMode = useTradingStore((s) => s.quickOrderMode);
+  const orderPanelPrefs = useTradingStore((s) => s.orderPanelPrefs);
   const closedTrades = useTradingStore((s) => s.closedTrades);
   const frictions = useTradingStore((s) => s.frictions);
   const activeStrategyResult = useTradingStore((s) => s.activeStrategyResult);
@@ -360,6 +367,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const reversePosition = useTradingStore((s) => s.reversePosition);
   const setQuickOrderLots = useTradingStore((s) => s.setQuickOrderLots);
   const setQuickOrderMode = useTradingStore((s) => s.setQuickOrderMode);
+  const updateOrderPanelPrefs = useTradingStore((s) => s.updateOrderPanelPrefs);
+  const openChartSettingsTab = useTradingStore((s) => s.openChartSettingsTab);
   const openOrderTicketWithDraft = useTradingStore((s) => s.openOrderTicketWithDraft);
   const addAlert = useTradingStore((s) => s.addAlert);
   const updateAlert = useTradingStore((s) => s.updateAlert);
@@ -1197,14 +1206,32 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const host = chartHostRef.current;
     if (!host) return;
 
+    const initGridMode = chartSettings.gridMode ?? (chartSettings.showGrid ? 'both' : 'none');
+    const initGridColor = hexToRgba(chartSettings.gridColor, chartSettings.gridOpacity ?? 1);
+    const initCrosshairStyle =
+      chartSettings.crosshairStyle === 'solid'
+        ? LineStyle.Solid
+        : chartSettings.crosshairStyle === 'dotted'
+        ? LineStyle.Dotted
+        : LineStyle.Dashed;
+    const initCrosshairColor = chartSettings.crosshairColor ?? '#787B86';
+    const initScaleLineColor = chartSettings.scaleLineColor ?? '#2E2E2E';
+
     const chart = createChart(host, {
       width: host.clientWidth || 800,
       height: host.clientHeight || 500,
       layout: {
-        background: { type: ColorType.Solid, color: chartSettings.backgroundColor },
-        textColor: '#B2B5BE',
+        background:
+          chartSettings.backgroundType === 'gradient'
+            ? {
+                type: ColorType.VerticalGradient,
+                topColor: chartSettings.backgroundColor,
+                bottomColor: chartSettings.backgroundColor2 ?? '#181C27',
+              }
+            : { type: ColorType.Solid, color: chartSettings.backgroundColor },
+        textColor: chartSettings.scaleTextColor ?? '#B2B5BE',
         fontFamily: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
-        fontSize: 12,
+        fontSize: chartSettings.scaleFontSize ?? 12,
         panes: {
           separatorColor: '#2E2E2E',
           separatorHoverColor: '#2962FF',
@@ -1212,23 +1239,42 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         },
       },
       grid: {
-        vertLines: { color: chartSettings.showGrid ? chartSettings.gridColor : 'transparent' },
-        horzLines: { color: chartSettings.showGrid ? chartSettings.gridColor : 'transparent' },
+        vertLines: {
+          visible: initGridMode === 'both' || initGridMode === 'vert',
+          color: initGridMode === 'both' || initGridMode === 'vert' ? initGridColor : 'transparent',
+        },
+        horzLines: {
+          visible: initGridMode === 'both' || initGridMode === 'horz',
+          color: initGridMode === 'both' || initGridMode === 'horz' ? initGridColor : 'transparent',
+        },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: '#787B86', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#2E2E2E' },
-        horzLine: { color: '#787B86', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#2E2E2E' },
+        vertLine: {
+          color: initCrosshairColor,
+          width: 1,
+          style: initCrosshairStyle,
+          labelBackgroundColor: '#2E2E2E',
+        },
+        horzLine: {
+          color: initCrosshairColor,
+          width: 1,
+          style: initCrosshairStyle,
+          labelBackgroundColor: '#2E2E2E',
+        },
       },
       rightPriceScale: {
-        borderColor: '#2E2E2E',
-        scaleMargins: { top: 0.10, bottom: 0.18 },
+        borderColor: initScaleLineColor,
+        scaleMargins: {
+          top: (chartSettings.marginTop ?? 10) / 100,
+          bottom: (chartSettings.marginBottom ?? 18) / 100,
+        },
       },
       timeScale: {
-        borderColor: '#2E2E2E',
+        borderColor: initScaleLineColor,
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 12,
+        rightOffset: chartSettings.rightOffset ?? 12,
         barSpacing: 8,
         minBarSpacing: 1.2,
         shiftVisibleRangeOnNewBar: false,
@@ -2001,15 +2047,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         legendChgRef.current,
         `${isUp ? '+' : ''}${chg.toFixed(chgDecimals)} (${isUp ? '+' : ''}${chgPct.toFixed(2)}%)`
       );
-      const barCls = isBull ? 'text-[#089981] ml-0.5' : 'text-[#F23645] ml-0.5';
-      const volCls = isBull ? 'text-[#089981]' : 'text-[#F23645]';
-      const chgCls = isUp ? 'text-[#089981]' : 'text-[#F23645]';
-      if (legendORef.current && legendORef.current.className !== barCls) legendORef.current.className = barCls;
-      if (legendHRef.current && legendHRef.current.className !== barCls) legendHRef.current.className = barCls;
-      if (legendLRef.current && legendLRef.current.className !== barCls) legendLRef.current.className = barCls;
-      if (legendCRef.current && legendCRef.current.className !== barCls) legendCRef.current.className = barCls;
-      if (legendVolRef.current && legendVolRef.current.className !== volCls) legendVolRef.current.className = volCls;
-      if (legendChgRef.current && legendChgRef.current.className !== chgCls) legendChgRef.current.className = chgCls;
+      const barColor = isBull ? meta.bullColor : meta.bearColor;
+      const chgColor = isUp ? meta.bullColor : meta.bearColor;
+      if (legendORef.current && legendORef.current.style.color !== barColor) legendORef.current.style.color = barColor;
+      if (legendHRef.current && legendHRef.current.style.color !== barColor) legendHRef.current.style.color = barColor;
+      if (legendLRef.current && legendLRef.current.style.color !== barColor) legendLRef.current.style.color = barColor;
+      if (legendCRef.current && legendCRef.current.style.color !== barColor) legendCRef.current.style.color = barColor;
+      if (legendVolRef.current && legendVolRef.current.style.color !== barColor) legendVolRef.current.style.color = barColor;
+      if (legendChgRef.current && legendChgRef.current.style.color !== chgColor) legendChgRef.current.style.color = chgColor;
       if (legendVolWrapRef.current && legendVolRef.current) {
         if (target.volume > 0) {
           if (legendVolWrapRef.current.style.display === 'none') {
@@ -2223,18 +2268,53 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         ? PriceScaleMode.Percentage
         : PriceScaleMode.Normal;
 
+    const gridMode = chartSettings.gridMode ?? (chartSettings.showGrid ? 'both' : 'none');
+    const resolvedGridColor = hexToRgba(chartSettings.gridColor, chartSettings.gridOpacity ?? 1);
+    const crosshairStyle =
+      chartSettings.crosshairStyle === 'solid'
+        ? LineStyle.Solid
+        : chartSettings.crosshairStyle === 'dotted'
+        ? LineStyle.Dotted
+        : LineStyle.Dashed;
+    const crosshairColor = chartSettings.crosshairColor ?? '#787B86';
+    const scaleLineColor = chartSettings.scaleLineColor ?? '#2E2E2E';
+
     chart.applyOptions({
       layout: {
-        background: { type: ColorType.Solid, color: chartSettings.backgroundColor },
+        background:
+          chartSettings.backgroundType === 'gradient'
+            ? {
+                type: ColorType.VerticalGradient,
+                topColor: chartSettings.backgroundColor,
+                bottomColor: chartSettings.backgroundColor2 ?? '#181C27',
+              }
+            : { type: ColorType.Solid, color: chartSettings.backgroundColor },
+        textColor: chartSettings.scaleTextColor ?? '#B2B5BE',
+        fontSize: chartSettings.scaleFontSize ?? 12,
       },
       grid: {
-        vertLines: { color: chartSettings.showGrid ? chartSettings.gridColor : 'transparent' },
-        horzLines: { color: chartSettings.showGrid ? chartSettings.gridColor : 'transparent' },
+        vertLines: {
+          visible: gridMode === 'both' || gridMode === 'vert',
+          color: gridMode === 'both' || gridMode === 'vert' ? resolvedGridColor : 'transparent',
+        },
+        horzLines: {
+          visible: gridMode === 'both' || gridMode === 'horz',
+          color: gridMode === 'both' || gridMode === 'horz' ? resolvedGridColor : 'transparent',
+        },
+      },
+      crosshair: {
+        vertLine: { color: crosshairColor, style: crosshairStyle },
+        horzLine: { color: crosshairColor, style: crosshairStyle },
       },
       rightPriceScale: {
         mode: scaleMode,
         autoScale: pane.autoScale,
         invertScale: Boolean(pane.invertScale),
+        borderColor: scaleLineColor,
+        scaleMargins: {
+          top: (chartSettings.marginTop ?? 10) / 100,
+          bottom: (chartSettings.marginBottom ?? 18) / 100,
+        },
       },
       localization: {
         timeFormatter: (t: number) => {
@@ -2249,6 +2329,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         },
       },
       timeScale: {
+        borderColor: scaleLineColor,
+        rightOffset: chartSettings.rightOffset ?? 12,
         tickMarkFormatter: isBlindMasked
           ? (t: Time) => {
               if (typeof t !== 'number') return '';
@@ -2305,58 +2387,73 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       minMove: Math.pow(10, -decimals),
     };
 
+    const showBody = chartSettings.showBody !== false;
+    const showBorders = chartSettings.showBorders !== false;
+    const showWicks = chartSettings.showWicks !== false;
+    const borderUp = chartSettings.borderBullColor ?? chartSettings.bullColor;
+    const borderDown = chartSettings.borderBearColor ?? chartSettings.bearColor;
+    const commonSeriesOpts = {
+      priceFormat,
+      priceLineVisible: chartSettings.showLastPriceLine !== false,
+      lastValueVisible: chartSettings.showLastPriceLabel !== false,
+    };
+
     let series: ISeriesApi<SeriesType, Time>;
     if (pane.chartType === 'hollow_candles') {
       series = chart.addSeries(CandlestickSeries, {
+        ...commonSeriesOpts,
         upColor: 'transparent',
-        downColor: chartSettings.bearColor,
-        borderUpColor: chartSettings.bullColor,
-        borderDownColor: chartSettings.bearColor,
+        downColor: showBody ? chartSettings.bearColor : 'transparent',
+        borderVisible: showBorders,
+        borderUpColor: borderUp,
+        borderDownColor: borderDown,
+        wickVisible: showWicks,
         wickUpColor: chartSettings.wickBullColor,
         wickDownColor: chartSettings.wickBearColor,
-        priceFormat,
       });
     } else if (pane.chartType === 'bars') {
       series = chart.addSeries(BarSeries, {
+        ...commonSeriesOpts,
         upColor: chartSettings.bullColor,
         downColor: chartSettings.bearColor,
-        priceFormat,
       });
     } else if (pane.chartType === 'line') {
       series = chart.addSeries(LineSeries, {
+        ...commonSeriesOpts,
         color: '#2962FF',
         lineWidth: 2,
-        priceFormat,
       });
     } else if (pane.chartType === 'area') {
       series = chart.addSeries(AreaSeries, {
+        ...commonSeriesOpts,
         lineColor: '#2962FF',
         topColor: 'rgba(41, 98, 255, 0.28)',
         bottomColor: 'rgba(41, 98, 255, 0.02)',
         lineWidth: 2,
-        priceFormat,
       });
     } else if (pane.chartType === 'baseline') {
       const mid = lastCandle?.close ?? spec.basePrice;
       series = chart.addSeries(BaselineSeries, {
+        ...commonSeriesOpts,
         baseValue: { type: 'price', price: mid },
         topLineColor: chartSettings.bullColor,
-        topFillColor1: 'rgba(38, 166, 154, 0.28)',
-        topFillColor2: 'rgba(38, 166, 154, 0.02)',
+        topFillColor1: hexToRgba(chartSettings.bullColor, 0.28),
+        topFillColor2: hexToRgba(chartSettings.bullColor, 0.02),
         bottomLineColor: chartSettings.bearColor,
-        bottomFillColor1: 'rgba(239, 83, 80, 0.02)',
-        bottomFillColor2: 'rgba(239, 83, 80, 0.28)',
-        priceFormat,
+        bottomFillColor1: hexToRgba(chartSettings.bearColor, 0.02),
+        bottomFillColor2: hexToRgba(chartSettings.bearColor, 0.28),
       });
     } else {
       series = chart.addSeries(CandlestickSeries, {
-        upColor: chartSettings.bullColor,
-        downColor: chartSettings.bearColor,
-        borderUpColor: chartSettings.bullColor,
-        borderDownColor: chartSettings.bearColor,
+        ...commonSeriesOpts,
+        upColor: showBody ? chartSettings.bullColor : 'transparent',
+        downColor: showBody ? chartSettings.bearColor : 'transparent',
+        borderVisible: showBorders,
+        borderUpColor: borderUp,
+        borderDownColor: borderDown,
+        wickVisible: showWicks,
         wickUpColor: chartSettings.wickBullColor,
         wickDownColor: chartSettings.wickBearColor,
-        priceFormat,
       });
     }
 
@@ -2369,6 +2466,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     chartSettings.bearColor,
     chartSettings.wickBullColor,
     chartSettings.wickBearColor,
+    chartSettings.borderBullColor,
+    chartSettings.borderBearColor,
+    chartSettings.showBody,
+    chartSettings.showBorders,
+    chartSettings.showWicks,
+    chartSettings.showLastPriceLine,
+    chartSettings.showLastPriceLabel,
     spec.basePrice,
   ]);
 
@@ -2491,7 +2595,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       bidAskLinesRef.current.push(
         series.createPriceLine({
           price: askLinePrice,
-          color: 'rgba(239, 83, 80, 0.55)',
+          color: hexToRgba(chartSettings.askColor ?? '#F23645', 0.72),
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
@@ -2499,7 +2603,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         }),
         series.createPriceLine({
           price: bidLinePrice,
-          color: 'rgba(38, 166, 154, 0.55)',
+          color: hexToRgba(chartSettings.bidColor ?? '#089981', 0.72),
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
@@ -2592,6 +2696,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     liveTick?.bid,
     liveTick?.ask,
     chartSettings.showBidAsk,
+    chartSettings.bidColor,
+    chartSettings.askColor,
     chartSettings.showTradeMarkers,
     frictions,
     closedTrades,
@@ -3502,12 +3608,23 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const storeDefaults = useTradingStore.getState();
     const rememberedStyle = storeDefaults.toolDefaultStyles[activeTool];
     const rememberedVis = storeDefaults.toolDefaultVisibility[activeTool];
+    const activeAccent = getActiveDrawingAccent(storeDefaults.chartSettings);
+    const isLightBg = isLightHexColor(storeDefaults.chartSettings.backgroundColor);
     const rememberedExtra =
       rememberedVis && rememberedVis.length > 0 ? { visibleTimeframes: [...rememberedVis] } : undefined;
 
     // Freehand brush / highlighter
     if (activeTool === 'brush' || activeTool === 'highlighter') {
-      const draft = createDrawingObject(activeTool, pane.symbol, [info.rawPoint], maxZ + 1, rememberedExtra, rememberedStyle);
+      const draft = createDrawingObject(
+        activeTool,
+        pane.symbol,
+        [info.rawPoint],
+        maxZ + 1,
+        rememberedExtra,
+        rememberedStyle,
+        activeAccent,
+        isLightBg
+      );
       draftDrawingRef.current = draft;
       dragStateRef.current = { type: 'freehand', startPoint: info.rawPoint };
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -3544,13 +3661,24 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
               accountSize: useTradingStore.getState().balance,
             },
           },
-          rememberedStyle
+          rememberedStyle,
+          activeAccent,
+          isLightBg
         );
         addDrawing(created);
         magnetSnapRef.current = null;
         return;
       }
-      const created = createDrawingObject(activeTool, pane.symbol, [info.point], maxZ + 1, rememberedExtra, rememberedStyle);
+      const created = createDrawingObject(
+        activeTool,
+        pane.symbol,
+        [info.point],
+        maxZ + 1,
+        rememberedExtra,
+        rememberedStyle,
+        activeAccent,
+        isLightBg
+      );
       addDrawing(created);
       magnetSnapRef.current = null;
       return;
@@ -3564,7 +3692,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         [info.point, info.point],
         maxZ + 1,
         rememberedExtra,
-        rememberedStyle
+        rememberedStyle,
+        activeAccent,
+        isLightBg
       );
       draftClickStartRef.current = { x: info.x, y: info.y };
       redrawOverlay();
@@ -4163,90 +4293,127 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const sessionsOverlayActive = Boolean(sessionsInd?.visible);
 
   const quickLots = quickOrderLotsBySymbol[pane.symbol] ?? 0.1;
+  const activeSizeMode = orderPanelPrefs.sizeMode ?? (quickOrderMode === 'risk' ? 'risk_pct' : 'lots');
+  const syncedSizeShortLabel =
+    activeSizeMode === 'risk_pct'
+      ? `${orderPanelPrefs.riskValue || 1}%`
+      : activeSizeMode === 'risk_usd'
+      ? `$${orderPanelPrefs.riskValue || 100}`
+      : quickLots.toFixed(2);
+  const syncedBracketSummary = [
+    orderPanelPrefs.slEnabled && orderPanelPrefs.slPips > 0 ? `SL ${orderPanelPrefs.slPips}p` : null,
+    orderPanelPrefs.tpEnabled && orderPanelPrefs.tpPips > 0 ? `TP ${orderPanelPrefs.tpPips}p` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
-  // TradingView 1-Click Instant Order (top-left SELL / Qty / BUY buttons) — attaches Exness-accurate SL/TP from Order Panel prefs
-  const handleInstantOrder = (side: 'buy' | 'sell') => {
-    const prefs = useTradingStore.getState().orderPanelPrefs;
-    const refPx = side === 'buy' ? askPrice : bidPrice;
-    const slDist = pipsToPrice(Math.max(0, prefs.slPips || 20), pane.symbol);
-    const tpDist = pipsToPrice(Math.max(0, prefs.tpPips || 40), pane.symbol);
+  // Shared unified order executor used identically by 1-Click buttons, Price Scale '+', and Right-Click menu
+  const executeSyncedChartOrder = (params: {
+    side: 'buy' | 'sell';
+    orderType: 'market' | 'limit' | 'stop';
+    entryPrice: number;
+    source: string;
+  }) => {
+    const { side, orderType, entryPrice, source } = params;
+    const st = useTradingStore.getState();
+    const prefs = st.orderPanelPrefs;
+    const lotsForSym = st.quickOrderLotsBySymbol[pane.symbol] ?? 0.1;
+    const mode = prefs.sizeMode ?? (st.quickOrderMode === 'risk' ? 'risk_pct' : 'lots');
+    const roundedEntry = Number(entryPrice.toFixed(spec.decimals));
+
+    const slDist = pipsToPrice(Math.max(0, prefs.slPips || 0), pane.symbol);
+    const tpDist = pipsToPrice(Math.max(0, prefs.tpPips || 0), pane.symbol);
     const sl =
       prefs.slEnabled && slDist > 0
-        ? Number(Math.max(spec.tickSize, side === 'buy' ? refPx - slDist : refPx + slDist).toFixed(spec.decimals))
+        ? Number(Math.max(spec.tickSize, side === 'buy' ? roundedEntry - slDist : roundedEntry + slDist).toFixed(spec.decimals))
         : null;
     const tp =
       prefs.tpEnabled && tpDist > 0
-        ? Number(Math.max(spec.tickSize, side === 'buy' ? refPx + tpDist : refPx - tpDist).toFixed(spec.decimals))
+        ? Number(Math.max(spec.tickSize, side === 'buy' ? roundedEntry + tpDist : roundedEntry - tpDist).toFixed(spec.decimals))
         : null;
 
-    if (quickOrderMode === 'risk') {
+    // Respect Exness One-Click Trading setting: if disabled, open prefilled Order Panel for confirmation
+    if (prefs.oneClickTrading === false) {
+      openOrderTicketWithDraft({
+        symbol: pane.symbol,
+        side,
+        type: orderType,
+        entryPrice: roundedEntry,
+        stopLoss: sl,
+        takeProfit: tp,
+        lots: mode === 'lots' ? lotsForSym : undefined,
+      });
+      setAxisMenu(null);
+      setContextMenu(null);
+      return;
+    }
+
+    if (mode === 'risk_pct' || mode === 'risk_usd') {
       const riskSl =
         sl ??
-        Number(Math.max(spec.tickSize, side === 'buy' ? refPx - pipsToPrice(20, pane.symbol) : refPx + pipsToPrice(20, pane.symbol)).toFixed(spec.decimals));
+        Number(
+          Math.max(
+            spec.tickSize,
+            side === 'buy'
+              ? roundedEntry - pipsToPrice(Math.max(1, prefs.slPips || 20), pane.symbol)
+              : roundedEntry + pipsToPrice(Math.max(1, prefs.slPips || 20), pane.symbol)
+          ).toFixed(spec.decimals)
+        );
       placeOrder({
         symbol: pane.symbol,
         side,
-        type: 'market',
+        type: orderType,
+        entryPrice: orderType === 'market' ? undefined : roundedEntry,
         stopLoss: riskSl,
         takeProfit: tp,
-        riskMode: 'percent',
-        riskValue: prefs.riskValue > 0 ? prefs.riskValue : 1,
+        riskMode: mode === 'risk_usd' ? 'fixed' : 'percent',
+        riskValue: prefs.riskValue > 0 ? prefs.riskValue : mode === 'risk_usd' ? 100 : 1,
         timeframe: pane.timeframe,
-        tag: prefs.tag?.trim() || 'One-Click Chart Order',
+        tag: prefs.tag?.trim() || source,
+        source,
       });
     } else {
       placeOrder({
         symbol: pane.symbol,
         side,
-        type: 'market',
+        type: orderType,
+        entryPrice: orderType === 'market' ? undefined : roundedEntry,
         stopLoss: sl,
         takeProfit: tp,
-        lots: quickLots,
+        lots: lotsForSym,
         timeframe: pane.timeframe,
-        tag: prefs.tag?.trim() || 'One-Click Chart Order',
+        tag: prefs.tag?.trim() || source,
+        source,
       });
     }
-  };
-
-  // Place Limit / Stop order directly at a chart price (from Price-Axis '+' or Right-Click) — attaches active SL/TP brackets
-  const handlePlacePriceOrder = (side: 'buy' | 'sell', orderType: 'limit' | 'stop', price: number) => {
-    const rounded = Number(price.toFixed(decimals));
-    const prefs = useTradingStore.getState().orderPanelPrefs;
-    const sl =
-      prefs.slEnabled && prefs.slPips > 0
-        ? Number(
-            Math.max(
-              spec.tickSize,
-              side === 'buy'
-                ? rounded - pipsToPrice(prefs.slPips, pane.symbol)
-                : rounded + pipsToPrice(prefs.slPips, pane.symbol)
-            ).toFixed(spec.decimals)
-          )
-        : null;
-    const tp =
-      prefs.tpEnabled && prefs.tpPips > 0
-        ? Number(
-            Math.max(
-              spec.tickSize,
-              side === 'buy'
-                ? rounded + pipsToPrice(prefs.tpPips, pane.symbol)
-                : rounded - pipsToPrice(prefs.tpPips, pane.symbol)
-            ).toFixed(spec.decimals)
-          )
-        : null;
-    placeOrder({
-      symbol: pane.symbol,
-      side,
-      type: orderType,
-      entryPrice: rounded,
-      stopLoss: sl,
-      takeProfit: tp,
-      lots: quickLots,
-      timeframe: pane.timeframe,
-      tag: prefs.tag?.trim() || 'Chart Price Order',
-    });
     setAxisMenu(null);
     setContextMenu(null);
+  };
+
+  // TradingView 1-Click Instant Order (top-left SELL / Qty / BUY buttons)
+  const handleInstantOrder = (side: 'buy' | 'sell') => {
+    const refPx = side === 'buy' ? askPrice : bidPrice;
+    executeSyncedChartOrder({
+      side,
+      orderType: 'market',
+      entryPrice: refPx,
+      source: '1-Click',
+    });
+  };
+
+  // Place Limit / Stop order directly at a chart price (from Price-Axis '+' or Right-Click) — 100% synced with 1-Click & Order Panel
+  const handlePlacePriceOrder = (
+    side: 'buy' | 'sell',
+    orderType: 'limit' | 'stop',
+    price: number,
+    source = 'Price Scale +'
+  ) => {
+    executeSyncedChartOrder({
+      side,
+      orderType,
+      entryPrice: price,
+      source,
+    });
   };
 
   // TradingView Bottom-Bar Quick Date Range Presets (1D, 5D, 1M, 3M, 6M, YTD, 1Y, 3Y, All)
@@ -4387,12 +4554,18 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const legendChangePct = legendBaseClose > 0 ? (legendChange / legendBaseClose) * 100 : 0;
   const isBullBar = legendCandle ? legendCandle.close >= legendCandle.open : true;
   const isLegendChangeUp = legendChange >= 0;
+  const isLightCanvas = isLightHexColor(chartSettings.backgroundColor);
+  const legendPrimaryCls = isLightCanvas ? 'text-[#18181B]' : 'text-[#DBDBDB]';
+  const legendMutedCls = isLightCanvas ? 'text-[#52525B]' : 'text-[#9598A1]';
+  const legendDotCls = isLightCanvas ? 'text-[#71717A]' : 'text-[#787B86]';
   legendMetaRef.current = {
     symbol: pane.symbol,
     invertJpyUsd: pane.invertJpyUsd,
     decimals,
     lastCandle: lastCandle ?? null,
     prevCandle: prevCandle ?? null,
+    bullColor: chartSettings.bullColor,
+    bearColor: chartSettings.bearColor,
   };
 
   const cursorClass = replayPickingBar
@@ -4461,7 +4634,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           price: info?.point?.price ?? null,
         });
       }}
-      className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#0F0F0F] select-none-canvas ${
+      style={{ backgroundColor: chartSettings.backgroundColor }}
+      className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden select-none-canvas ${
         isActive ? '' : 'opacity-95'
       }`}
     >
@@ -4538,7 +4712,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center z-0 overflow-hidden"
           >
-            <span className="text-[48px] sm:text-[68px] font-semibold tracking-tight text-[#DBDBDB]/[0.045] leading-none">
+            <span
+              style={{
+                color: hexToRgba(
+                  chartSettings.watermarkColor ?? '#DBDBDB',
+                  chartSettings.watermarkOpacity ?? 0.05
+                ),
+              }}
+              className="text-[48px] sm:text-[68px] font-semibold tracking-tight leading-none"
+            >
               {isBlindMasked ? 'BLIND REPLAY' : `${displayTicker.replace('/', '')}, ${pane.timeframe}`}
             </span>
           </div>
@@ -4564,26 +4746,30 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         <div className="pointer-events-none absolute top-2 left-3 z-[6] flex flex-col gap-1.5 max-w-[calc(100%-86px)] sm:max-w-[calc(100%-110px)]">
           {/* Row 1: Symbol Description · TF · Exchange · Status Dot + OHLC + Change */}
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] leading-[1.35]">
-            {isBlindMasked ? (
-              <span className="text-[#F7A600] text-[13px] font-medium">
-                Hidden · {pane.timeframe}
-              </span>
-            ) : (
-              <>
-                <span className="font-medium text-[#DBDBDB] text-[14px] hidden sm:inline">
-                  {spec.displayName}
+            {chartSettings.showSymbolTitle !== false && (
+              isBlindMasked ? (
+                <span className="text-[#F7A600] text-[13px] font-medium">
+                  Hidden · {pane.timeframe}
                 </span>
-                <span className="font-medium text-[#DBDBDB] text-[14px] sm:hidden">
-                  {displayTicker.replace('/', '')}
-                </span>
-                <span className="text-[#787B86]">·</span>
-                <span className="text-[#DBDBDB] text-[13px]">{pane.timeframe}</span>
-                <span className="text-[#787B86] hidden sm:inline">·</span>
-                <span className="text-[#9598A1] text-[13px] hidden sm:inline">{spec.exchange}</span>
-                <div className="pointer-events-auto inline-flex items-center ml-0.5">
-                  <ProvenanceBadge symbol={pane.symbol} compact />
-                </div>
-              </>
+              ) : (
+                <>
+                  <span className={`font-medium ${legendPrimaryCls} text-[14px] hidden sm:inline`}>
+                    {spec.displayName}
+                  </span>
+                  <span className={`font-medium ${legendPrimaryCls} text-[14px] sm:hidden`}>
+                    {displayTicker.replace('/', '')}
+                  </span>
+                  <span className={legendDotCls}>·</span>
+                  <span className={`${legendPrimaryCls} text-[13px]`}>{pane.timeframe}</span>
+                  <span className={`${legendDotCls} hidden sm:inline`}>·</span>
+                  <span className={`${legendMutedCls} text-[13px] hidden sm:inline`}>{spec.exchange}</span>
+                </>
+              )
+            )}
+            {!isBlindMasked && chartSettings.showMarketStatus !== false && (
+              <div className="pointer-events-auto inline-flex items-center ml-0.5">
+                <ProvenanceBadge symbol={pane.symbol} compact />
+              </div>
             )}
             {pane.symbol === 'USDJPY' && pane.invertJpyUsd && !isBlindMasked && (
               <span className="text-[11px] text-[#2962FF]">Inverted</span>
@@ -4599,54 +4785,84 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 style={{ contain: 'layout style' }}
                 className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] tabular-nums ml-1"
               >
-                <span className="text-[#9598A1]">
-                  O
-                  <span ref={legendORef} className={isBullBar ? 'text-[#089981] ml-0.5' : 'text-[#F23645] ml-0.5'}>
-                    {formatPrice(legendCandle.open, pane.symbol, pane.invertJpyUsd)}
+                {chartSettings.showOhlcValues !== false && (
+                  <>
+                    <span className={legendMutedCls}>
+                      O
+                      <span
+                        ref={legendORef}
+                        style={{ color: isBullBar ? chartSettings.bullColor : chartSettings.bearColor }}
+                        className="ml-0.5"
+                      >
+                        {formatPrice(legendCandle.open, pane.symbol, pane.invertJpyUsd)}
+                      </span>
+                    </span>
+                    <span className={legendMutedCls}>
+                      H
+                      <span
+                        ref={legendHRef}
+                        style={{ color: isBullBar ? chartSettings.bullColor : chartSettings.bearColor }}
+                        className="ml-0.5"
+                      >
+                        {formatPrice(legendCandle.high, pane.symbol, pane.invertJpyUsd)}
+                      </span>
+                    </span>
+                    <span className={legendMutedCls}>
+                      L
+                      <span
+                        ref={legendLRef}
+                        style={{ color: isBullBar ? chartSettings.bullColor : chartSettings.bearColor }}
+                        className="ml-0.5"
+                      >
+                        {formatPrice(legendCandle.low, pane.symbol, pane.invertJpyUsd)}
+                      </span>
+                    </span>
+                    <span className={legendMutedCls}>
+                      C
+                      <span
+                        ref={legendCRef}
+                        style={{ color: isBullBar ? chartSettings.bullColor : chartSettings.bearColor }}
+                        className="ml-0.5"
+                      >
+                        {formatPrice(legendCandle.close, pane.symbol, pane.invertJpyUsd)}
+                      </span>
+                    </span>
+                  </>
+                )}
+                {chartSettings.showBarChangeValues !== false && (
+                  <span
+                    ref={legendChgRef}
+                    style={{ color: isLegendChangeUp ? chartSettings.bullColor : chartSettings.bearColor }}
+                  >
+                    {`${isLegendChangeUp ? '+' : ''}${legendChange.toFixed(decimals > 2 ? Math.min(5, decimals) : 2)} (${isLegendChangeUp ? '+' : ''}${legendChangePct.toFixed(2)}%)`}
                   </span>
-                </span>
-                <span className="text-[#9598A1]">
-                  H
-                  <span ref={legendHRef} className={isBullBar ? 'text-[#089981] ml-0.5' : 'text-[#F23645] ml-0.5'}>
-                    {formatPrice(legendCandle.high, pane.symbol, pane.invertJpyUsd)}
+                )}
+                {chartSettings.showVolumeInLegend !== false && (
+                  <span
+                    ref={legendVolWrapRef}
+                    style={legendCandle.volume > 0 ? undefined : { display: 'none' }}
+                    className={`${legendMutedCls} hidden md:inline`}
+                  >
+                    Vol{' '}
+                    <span
+                      ref={legendVolRef}
+                      style={{ color: isBullBar ? chartSettings.bullColor : chartSettings.bearColor }}
+                    >
+                      {legendCandle.volume >= 1000
+                        ? `${(legendCandle.volume / 1000).toFixed(2)}K`
+                        : Number(legendCandle.volume.toFixed(2)).toLocaleString()}
+                    </span>
                   </span>
-                </span>
-                <span className="text-[#9598A1]">
-                  L
-                  <span ref={legendLRef} className={isBullBar ? 'text-[#089981] ml-0.5' : 'text-[#F23645] ml-0.5'}>
-                    {formatPrice(legendCandle.low, pane.symbol, pane.invertJpyUsd)}
-                  </span>
-                </span>
-                <span className="text-[#9598A1]">
-                  C
-                  <span ref={legendCRef} className={isBullBar ? 'text-[#089981] ml-0.5' : 'text-[#F23645] ml-0.5'}>
-                    {formatPrice(legendCandle.close, pane.symbol, pane.invertJpyUsd)}
-                  </span>
-                </span>
-                <span ref={legendChgRef} className={isLegendChangeUp ? 'text-[#089981]' : 'text-[#F23645]'}>
-                  {`${isLegendChangeUp ? '+' : ''}${legendChange.toFixed(decimals > 2 ? Math.min(5, decimals) : 2)} (${isLegendChangeUp ? '+' : ''}${legendChangePct.toFixed(2)}%)`}
-                </span>
-                <span
-                  ref={legendVolWrapRef}
-                  style={legendCandle.volume > 0 ? undefined : { display: 'none' }}
-                  className="text-[#9598A1] hidden md:inline"
-                >
-                  Vol{' '}
-                  <span ref={legendVolRef} className={isBullBar ? 'text-[#089981]' : 'text-[#F23645]'}>
-                    {legendCandle.volume >= 1000
-                      ? `${(legendCandle.volume / 1000).toFixed(2)}K`
-                      : Number(legendCandle.volume.toFixed(2)).toLocaleString()}
-                  </span>
-                </span>
+                )}
                 {countdownText && (
-                  <span className="text-[#9598A1] ml-1 hidden lg:inline">{countdownText}</span>
+                  <span className={`${legendMutedCls} ml-1 hidden lg:inline`}>{countdownText}</span>
                 )}
               </div>
             )}
           </div>
 
           {/* Row 2: TradingView 1-Click SELL | Qty & Spread | BUY Buttons */}
-          {(() => {
+          {chartSettings.showBuySellButtons !== false && (() => {
             const bidSplit = splitTradingViewPrice(bidPrice, pane.symbol, pane.invertJpyUsd);
             const askSplit = splitTradingViewPrice(askPrice, pane.symbol, pane.invertJpyUsd);
             return (
@@ -4655,12 +4871,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   type="button"
                   data-testid={`instant-sell-${pane.id}`}
                   onClick={() => handleInstantOrder('sell')}
-                  title={
-                    quickOrderMode === 'risk'
-                      ? 'Sell Market (Auto 1% risk · 20p SL / 40p TP)'
-                      : `Sell Market ${quickLots.toFixed(2)} lots`
-                  }
-                  className="group flex flex-col items-center justify-center min-w-[68px] sm:min-w-[88px] px-1.5 sm:px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#F23645] border border-[#F23645] text-[#F23645] hover:text-white transition-colors leading-[1.15]"
+                  title={`Sell Market · ${syncedSizeShortLabel}${syncedBracketSummary ? ` (${syncedBracketSummary})` : ''}`}
+                  className={`group flex flex-col items-center justify-center min-w-[68px] sm:min-w-[88px] px-1.5 sm:px-2.5 py-[3px] rounded border border-[#F23645] text-[#F23645] hover:bg-[#F23645] hover:text-white transition-colors leading-[1.15] ${
+                    isLightCanvas ? 'bg-white/95' : 'bg-[#0D0D0D]/95'
+                  }`}
                 >
                   <span className="tabular-nums flex items-baseline">
                     <span className="text-[11px] opacity-90">{bidSplit.prefix}</span>
@@ -4683,15 +4897,19 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       setContextMenu(null);
                       setQuickQtyOpen((v) => !v);
                     }}
-                    title="Order quantity (click to change lots or switch to 1% Auto Risk)"
-                    className="h-[24px] min-w-[46px] px-1.5 rounded bg-[#1E1E1E]/95 hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[11px] font-medium tabular-nums text-[#F2F2F2] flex items-center justify-center gap-0.5 transition-colors"
+                    title={`Synced order size (${syncedSizeShortLabel}${syncedBracketSummary ? ` · ${syncedBracketSummary}` : ''}) — applies to 1-Click, Price Scale '+', and Order Panel`}
+                    className={`h-[24px] min-w-[46px] px-1.5 rounded border text-[11px] font-medium tabular-nums flex items-center justify-center gap-0.5 transition-colors ${
+                      isLightCanvas
+                        ? 'bg-white/95 hover:bg-[#F4F4F5] border-[#D4D4D8] text-[#18181B]'
+                        : 'bg-[#1E1E1E]/95 hover:bg-[#2E2E2E] border-[#2E2E2E] text-[#F2F2F2]'
+                    }`}
                   >
-                    <span>{quickOrderMode === 'risk' ? '1%' : quickLots.toFixed(2)}</span>
+                    <span>{syncedSizeShortLabel}</span>
                     <ChevronDown className="w-2.5 h-2.5 text-[#9598A1]" />
                   </button>
                   <span
                     title="Live spread (pips)"
-                    className="text-[9.5px] tabular-nums text-[#9598A1] leading-none mt-0.5 select-none"
+                    className={`text-[9.5px] tabular-nums leading-none mt-0.5 select-none ${legendMutedCls}`}
                   >
                     {spreadPipsLabel}
                   </span>
@@ -4699,36 +4917,34 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   {quickQtyOpen && (
                     <div
                       onMouseDown={(e) => e.stopPropagation()}
-                      className="tv-menu absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-1.5 w-48 max-w-[calc(100vw-24px)] p-2.5 z-40 space-y-2"
+                      className="tv-menu absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-1.5 w-60 max-w-[calc(100vw-24px)] p-2.5 z-40 space-y-2.5"
                     >
-                      <div className="flex items-center justify-between text-[11px] text-[#9598A1]">
-                        <span>Quick Size</span>
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#9598A1]">
+                        <span>Synced Size</span>
                         <div className="flex bg-[#0F0F0F] border border-[#2E2E2E] rounded p-0.5 text-[10px]">
-                          <button
-                            type="button"
-                            onClick={() => setQuickOrderMode('lots')}
-                            className={`px-1.5 py-0.5 rounded ${
-                              quickOrderMode === 'lots'
-                                ? 'bg-[#2962FF] text-white'
-                                : 'text-[#9598A1] hover:text-[#DBDBDB]'
-                            }`}
-                          >
-                            Lots
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setQuickOrderMode('risk')}
-                            className={`px-1.5 py-0.5 rounded ${
-                              quickOrderMode === 'risk'
-                                ? 'bg-[#2962FF] text-white'
-                                : 'text-[#9598A1] hover:text-[#DBDBDB]'
-                            }`}
-                          >
-                            1% Auto
-                          </button>
+                          {(
+                            [
+                              ['lots', 'Lots'],
+                              ['risk_pct', 'Risk %'],
+                              ['risk_usd', 'Risk $'],
+                            ] as const
+                          ).map(([mId, mLabel]) => (
+                            <button
+                              key={mId}
+                              type="button"
+                              onClick={() => updateOrderPanelPrefs({ sizeMode: mId })}
+                              className={`px-1.5 py-0.5 rounded transition-colors ${
+                                activeSizeMode === mId
+                                  ? 'bg-[#2962FF] text-white'
+                                  : 'text-[#9598A1] hover:text-[#DBDBDB]'
+                              }`}
+                            >
+                              {mLabel}
+                            </button>
+                          ))}
                         </div>
                       </div>
-                      {quickOrderMode === 'lots' ? (
+                      {activeSizeMode === 'lots' ? (
                         <>
                           <div className="flex items-center bg-[#0F0F0F] border border-[#2E2E2E] rounded overflow-hidden">
                             <button
@@ -4762,10 +4978,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                               <button
                                 key={v}
                                 type="button"
-                                onClick={() => {
-                                  setQuickOrderLots(pane.symbol, v);
-                                  setQuickQtyOpen(false);
-                                }}
+                                onClick={() => setQuickOrderLots(pane.symbol, v)}
                                 className={`py-0.5 rounded text-[11px] tabular-nums ${
                                   Math.abs(quickLots - v) < 0.001
                                     ? 'bg-[#2962FF] text-white'
@@ -4778,25 +4991,134 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                           </div>
                         </>
                       ) : (
-                        <div className="text-[11px] text-[#9598A1] leading-snug">
-                          Auto-sizes every 1-click order to <span className="text-[#DBDBDB]">1% risk</span> with 20p SL / 40p TP.
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1">
+                            <span className="text-[11px] text-[#9598A1]">
+                              {activeSizeMode === 'risk_pct' ? 'Risk %' : 'Risk USD'}
+                            </span>
+                            <input
+                              type="number"
+                              min={activeSizeMode === 'risk_pct' ? 0.1 : 5}
+                              step={activeSizeMode === 'risk_pct' ? 0.25 : 25}
+                              value={orderPanelPrefs.riskValue}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                if (Number.isFinite(v) && v > 0) updateOrderPanelPrefs({ riskValue: v });
+                              }}
+                              className="w-20 bg-transparent text-right text-[12px] tabular-nums text-[#F2F2F2] focus:outline-none"
+                            />
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(activeSizeMode === 'risk_pct' ? [0.25, 0.5, 1, 2] : [50, 100, 250, 500]).map((v) => (
+                              <button
+                                key={v}
+                                type="button"
+                                onClick={() => updateOrderPanelPrefs({ riskValue: v })}
+                                className={`py-0.5 rounded text-[10.5px] tabular-nums ${
+                                  Math.abs(orderPanelPrefs.riskValue - v) < 0.001
+                                    ? 'bg-[#2962FF] text-white'
+                                    : 'bg-[#0F0F0F] text-[#DBDBDB] hover:bg-[#2E2E2E]'
+                                }`}
+                              >
+                                {activeSizeMode === 'risk_pct' ? `${v}%` : `$${v}`}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuickQtyOpen(false);
-                          openOrderTicketWithDraft({
-                            symbol: pane.symbol,
-                            side: 'buy',
-                            type: 'market',
-                            lots: quickLots,
-                          });
-                        }}
-                        className="w-full py-1 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[11px] text-[#DBDBDB]"
-                      >
-                        Open Order Panel…
-                      </button>
+
+                      {/* Synced Default SL / TP Brackets */}
+                      <div className="border-t border-[#2E2E2E] pt-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <label className="flex items-center gap-1.5 text-[#DBDBDB] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={orderPanelPrefs.slEnabled}
+                              onChange={(e) => updateOrderPanelPrefs({ slEnabled: e.target.checked })}
+                              className="accent-[#2962FF]"
+                            />
+                            <span>Auto SL</span>
+                          </label>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              disabled={!orderPanelPrefs.slEnabled}
+                              value={orderPanelPrefs.slPips}
+                              onChange={(e) =>
+                                updateOrderPanelPrefs({ slPips: Math.max(1, Number(e.target.value) || 1) })
+                              }
+                              className="w-14 h-6 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 text-right text-[11px] tabular-nums text-[#F2F2F2] disabled:opacity-40"
+                            />
+                            <span className="text-[10px] text-[#787B86]">pips</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <label className="flex items-center gap-1.5 text-[#DBDBDB] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={orderPanelPrefs.tpEnabled}
+                              onChange={(e) => updateOrderPanelPrefs({ tpEnabled: e.target.checked })}
+                              className="accent-[#2962FF]"
+                            />
+                            <span>Auto TP</span>
+                          </label>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              disabled={!orderPanelPrefs.tpEnabled}
+                              value={orderPanelPrefs.tpPips}
+                              onChange={(e) =>
+                                updateOrderPanelPrefs({ tpPips: Math.max(1, Number(e.target.value) || 1) })
+                              }
+                              className="w-14 h-6 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 text-right text-[11px] tabular-nums text-[#F2F2F2] disabled:opacity-40"
+                            />
+                            <span className="text-[10px] text-[#787B86]">pips</span>
+                          </div>
+                        </div>
+                        <label className="flex items-center justify-between text-[11px] text-[#DBDBDB] pt-0.5 cursor-pointer">
+                          <span>One-Click Execution</span>
+                          <input
+                            type="checkbox"
+                            checked={orderPanelPrefs.oneClickTrading !== false}
+                            onChange={(e) =>
+                              updateOrderPanelPrefs({ oneClickTrading: e.target.checked })
+                            }
+                            className="accent-[#2962FF]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickQtyOpen(false);
+                            openOrderTicketWithDraft({
+                              symbol: pane.symbol,
+                              side: 'buy',
+                              type: 'market',
+                              lots: quickLots,
+                            });
+                          }}
+                          className="py-1 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[11px] text-[#DBDBDB]"
+                        >
+                          Order Panel…
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickQtyOpen(false);
+                            openChartSettingsTab('trading');
+                          }}
+                          className="py-1 rounded bg-[#2962FF]/15 hover:bg-[#2962FF]/25 border border-[#2962FF]/40 text-[11px] text-[#7CA8FF]"
+                        >
+                          Trading Settings
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -4805,12 +5127,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   type="button"
                   data-testid={`instant-buy-${pane.id}`}
                   onClick={() => handleInstantOrder('buy')}
-                  title={
-                    quickOrderMode === 'risk'
-                      ? 'Buy Market (Auto 1% risk · 20p SL / 40p TP)'
-                      : `Buy Market ${quickLots.toFixed(2)} lots`
-                  }
-                  className="group flex flex-col items-center justify-center min-w-[68px] sm:min-w-[88px] px-1.5 sm:px-2.5 py-[3px] rounded bg-[#0F0F0F]/95 hover:bg-[#2962FF] border border-[#2962FF] text-[#2962FF] hover:text-white transition-colors leading-[1.15]"
+                  title={`Buy Market · ${syncedSizeShortLabel}${syncedBracketSummary ? ` (${syncedBracketSummary})` : ''}`}
+                  className={`group flex flex-col items-center justify-center min-w-[68px] sm:min-w-[88px] px-1.5 sm:px-2.5 py-[3px] rounded border border-[#2962FF] text-[#2962FF] hover:bg-[#2962FF] hover:text-white transition-colors leading-[1.15] ${
+                    isLightCanvas ? 'bg-white/95' : 'bg-[#0D0D0D]/95'
+                  }`}
                 >
                   <span className="tabular-nums flex items-baseline">
                     <span className="text-[11px] opacity-90">{askSplit.prefix}</span>
@@ -4826,7 +5146,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           })()}
 
           {/* Row 3: TradingView Indicator Legend Rows (hover actions, clean text) */}
-          {!hideIndicators && indicators.length > 0 && (
+          {!hideIndicators && chartSettings.showIndicatorLegend !== false && indicators.length > 0 && (
             <div className="pointer-events-auto flex flex-col items-start gap-0.5">
               {indicatorsExpanded ? (
                 <>
@@ -4836,9 +5156,17 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       return (
                         <div
                           key={ind.id}
-                          className="group/ind flex items-center gap-1.5 px-1.5 py-0.5 -ml-1.5 rounded hover:bg-[#1E1E1E] text-[12px] leading-tight transition-colors"
+                          className={`group/ind flex items-center gap-1.5 px-1.5 py-0.5 -ml-1.5 rounded text-[12px] leading-tight transition-colors ${
+                            isLightCanvas ? 'hover:bg-black/5' : 'hover:bg-[#1E1E1E]'
+                          }`}
                         >
-                          <span className={ind.visible ? 'text-[#DBDBDB]' : 'text-[#787B86] line-through'}>
+                          <span
+                            className={
+                              ind.visible
+                                ? legendPrimaryCls
+                                : `${legendDotCls} line-through`
+                            }
+                          >
                             {ind.name}
                           </span>
                           <span
@@ -5237,16 +5565,22 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   }}
                   className="tv-menu absolute z-[35] w-60 text-[12.5px]"
                 >
-                  <div className="px-3.5 py-1.5 text-[11px] text-[#9598A1] border-b border-[#2E2E2E] tabular-nums flex items-center justify-between">
-                    <span>{displayTicker}</span>
-                    <span className="text-[#F2F2F2] font-medium">
-                      {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
-                    </span>
+                  <div className="px-3.5 py-1.5 text-[11px] text-[#9598A1] border-b border-[#2E2E2E] tabular-nums space-y-0.5">
+                    <div className="flex items-center justify-between">
+                      <span>{displayTicker}</span>
+                      <span className="text-[#F2F2F2] font-medium">
+                        {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-[#787B86]">
+                      <span>Size: {syncedSizeShortLabel}</span>
+                      <span>{syncedBracketSummary || 'No auto SL/TP'}</span>
+                    </div>
                   </div>
                   <button
                     type="button"
                     onClick={() =>
-                      handlePlacePriceOrder('buy', isBelowMarket ? 'limit' : 'stop', axisMenu.price)
+                      handlePlacePriceOrder('buy', isBelowMarket ? 'limit' : 'stop', axisMenu.price, 'Price Scale +')
                     }
                     className="w-full flex items-center justify-between px-3.5 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                   >
@@ -5254,7 +5588,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       <span className="text-[#2962FF] font-medium">
                         {isBelowMarket ? 'Buy Limit' : 'Buy Stop'}
                       </span>{' '}
-                      {quickLots.toFixed(2)}
+                      {syncedSizeShortLabel}
                     </span>
                     <span className="text-[11px] tabular-nums text-[#9598A1]">
                       @ {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
@@ -5263,7 +5597,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   <button
                     type="button"
                     onClick={() =>
-                      handlePlacePriceOrder('sell', isBelowMarket ? 'stop' : 'limit', axisMenu.price)
+                      handlePlacePriceOrder('sell', isBelowMarket ? 'stop' : 'limit', axisMenu.price, 'Price Scale +')
                     }
                     className="w-full flex items-center justify-between px-3.5 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                   >
@@ -5271,7 +5605,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       <span className="text-[#F23645] font-medium">
                         {isBelowMarket ? 'Sell Stop' : 'Sell Limit'}
                       </span>{' '}
-                      {quickLots.toFixed(2)}
+                      {syncedSizeShortLabel}
                     </span>
                     <span className="text-[11px] tabular-nums text-[#9598A1]">
                       @ {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
@@ -5496,7 +5830,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   <button
                     type="button"
                     onClick={() =>
-                      handlePlacePriceOrder('buy', isBelowMarket ? 'limit' : 'stop', ctxPrice)
+                      handlePlacePriceOrder('buy', isBelowMarket ? 'limit' : 'stop', ctxPrice, 'Context Menu')
                     }
                     className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                   >
@@ -5504,14 +5838,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       <span className="text-[#2962FF] font-medium">
                         {isBelowMarket ? 'Buy Limit' : 'Buy Stop'}
                       </span>{' '}
-                      {quickLots.toFixed(2)}
+                      {syncedSizeShortLabel}
                     </span>
                     <span className="text-[11px] tabular-nums text-[#9598A1]">{priceLabel}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
-                      handlePlacePriceOrder('sell', isBelowMarket ? 'stop' : 'limit', ctxPrice)
+                      handlePlacePriceOrder('sell', isBelowMarket ? 'stop' : 'limit', ctxPrice, 'Context Menu')
                     }
                     className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                   >
@@ -5519,7 +5853,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       <span className="text-[#F23645] font-medium">
                         {isBelowMarket ? 'Sell Stop' : 'Sell Limit'}
                       </span>{' '}
-                      {quickLots.toFixed(2)}
+                      {syncedSizeShortLabel}
                     </span>
                     <span className="text-[11px] tabular-nums text-[#9598A1]">{priceLabel}</span>
                   </button>

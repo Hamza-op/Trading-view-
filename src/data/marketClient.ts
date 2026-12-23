@@ -16,7 +16,11 @@ import {
   mergeExecBarsIntoChartCandles,
 } from './replayHelpers';
 import { TIMEFRAME_SECONDS } from './instruments';
-import { fetchTvScannerQuotes, TV_SCANNER_TICKERS } from './tvScanner';
+import {
+  fetchTvScannerQuotes,
+  TV_SCANNER_NON_CRYPTO_SYMBOLS,
+  TV_SCANNER_TICKERS,
+} from './tvScanner';
 import { getStaticLive1mBars, recordStaticLive1mBar } from './liveFeedClient';
 import {
   fetchBrowserDukascopyMidCandles,
@@ -37,7 +41,7 @@ export interface CandleWindowResponse {
   candles: Candle[];
   meta: {
     symbol: SymbolId;
-    source: 'binance' | 'dukascopy';
+    source: 'binance' | 'dukascopy' | 'yahoo';
     sourceSymbol: string;
     priceType: 'spot' | 'mid' | 'bid';
     isReal: true;
@@ -71,10 +75,23 @@ export interface VerifyResponse {
 const STATIC_SYMBOL_SLUG: Record<SymbolId, string> = {
   BTCUSD: 'btcusd',
   'OANDA:XAUUSD': 'xauusd',
+  XAGUSD: 'xagusd',
+  USOIL: 'usoil',
   EURUSD: 'eurusd',
   USDJPY: 'usdjpy',
+  NZDUSD: 'nzdusd',
+  USDCAD: 'usdcad',
+  USDCHF: 'usdchf',
+  EURGBP: 'eurgbp',
   USTEC: 'ustec',
+  US500: 'us500',
+  US30: 'us30',
   DE30: 'de30',
+  UK100: 'uk100',
+  SPY: 'spy',
+  VOO: 'voo',
+  DIA: 'dia',
+  AGG: 'agg',
 };
 
 const BINANCE_REST_HOSTS = [
@@ -626,9 +643,9 @@ export async function fetchChartCandlesWindow(params: {
 
         candles = mergedLive.length > limit ? mergedLive.slice(mergedLive.length - limit) : mergedLive;
 
-        // Overlay live TradingView OANDA active candle on top of the gap-free Dukascopy tail
+        // Overlay live TradingView active candle on top of the gap-free Dukascopy/Yahoo tail
         if (symbol !== 'BTCUSD' && TV_SCANNER_TICKERS[symbol]) {
-          const quotes = await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 2500);
+          const quotes = await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500);
           const tvQ = quotes.get(symbol);
           if (tvQ) {
             const recent1m = recordStaticLive1mBar(symbol, tvQ.candle1m);

@@ -292,7 +292,11 @@ export const DEFAULT_DRAWING_TEMPLATES: DrawingTemplate[] = [
   },
 ];
 
-export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
+export function createDefaultDrawingStyle(
+  tool: DrawingToolId,
+  accentColor = '#FFB300',
+  isLightBg = false
+): DrawingStyle {
   if (tool === 'highlighter') {
     return {
       strokeColor: '#FBC02D',
@@ -305,19 +309,20 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
   }
   if (tool === 'rectangle') {
     return {
-      strokeColor: '#2962FF',
+      strokeColor: accentColor,
       strokeOpacity: 1,
       showBorder: true,
-      fillColor: '#2962FF',
+      fillColor: accentColor,
       fillOpacity: 0.15,
       showFill: true,
       lineWidth: 1,
       lineStyle: 'solid',
       fontSize: 12,
+      textColor: isLightBg ? '#1F2937' : '#DBDBDB',
       textAlignH: 'left',
       textAlignV: 'top',
       showMidline: false,
-      midlineColor: '#2962FF',
+      midlineColor: accentColor,
       midlineOpacity: 0.85,
       midlineWidth: 1,
       midlineStyle: 'dashed',
@@ -335,7 +340,7 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
       strokeColor: '#787B86',
       strokeOpacity: 1,
       showBorder: true,
-      fillColor: '#2962FF',
+      fillColor: accentColor,
       fillOpacity: 0.08,
       showFill: true,
       lineWidth: 1,
@@ -381,13 +386,13 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
     };
   }
   return {
-    strokeColor: '#2962FF',
-    fillColor: '#2962FF',
+    strokeColor: accentColor,
+    fillColor: accentColor,
     fillOpacity: 0.14,
     lineWidth: 2,
     lineStyle: 'solid',
     fontSize: 12,
-    textColor: '#DBDBDB',
+    textColor: isLightBg ? '#1F2937' : '#DBDBDB',
   };
 }
 
@@ -404,10 +409,12 @@ export function createDrawingObject(
   points: DrawingObject['points'],
   zIndex: number,
   extra?: Partial<DrawingObject>,
-  rememberedStyle?: Partial<DrawingStyle>
+  rememberedStyle?: Partial<DrawingStyle>,
+  accentColor?: string,
+  isLightBg?: boolean
 ): DrawingObject {
   const def = ALL_DRAWING_TOOLS[tool];
-  const baseStyle = createDefaultDrawingStyle(tool);
+  const baseStyle = createDefaultDrawingStyle(tool, accentColor, isLightBg);
   const mergedStyle: DrawingStyle = cloneDrawingStyle({
     ...baseStyle,
     ...(rememberedStyle ?? {}),

@@ -1,4 +1,5 @@
 import { Candle, MarketTick, SymbolId, Timeframe } from './types';
+import { INSTRUMENT_LIST } from './instruments';
 import { getImportedChartCandles } from './realDatasetHelpers';
 
 export type FeedProviderId = 'builtin' | 'oanda' | 'binance' | 'twelvedata' | 'polygon' | 'yahoo';
@@ -27,7 +28,7 @@ export const PLUGGABLE_CONNECTORS: DataFeedConnectorConfig[] = [
   {
     provider: 'builtin',
     name: 'Built-In QuantReplay Historical & Live WS Stream',
-    supportedSymbols: ['OANDA:XAUUSD', 'BTCUSD', 'USTEC', 'DE30', 'EURUSD', 'USDJPY'],
+    supportedSymbols: INSTRUMENT_LIST.map((i) => i.id),
     endpoint: '/ws/market',
     status: 'connected',
     description: 'High-resolution deterministic historical OHLCV with session profiles + live WebSocket tick feed.',
@@ -35,10 +36,10 @@ export const PLUGGABLE_CONNECTORS: DataFeedConnectorConfig[] = [
   {
     provider: 'oanda',
     name: 'OANDA v20 REST API',
-    supportedSymbols: ['OANDA:XAUUSD', 'EURUSD', 'USDJPY'],
+    supportedSymbols: ['OANDA:XAUUSD', 'XAGUSD', 'EURUSD', 'USDJPY', 'NZDUSD', 'USDCAD', 'USDCHF', 'EURGBP'],
     endpoint: 'https://api-fxpractice.oanda.com/v3/instruments/{instrument}/candles',
     status: 'requires_key',
-    description: 'Institutional Forex & Metals spot candles (XAU_USD, EUR_USD, USD_JPY).',
+    description: 'Institutional Forex & Metals spot candles (XAU_USD, XAG_USD, EUR_USD, USD_JPY, NZD_USD, USD_CAD, USD_CHF, EUR_GBP).',
   },
   {
     provider: 'binance',
@@ -51,10 +52,10 @@ export const PLUGGABLE_CONNECTORS: DataFeedConnectorConfig[] = [
   {
     provider: 'twelvedata',
     name: 'Twelve Data / Polygon / Yahoo Finance',
-    supportedSymbols: ['USTEC', 'DE30'],
+    supportedSymbols: ['USTEC', 'US500', 'US30', 'DE30', 'UK100', 'SPY', 'VOO', 'DIA', 'AGG'],
     endpoint: 'https://api.twelvedata.com/time_series',
     status: 'requires_key',
-    description: 'Global Equity Indices connector for USTEC 100 (NDX/NAS100) and DE 30 (DAX/GER30).',
+    description: 'Global Equity Indices & ETFs connector (USTEC, US500, US30, DE40, UK100, SPY, VOO, DIA, AGG).',
   },
 ];
 

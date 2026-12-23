@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ChevronRight, Star } from 'lucide-react';
 import { DrawingCategory, DrawingToolId } from '../data/types';
 import { ALL_DRAWING_TOOLS, DRAWING_GROUPS } from '../drawings/catalog';
+import { CLASSIC_BLUE_ACCENT, getActiveDrawingAccent } from '../chart/chartThemes';
 import { useTradingStore } from '../store/useTradingStore';
 import { DrawingToolIcon, TvUtilityIcon } from './DrawingToolIcon';
 
@@ -30,6 +31,10 @@ export const LeftDrawingToolbar: React.FC = () => {
   const setShowFavoritesBar = useTradingStore((s) => s.setShowFavoritesBar);
   const removeAllDrawings = useTradingStore((s) => s.removeAllDrawings);
   const removeAllIndicators = useTradingStore((s) => s.removeAllIndicators);
+  const chartSettings = useTradingStore((s) => s.chartSettings);
+  const toggleDrawingColorMode = useTradingStore((s) => s.toggleDrawingColorMode);
+  const isClassicBlueMarkings = chartSettings.drawingColorMode === 'classic_blue';
+  const activeMarkingAccent = getActiveDrawingAccent(chartSettings);
 
   const [lastToolByCat, setLastToolByCat] = useState<Record<DrawingCategory, DrawingToolId>>({
     cursors: 'crosshair',
@@ -255,6 +260,28 @@ export const LeftDrawingToolbar: React.FC = () => {
         className={toolBtn(syncDrawings)}
       >
         <TvUtilityIcon name="sync" className="w-[25px] h-[25px]" />
+      </button>
+
+      {/* 1-Click Marking Color Switch (Theme Accent <-> Classic Blue) */}
+      <button
+        type="button"
+        data-testid="toolbar-marking-color-toggle"
+        onClick={toggleDrawingColorMode}
+        title={
+          isClassicBlueMarkings
+            ? `Markings: Classic Blue (${CLASSIC_BLUE_ACCENT}) — Click to switch to Theme Color`
+            : `Markings: Theme Color (${activeMarkingAccent.toUpperCase()}) — Click to switch to Classic Blue`
+        }
+        aria-label="Toggle marking color between Theme Color and Classic Blue"
+        className="w-[38px] h-[38px] rounded flex flex-col items-center justify-center gap-0.5 shrink-0 text-[#DBDBDB] hover:bg-[#2E2E2E] transition-colors"
+      >
+        <span
+          className="w-[16px] h-[16px] rounded-full border border-white/25 shadow-sm flex items-center justify-center"
+          style={{ backgroundColor: activeMarkingAccent }}
+        />
+        <span className="text-[8px] font-semibold tracking-tight leading-none text-[#9598A1]">
+          {isClassicBlueMarkings ? 'BLUE' : 'THEME'}
+        </span>
       </button>
 
       {/* Trash Menu */}

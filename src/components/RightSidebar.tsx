@@ -28,6 +28,7 @@ import {
   INSTRUMENTS,
   formatPrice,
   getDisplayTicker,
+  getQuoteCurrency,
   pipsToPrice,
 } from '../data/instruments';
 import { getImportedChartCandles } from '../data/realDatasetHelpers';
@@ -158,7 +159,7 @@ export const RightSidebar: React.FC = () => {
 
   const groupedWatchlist = useMemo(() => {
     const q = watchlistFilter.trim().toLowerCase();
-    const order = ['Crypto', 'Metals', 'Indices', 'Forex'] as const;
+    const order = ['Crypto', 'Metals', 'Commodities', 'Indices', 'ETFs', 'Forex'] as const;
     return order
       .map((cls) => ({
         section: cls,
@@ -481,7 +482,7 @@ export const RightSidebar: React.FC = () => {
                           {formatPrice(activeRow.price, activePane.symbol, activePane.invertJpyUsd)}
                         </span>
                         <span className="text-[12px] text-[#9598A1]">
-                          {activePane.symbol === 'USDJPY' && !activePane.invertJpyUsd ? 'JPY' : 'USD'}
+                          {getQuoteCurrency(activePane.symbol, activePane.invertJpyUsd)}
                         </span>
                       </div>
                       <div

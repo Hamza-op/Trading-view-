@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Minus,
   Plus,
+  Settings,
   Sliders,
   Trash2,
   X,
@@ -74,6 +75,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const toggleChecklistSelection = useTradingStore((s) => s.toggleChecklistSelection);
   const setChecklistItems = useTradingStore((s) => s.setChecklistItems);
   const requestConfirm = useTradingStore((s) => s.requestConfirm);
+  const openChartSettingsTab = useTradingStore((s) => s.openChartSettingsTab);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const spec = INSTRUMENTS[activePane.symbol];
@@ -97,7 +99,8 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   // Exness 2-tab mode: Market vs Pending (auto-detects Buy/Sell Limit vs Buy/Sell Stop!)
   const [execMode, setExecMode] = useState<'market' | 'pending'>('market');
   const [side, setSide] = useState<OrderSide>('buy');
-  const [leverage, setLeverage] = useState<number>(500);
+  const leverage = orderPanelPrefs.leverage ?? 500;
+  const setLeverage = (v: number) => updateOrderPanelPrefs({ leverage: v });
 
   const { sizeMode, riskValue, tpEnabled, slEnabled, tpPips, slPips, tag } = orderPanelPrefs;
   const setSizeMode = (v: 'lots' | 'risk_pct' | 'risk_usd') => updateOrderPanelPrefs({ sizeMode: v });
@@ -114,6 +117,19 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const [tpInput, setTpInput] = useState<string>(() => String(tpPips || 40));
   const [slInput, setSlInput] = useState<string>(() => String(slPips || 20));
   const [entryPriceInput, setEntryPriceInput] = useState<string>('');
+
+  // Keep pip inputs synced when updated from 1-Click popover or Chart Settings -> Trading
+  useEffect(() => {
+    if (tpUnit === 'pips' && tpPips > 0 && Number(tpInput) !== tpPips) {
+      setTpInput(String(tpPips));
+    }
+  }, [tpPips, tpUnit]);
+
+  useEffect(() => {
+    if (slUnit === 'pips' && slPips > 0 && Number(slInput) !== slPips) {
+      setSlInput(String(slPips));
+    }
+  }, [slPips, slUnit]);
 
   const [showExtras, setShowExtras] = useState(false);
   const [showFriction, setShowFriction] = useState(false);
@@ -443,6 +459,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       lots: effectiveLots,
       timeframe: activePane.timeframe,
       tag: tag.trim() || undefined,
+      source: 'Order Panel',
       entryScreenshot: shot,
       checklist: selectedChecklistIds,
     });
@@ -479,6 +496,15 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
             </span>
           </div>
           <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => openChartSettingsTab('trading')}
+              title="One-Click, Auto Break-Even & Trailing Stop Settings"
+              aria-label="Trading Execution Settings"
+              className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#F2F2F2] transition-colors"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => setShowFriction(!showFriction)}

@@ -18,6 +18,14 @@ export const DEFAULT_ORDER_PANEL_PREFS: OrderPanelPrefs = {
   tpPips: 40,
   slPips: 20,
   tag: 'A+ Setup',
+  oneClickTrading: true,
+  leverage: 500,
+  autoBreakEvenEnabled: false,
+  autoBreakEvenTriggerPips: 15,
+  autoBreakEvenOffsetPips: 0,
+  trailingStopEnabled: false,
+  trailingStopPips: 15,
+  confirmClose: false,
 };
 
 const AVATAR_PALETTE = [

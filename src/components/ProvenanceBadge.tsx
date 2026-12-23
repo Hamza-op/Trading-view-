@@ -44,7 +44,12 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
   }
 
   if (serverDs && serverDs.barCount > 0) {
-    const srcLabel = serverDs.source === 'binance' ? 'Binance' : 'Dukascopy';
+    const srcLabel =
+      serverDs.source === 'binance'
+        ? 'Binance'
+        : serverDs.source === 'yahoo'
+        ? 'Yahoo'
+        : 'Dukascopy';
     const lastSyncStr = serverDs.syncedAt
       ? new Date(serverDs.syncedAt * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
       : '—';

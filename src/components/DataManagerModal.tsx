@@ -303,9 +303,9 @@ export const DataManagerModal: React.FC = () => {
                 <code className="px-1.5 py-0.5 rounded bg-[#1E1E1E] text-[#4FD1C5] font-mono">
                   npm run data:sync
                 </code>
-                ) to download 3 years of free real 1-minute history from Binance (BTCUSDT Spot) and
-                Dukascopy (XAUUSD, EURUSD, USDJPY, USTEC, DE30 — MID = (Bid+Ask)/2). Unsynced symbols never
-                silently fabricate data.
+                ) to download real 1-minute history from Binance (BTCUSDT Spot), Dukascopy (Forex,
+                Metals, Oil, Indices &amp; SPY/DIA — MID = (Bid+Ask)/2), and Yahoo Finance (VOO, AGG).
+                Unsynced symbols never silently fabricate data.
               </p>
             </div>
           )}
@@ -394,7 +394,13 @@ export const DataManagerModal: React.FC = () => {
                           ) : (
                             <div>
                               <span className="text-[#DBDBDB] capitalize">
-                                {ds?.source ?? cat?.source ?? (inst.id === 'BTCUSD' ? 'binance' : 'dukascopy')}
+                                {ds?.source ??
+                                  cat?.source ??
+                                  (inst.id === 'BTCUSD'
+                                    ? 'binance'
+                                    : inst.id === 'VOO' || inst.id === 'AGG'
+                                    ? 'yahoo'
+                                    : 'dukascopy')}
                               </span>
                               <div className="text-[10px] text-[#9598A1] font-mono">
                                 {ds?.sourceSymbol ?? cat?.sourceSymbol ?? '—'} ·{' '}
@@ -521,7 +527,7 @@ export const DataManagerModal: React.FC = () => {
             </button>
           </div>
           <div className="text-[11px] text-[#9598A1]">
-            {datasetsLoading ? 'Refreshing…' : 'Prices: Binance Spot USDT · Dukascopy MID (Bid+Ask)/2'}
+            {datasetsLoading ? 'Refreshing…' : 'Prices: Binance Spot · Dukascopy MID · Yahoo Finance ETFs'}
           </div>
         </div>
       </div>

@@ -46,7 +46,7 @@ export interface HistoryChunkRecord {
 
 export interface SyncedMarketMeta {
   symbol: SymbolId;
-  source: 'binance' | 'dukascopy' | 'local';
+  source: 'binance' | 'dukascopy' | 'yahoo' | 'local';
   dailyCount: number;
   hourlyCount: number;
   minTime: number;

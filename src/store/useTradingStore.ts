@@ -24,6 +24,7 @@ import {
   MarketTick,
   OpenPosition,
   OrderDraft,
+  OrderHistoryEvent,
   OrderPanelPrefs,
   OrderSide,
   OrderType,
@@ -43,6 +44,7 @@ import {
   UserProfileSummary,
 } from '../data/types';
 import {
+  INSTRUMENT_LIST,
   INSTRUMENTS,
   TIMEFRAME_SECONDS,
   calculatePositionSize,
@@ -113,6 +115,16 @@ import {
 import { DEFAULT_INDICATORS, createIndicatorInstance, filterValidIndicators } from '../indicators/catalog';
 import { DEFAULT_DRAWING_TEMPLATES, DEFAULT_FAVORITE_TOOLS } from '../drawings/catalog';
 import {
+  ALL_THEME_ACCENTS_LOWER,
+  CLASSIC_BLUE_ACCENT,
+  SANDSTORM_GOLDEN_ACCENT,
+  getActiveDrawingAccent,
+  getChartThemeById,
+  isLightHexColor,
+} from '../chart/chartThemes';
+import {
+  BrokerProtectionRules,
+  BrokerSlModification,
   closePositionPartialOrFull,
   createMarketPosition,
   createPendingOrder,
@@ -171,48 +183,196 @@ const DEFAULT_CHECKLIST_ITEMS: ChecklistItem[] = [
 ];
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
-  bullColor: '#089981',
-  bearColor: '#F23645',
-  wickBullColor: '#089981',
-  wickBearColor: '#F23645',
-  backgroundColor: '#0F0F0F',
+  themeId: 'sandstorm',
+  themeAccentColor: SANDSTORM_GOLDEN_ACCENT,
+  drawingColorMode: 'theme',
+  bullColor: '#FF9800',
+  bearColor: '#FFFFFF',
+  wickBullColor: '#FF9800',
+  wickBearColor: '#FFFFFF',
+  borderBullColor: '#FF9800',
+  borderBearColor: '#FFFFFF',
+  showBody: true,
+  showBorders: true,
+  showWicks: true,
+  showLastPriceLine: true,
+  showLastPriceLabel: true,
+  backgroundType: 'solid',
+  backgroundColor: '#0D0D0D',
+  backgroundColor2: '#181C27',
   gridColor: '#1A1A1A',
-  showGrid: true,
+  gridOpacity: 1,
+  gridMode: 'none',
+  showGrid: false,
+  crosshairColor: '#787B86',
+  crosshairStyle: 'dashed',
+  scaleTextColor: '#B2B5BE',
+  scaleFontSize: 12,
+  scaleLineColor: '#242424',
+  marginTop: 10,
+  marginBottom: 18,
+  rightOffset: 12,
   showWatermark: true,
+  watermarkColor: '#DBDBDB',
+  watermarkOpacity: 0.05,
   showSessionBreaks: false,
   showBidAsk: false,
+  bidColor: '#FF9800',
+  askColor: '#FFFFFF',
   showCountdown: true,
   showTradeMarkers: false,
+  showBuySellButtons: true,
+  showSymbolTitle: true,
+  showMarketStatus: true,
+  showOhlcValues: true,
+  showBarChangeValues: true,
+  showVolumeInLegend: true,
+  showIndicatorLegend: true,
   timezone: 'UTC',
   renkoBrickSize: 0,
 };
 
-/** Legacy (pre-TradingView-2023 palette) default colors -> new TradingView defaults */
-const LEGACY_CHART_COLOR_MAP: Record<string, string> = {
-  '#26a69a': '#089981',
-  '#ef5350': '#F23645',
-  '#131722': '#0F0F0F',
-  '#1e222d': '#1A1A1A',
-  '#1e1e1e': '#1A1A1A',
-};
+const NON_THEME_MARKING_TOOLS = new Set<DrawingToolId>([
+  'long_position',
+  'short_position',
+  'highlighter',
+  'anchored_vwap',
+]);
+
+function isAccentColorMatch(color: string | undefined, prevAccentLower: string): boolean {
+  if (!color) return false;
+  const low = color.toLowerCase();
+  return low === prevAccentLower || ALL_THEME_ACCENTS_LOWER.has(low);
+}
+
+function recolorDrawingsAndDefaults(
+  drawings: DrawingObject[],
+  toolDefaultStyles: Partial<Record<DrawingToolId, Partial<DrawingStyle>>>,
+  prevAccent: string,
+  nextAccent: string,
+  nextIsLight: boolean
+): {
+  drawings: DrawingObject[];
+  toolDefaultStyles: Partial<Record<DrawingToolId, Partial<DrawingStyle>>>;
+} {
+  const prevLow = prevAccent.toLowerCase();
+  const nextTextColor = nextIsLight ? '#1F2937' : '#DBDBDB';
+  const defaultTexts = new Set(['#dbdbdb', '#f2f2f2', '#1f2937', '#1c1917']);
+
+  const nextDrawings = drawings.map((d) => {
+    if (NON_THEME_MARKING_TOOLS.has(d.tool)) return d;
+    let changed = false;
+    const style = { ...d.style };
+
+    if (isAccentColorMatch(style.strokeColor, prevLow)) {
+      if (style.strokeColor.toLowerCase() !== nextAccent.toLowerCase()) {
+        style.strokeColor = nextAccent;
+        changed = true;
+      }
+    }
+    if (isAccentColorMatch(style.fillColor, prevLow)) {
+      if (style.fillColor.toLowerCase() !== nextAccent.toLowerCase()) {
+        style.fillColor = nextAccent;
+        changed = true;
+      }
+    }
+    if (isAccentColorMatch(style.midlineColor, prevLow)) {
+      if (style.midlineColor && style.midlineColor.toLowerCase() !== nextAccent.toLowerCase()) {
+        style.midlineColor = nextAccent;
+        changed = true;
+      }
+    }
+    if (style.textColor && defaultTexts.has(style.textColor.toLowerCase())) {
+      if (style.textColor.toLowerCase() !== nextTextColor.toLowerCase()) {
+        style.textColor = nextTextColor;
+        changed = true;
+      }
+    }
+
+    return changed ? { ...d, style } : d;
+  });
+
+  const nextToolDefaults: Partial<Record<DrawingToolId, Partial<DrawingStyle>>> = {
+    ...toolDefaultStyles,
+  };
+  for (const key of Object.keys(nextToolDefaults) as DrawingToolId[]) {
+    if (NON_THEME_MARKING_TOOLS.has(key)) continue;
+    const st = nextToolDefaults[key];
+    if (!st) continue;
+    const updated = { ...st };
+    let changed = false;
+    if (isAccentColorMatch(updated.strokeColor, prevLow)) {
+      updated.strokeColor = nextAccent;
+      changed = true;
+    }
+    if (isAccentColorMatch(updated.fillColor, prevLow)) {
+      updated.fillColor = nextAccent;
+      changed = true;
+    }
+    if (isAccentColorMatch(updated.midlineColor, prevLow)) {
+      updated.midlineColor = nextAccent;
+      changed = true;
+    }
+    if (updated.textColor && defaultTexts.has(updated.textColor.toLowerCase())) {
+      updated.textColor = nextTextColor;
+      changed = true;
+    }
+    if (changed) nextToolDefaults[key] = updated;
+  }
+
+  return { drawings: nextDrawings, toolDefaultStyles: nextToolDefaults };
+}
+
+/** Previous untouched factory palettes -> upgrade cleanly to the new Sandstorm site default */
+const LEGACY_FACTORY_BULL = new Set(['#089981', '#26a69a']);
+const LEGACY_FACTORY_BEAR = new Set(['#f23645', '#ef5350']);
+const LEGACY_FACTORY_BG = new Set(['#0f0f0f', '#131722']);
 
 function normalizeChartSettings(partial: Partial<ChartSettings> | undefined): Partial<ChartSettings> {
   if (!partial) return {};
   const out: Partial<ChartSettings> = { ...partial };
-  const keys: Array<keyof ChartSettings> = [
-    'bullColor',
-    'bearColor',
-    'wickBullColor',
-    'wickBearColor',
-    'backgroundColor',
-    'gridColor',
-  ];
-  for (const k of keys) {
-    const v = out[k];
-    if (typeof v === 'string') {
-      const mapped = LEGACY_CHART_COLOR_MAP[v.toLowerCase()];
-      if (mapped) (out as Record<string, unknown>)[k] = mapped;
-    }
+
+  const isLegacyFactoryPalette =
+    (!out.bullColor || LEGACY_FACTORY_BULL.has(out.bullColor.toLowerCase())) &&
+    (!out.bearColor || LEGACY_FACTORY_BEAR.has(out.bearColor.toLowerCase())) &&
+    (!out.backgroundColor || LEGACY_FACTORY_BG.has(out.backgroundColor.toLowerCase()));
+
+  if (isLegacyFactoryPalette) {
+    out.themeId = DEFAULT_CHART_SETTINGS.themeId;
+    out.themeAccentColor = DEFAULT_CHART_SETTINGS.themeAccentColor;
+    out.drawingColorMode = out.drawingColorMode ?? 'theme';
+    out.bullColor = DEFAULT_CHART_SETTINGS.bullColor;
+    out.bearColor = DEFAULT_CHART_SETTINGS.bearColor;
+    out.borderBullColor = DEFAULT_CHART_SETTINGS.borderBullColor;
+    out.borderBearColor = DEFAULT_CHART_SETTINGS.borderBearColor;
+    out.wickBullColor = DEFAULT_CHART_SETTINGS.wickBullColor;
+    out.wickBearColor = DEFAULT_CHART_SETTINGS.wickBearColor;
+    out.backgroundColor = DEFAULT_CHART_SETTINGS.backgroundColor;
+    out.showGrid = false;
+    out.gridMode = 'none';
+  }
+
+  // Upgrade earlier Sandstorm gray wicks (#D1D4DC) to match body colors (#FF9800 / #FFFFFF)
+  if (
+    out.bullColor?.toLowerCase() === '#ff9800' &&
+    out.bearColor?.toLowerCase() === '#ffffff' &&
+    out.wickBullColor?.toLowerCase() === '#d1d4dc' &&
+    out.wickBearColor?.toLowerCase() === '#d1d4dc'
+  ) {
+    out.wickBullColor = '#FF9800';
+    out.wickBearColor = '#FFFFFF';
+    out.themeId = out.themeId ?? 'sandstorm';
+    out.themeAccentColor = out.themeAccentColor ?? SANDSTORM_GOLDEN_ACCENT;
+  }
+
+  if (out.bullColor && !out.borderBullColor) out.borderBullColor = out.bullColor;
+  if (out.bearColor && !out.borderBearColor) out.borderBearColor = out.bearColor;
+  if (!out.themeAccentColor) out.themeAccentColor = SANDSTORM_GOLDEN_ACCENT;
+  if (!out.drawingColorMode) out.drawingColorMode = 'theme';
+  if (out.gridMode == null && typeof out.showGrid === 'boolean') {
+    out.gridMode = out.showGrid ? 'both' : 'none';
+  } else if (out.gridMode != null && out.showGrid == null) {
+    out.showGrid = out.gridMode !== 'none';
   }
   return out;
 }
@@ -256,25 +416,174 @@ const INITIAL_PANES: ChartPaneState[] = [
   },
 ];
 
-const INITIAL_FRICTIONS: Record<SymbolId, InstrumentFriction> = {
-  'OANDA:XAUUSD': getDefaultFriction('OANDA:XAUUSD'),
-  BTCUSD: getDefaultFriction('BTCUSD'),
-  USTEC: getDefaultFriction('USTEC'),
-  DE30: getDefaultFriction('DE30'),
-  EURUSD: getDefaultFriction('EURUSD'),
-  USDJPY: getDefaultFriction('USDJPY'),
-};
+const INITIAL_FRICTIONS = Object.fromEntries(
+  INSTRUMENT_LIST.map((inst) => [inst.id, getDefaultFriction(inst.id)])
+) as Record<SymbolId, InstrumentFriction>;
 
-const DEFAULT_QUICK_LOTS: Record<SymbolId, number> = {
-  'OANDA:XAUUSD': 0.1,
-  BTCUSD: 0.1,
-  USTEC: 0.1,
-  DE30: 0.1,
-  EURUSD: 0.1,
-  USDJPY: 0.1,
-};
+const DEFAULT_QUICK_LOTS = Object.fromEntries(
+  INSTRUMENT_LIST.map((inst) => [inst.id, 0.1])
+) as Record<SymbolId, number>;
 
 const ALERTS_STORAGE_KEY = 'quantreplay:alerts:v1';
+const ORDER_HISTORY_STORAGE_KEY = 'quantreplay:order_history:v1';
+const ORDER_PREFS_STORAGE_KEY = 'quantreplay:order_prefs:v1';
+const QUICK_LOTS_STORAGE_KEY = 'quantreplay:quick_lots:v1';
+const MAX_ORDER_HISTORY = 500;
+
+function loadSavedOrderHistory(): OrderHistoryEvent[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(ORDER_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as OrderHistoryEvent[]).slice(0, MAX_ORDER_HISTORY) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOrderHistoryToStorage(events: OrderHistoryEvent[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(ORDER_HISTORY_STORAGE_KEY, JSON.stringify(events.slice(0, MAX_ORDER_HISTORY)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadSavedOrderPrefs(): Partial<OrderPanelPrefs> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(ORDER_PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<OrderPanelPrefs>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOrderPrefsToStorage(prefs: OrderPanelPrefs): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(ORDER_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadSavedQuickLots(): Partial<Record<SymbolId, number>> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(QUICK_LOTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<Record<SymbolId, number>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveQuickLotsToStorage(lots: Record<SymbolId, number>): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(QUICK_LOTS_STORAGE_KEY, JSON.stringify(lots));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function getProtectionRulesFromPrefs(prefs: OrderPanelPrefs): BrokerProtectionRules {
+  return {
+    autoBreakEvenEnabled: Boolean(prefs.autoBreakEvenEnabled),
+    autoBreakEvenTriggerPips: prefs.autoBreakEvenTriggerPips ?? 15,
+    autoBreakEvenOffsetPips: prefs.autoBreakEvenOffsetPips ?? 0,
+    trailingStopEnabled: Boolean(prefs.trailingStopEnabled),
+    trailingStopPips: prefs.trailingStopPips ?? 15,
+  };
+}
+
+function makeOrderHistoryEvent(
+  event: Omit<OrderHistoryEvent, 'id' | 'recordedAt'>
+): OrderHistoryEvent {
+  return {
+    id: `oh_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    recordedAt: Date.now(),
+    ...event,
+  };
+}
+
+function brokerEventsFromResult(res: {
+  filledOrders: Array<{ order: PendingOrder; position: OpenPosition }>;
+  slModifications: BrokerSlModification[];
+  newlyClosed: ClosedTrade[];
+}): OrderHistoryEvent[] {
+  const out: OrderHistoryEvent[] = [];
+  for (const { order, position } of res.filledOrders) {
+    out.push(
+      makeOrderHistoryEvent({
+        timestamp: position.entryTime,
+        kind: 'order_filled',
+        symbol: order.symbol,
+        side: order.side,
+        orderType: order.type,
+        lots: position.lots,
+        price: position.entryPrice,
+        entryPrice: position.entryPrice,
+        stopLoss: position.stopLoss,
+        takeProfit: position.takeProfit,
+        source: order.tag || 'Pending Order',
+        note: `${order.side.toUpperCase()} ${order.type.toUpperCase()} triggered`,
+      })
+    );
+  }
+  for (const mod of res.slModifications) {
+    out.push(
+      makeOrderHistoryEvent({
+        timestamp: mod.time,
+        kind: mod.reason === 'breakeven' ? 'breakeven_triggered' : 'trailing_sl_moved',
+        symbol: mod.symbol,
+        side: mod.side,
+        orderType: 'market',
+        lots: mod.lots,
+        price: mod.price,
+        entryPrice: mod.entryPrice,
+        stopLoss: mod.newSl,
+        takeProfit: mod.takeProfit,
+        source: mod.reason === 'breakeven' ? 'Auto BE' : 'Trailing SL',
+        note:
+          mod.reason === 'breakeven'
+            ? `SL moved to breakeven (${mod.newSl})`
+            : `Trailing SL updated to ${mod.newSl}`,
+      })
+    );
+  }
+  for (const ct of res.newlyClosed) {
+    out.push(
+      makeOrderHistoryEvent({
+        timestamp: ct.exitTime,
+        kind: ct.exitReason === 'tp' ? 'tp_hit' : ct.exitReason === 'sl' ? 'sl_hit' : 'position_closed',
+        symbol: ct.symbol,
+        side: ct.side,
+        orderType: 'market',
+        lots: ct.lots,
+        price: ct.exitPrice,
+        entryPrice: ct.entryPrice,
+        pnlUsd: ct.pnlUsd,
+        pnlPips: ct.pnlPips,
+        rMultiple: ct.rMultiple,
+        source: ct.exitReason === 'tp' ? 'Take Profit' : ct.exitReason === 'sl' ? 'Stop Loss' : 'Broker',
+        note:
+          ct.exitReason === 'tp'
+            ? `TP hit (${ct.pnlPips >= 0 ? '+' : ''}${ct.pnlPips}p · ${ct.rMultiple >= 0 ? '+' : ''}${ct.rMultiple}R)`
+            : ct.exitReason === 'sl'
+            ? `SL hit (${ct.pnlPips}p · ${ct.rMultiple}R)`
+            : undefined,
+      })
+    );
+  }
+  return out.reverse();
+}
 
 function loadSavedAlerts(): PriceAlert[] {
   try {
@@ -416,6 +725,7 @@ export interface TradingState {
   quickOrderLotsBySymbol: Record<SymbolId, number>;
   quickOrderMode: 'lots' | 'risk';
   orderPanelPrefs: OrderPanelPrefs;
+  orderHistory: OrderHistoryEvent[];
   favoritesBarPos: { x: number; y: number };
   alerts: PriceAlert[];
   checklistItems: ChecklistItem[];
@@ -451,6 +761,7 @@ export interface TradingState {
     | 'go_to_date'
     | 'shortcuts'
     | 'profile';
+  settingsInitialTab: 'themes' | 'symbol' | 'status_line' | 'scales' | 'canvas' | 'trading' | null;
   confirmDialog: ConfirmDialogRequest | null;
   toastMessage: string | null;
   toastTone: ToastTone;
@@ -496,6 +807,9 @@ export interface TradingState {
   toggleFavoriteTimeframe: (tf: Timeframe) => void;
   toggleFavoriteChartType: (ct: ChartType) => void;
   updateChartSettings: (partial: Partial<ChartSettings>) => void;
+  applyChartTheme: (themeId: string, options?: { silent?: boolean }) => void;
+  setDrawingColorMode: (mode: 'theme' | 'classic_blue', options?: { silent?: boolean }) => void;
+  toggleDrawingColorMode: () => void;
   saveChartTemplate: (name: string, options?: { setAsDefault?: boolean }) => ChartTemplate;
   applyChartTemplate: (templateId: string) => void;
   setDefaultChartTemplate: (templateId: string | null) => void;
@@ -592,10 +906,15 @@ export interface TradingState {
     riskValue?: number;
     timeframe: Timeframe;
     tag?: string;
+    source?: string;
     notes?: string;
     entryScreenshot?: string;
     checklist?: string[];
   }) => void;
+  clearOrderHistory: () => void;
+  openChartSettingsTab: (
+    tab: 'themes' | 'symbol' | 'status_line' | 'scales' | 'canvas' | 'trading'
+  ) => void;
   modifyPositionLevels: (
     positionId: string,
     patch: { stopLoss?: number | null; takeProfit?: number | null }
@@ -854,6 +1173,7 @@ function buildUserProfileSnapshot(
     positions: cleaned.positions,
     pendingOrders: state.pendingOrders,
     closedTrades: cleaned.closedTrades,
+    orderHistory: state.orderHistory.slice(0, MAX_ORDER_HISTORY),
     savedRuns: state.savedRuns,
     strategies: state.strategies,
   };
@@ -976,6 +1296,9 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
     positions: Array.isArray(profile.positions) ? profile.positions : [],
     pendingOrders: Array.isArray(profile.pendingOrders) ? profile.pendingOrders : [],
     closedTrades: Array.isArray(profile.closedTrades) ? profile.closedTrades : [],
+    orderHistory: Array.isArray(profile.orderHistory)
+      ? profile.orderHistory.slice(0, MAX_ORDER_HISTORY)
+      : loadSavedOrderHistory(),
     savedRuns: Array.isArray(profile.savedRuns) ? profile.savedRuns : [],
     viewingRunId: null,
     highlightedTradeId: null,
@@ -1144,13 +1467,20 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   orderDraft: null,
   quickOrderLotsBySymbol: {
     ...DEFAULT_QUICK_LOTS,
+    ...loadSavedQuickLots(),
     ...(INITIAL_BOOT_PROFILE?.quickOrderLotsBySymbol ?? {}),
   },
-  quickOrderMode: INITIAL_BOOT_PROFILE?.quickOrderMode ?? 'lots',
+  quickOrderMode:
+    (INITIAL_BOOT_PROFILE?.orderPanelPrefs?.sizeMode ?? loadSavedOrderPrefs().sizeMode) === 'lots'
+      ? 'lots'
+      : INITIAL_BOOT_PROFILE?.quickOrderMode ??
+        (loadSavedOrderPrefs().sizeMode && loadSavedOrderPrefs().sizeMode !== 'lots' ? 'risk' : 'lots'),
   orderPanelPrefs: {
     ...DEFAULT_ORDER_PANEL_PREFS,
+    ...loadSavedOrderPrefs(),
     ...(INITIAL_BOOT_PROFILE?.orderPanelPrefs ?? {}),
   },
+  orderHistory: INITIAL_BOOT_PROFILE?.orderHistory ?? loadSavedOrderHistory(),
   favoritesBarPos: INITIAL_FAVBAR_POS,
   alerts: INITIAL_BOOT_PROFILE?.alerts ?? loadSavedAlerts(),
   checklistItems:
@@ -1200,6 +1530,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   bottomDrawerHeight:
     INITIAL_BOOT_PROFILE?.bottomDrawerHeight ?? INITIAL_LOCAL_WORKSPACE?.bottomDrawerHeight ?? 290,
   activeModal: null,
+  settingsInitialTab: null,
   confirmDialog: null,
   toastMessage: null,
   toastTone: 'info',
@@ -1575,6 +1906,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       let nextPositions = state.positions;
       let nextPending = state.pendingOrders;
       let nextClosed = state.closedTrades;
+      let nextOrderHistory = state.orderHistory;
       let nextBalance = state.balance;
       let nextAlerts = state.alerts;
       let changedTicks = false;
@@ -1663,18 +1995,23 @@ export const useTradingStore = create<TradingState>((set, get) => ({
                 close: tick.price,
                 volume: 0,
               };
-              const prevPendingCount = nextPending.length;
               const proc = processBarForBroker({
                 bar: tickBar,
                 symbol: tick.symbol,
                 positions: nextPositions,
                 pendingOrders: nextPending,
                 friction: state.frictions[tick.symbol],
+                protection: getProtectionRulesFromPrefs(state.orderPanelPrefs),
               });
-              const filledCount = Math.max(0, prevPendingCount - proc.pendingOrders.length);
-              if (filledCount > 0 || proc.newlyClosed.length > 0) {
+              const filledCount = proc.filledOrders.length;
+              const modCount = proc.slModifications.length;
+              if (filledCount > 0 || proc.newlyClosed.length > 0 || modCount > 0) {
                 nextPositions = proc.positions;
                 nextPending = proc.pendingOrders;
+                const newHistEvents = brokerEventsFromResult(proc);
+                if (newHistEvents.length > 0) {
+                  nextOrderHistory = [...newHistEvents, ...nextOrderHistory].slice(0, MAX_ORDER_HISTORY);
+                }
                 if (proc.newlyClosed.length > 0) {
                   nextClosed = [...proc.newlyClosed, ...nextClosed];
                   for (const ct of proc.newlyClosed) {
@@ -1684,6 +2021,12 @@ export const useTradingStore = create<TradingState>((set, get) => ({
                   liveToast = `${lastCt.exitReason === 'tp' ? 'Take Profit' : 'Stop Loss'} hit on ${INSTRUMENTS[tick.symbol].ticker} (${lastCt.pnlUsd >= 0 ? '+' : ''}$${lastCt.pnlUsd.toFixed(2)})`;
                 } else if (filledCount > 0) {
                   liveToast = `Order filled on ${INSTRUMENTS[tick.symbol].ticker} @ ${tick.price}`;
+                } else if (modCount > 0) {
+                  const lastMod = proc.slModifications[0];
+                  liveToast =
+                    lastMod.reason === 'breakeven'
+                      ? `Auto Break-Even triggered on ${INSTRUMENTS[tick.symbol].ticker} @ ${lastMod.newSl}`
+                      : `Trailing Stop moved on ${INSTRUMENTS[tick.symbol].ticker} → ${lastMod.newSl}`;
                 }
                 brokerMutated = true;
               }
@@ -1719,6 +2062,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               positions: nextPositions,
               pendingOrders: nextPending,
               closedTrades: nextClosed,
+              orderHistory: nextOrderHistory,
               balance: nextBalance,
             }
           : {}),
@@ -1728,6 +2072,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
     if (brokerMutated) {
       persistBrokerState(get());
+      saveOrderHistoryToStorage(get().orderHistory);
     }
     if (alertsMutated) {
       saveAlertsToStorage(get().alerts);
@@ -1869,8 +2214,95 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   updateChartSettings: (partial) => {
-    set((state) => ({ chartSettings: { ...state.chartSettings, ...partial } }));
+    set((state) => {
+      const next: ChartSettings = { ...state.chartSettings, ...partial };
+      if (partial.gridMode !== undefined && partial.showGrid === undefined) {
+        next.showGrid = partial.gridMode !== 'none';
+      } else if (partial.showGrid !== undefined && partial.gridMode === undefined) {
+        next.gridMode = partial.showGrid
+          ? state.chartSettings.gridMode && state.chartSettings.gridMode !== 'none'
+            ? state.chartSettings.gridMode
+            : 'both'
+          : 'none';
+      }
+      return { chartSettings: next };
+    });
     persistPrefs(get());
+  },
+
+  applyChartTheme: (themeId, options) => {
+    const preset = getChartThemeById(themeId);
+    if (!preset) return;
+    set((state) => {
+      const prevAccent = getActiveDrawingAccent(state.chartSettings);
+      const nextSettings: ChartSettings = {
+        ...state.chartSettings,
+        ...preset.settings,
+        themeId: preset.id,
+        themeAccentColor: preset.drawingAccentColor,
+        drawingColorMode: state.chartSettings.drawingColorMode ?? 'theme',
+        showGrid: false,
+        gridMode: 'none',
+      };
+      const nextAccent = getActiveDrawingAccent(nextSettings);
+      const nextIsLight = isLightHexColor(nextSettings.backgroundColor);
+      const synced = recolorDrawingsAndDefaults(
+        state.drawings,
+        state.toolDefaultStyles,
+        prevAccent,
+        nextAccent,
+        nextIsLight
+      );
+      return {
+        chartSettings: nextSettings,
+        drawings: synced.drawings,
+        toolDefaultStyles: synced.toolDefaultStyles,
+      };
+    });
+    persistPrefs(get());
+    void persistence.saveDrawings(get().drawings);
+    if (!options?.silent) {
+      get().showToast(`Chart theme: ${preset.name} (${preset.mode === 'light' ? 'Light' : 'Dark'})`);
+    }
+  },
+
+  setDrawingColorMode: (mode, options) => {
+    set((state) => {
+      const prevAccent = getActiveDrawingAccent(state.chartSettings);
+      const nextSettings: ChartSettings = {
+        ...state.chartSettings,
+        drawingColorMode: mode,
+      };
+      const nextAccent = getActiveDrawingAccent(nextSettings);
+      const nextIsLight = isLightHexColor(nextSettings.backgroundColor);
+      const synced = recolorDrawingsAndDefaults(
+        state.drawings,
+        state.toolDefaultStyles,
+        prevAccent,
+        nextAccent,
+        nextIsLight
+      );
+      return {
+        chartSettings: nextSettings,
+        drawings: synced.drawings,
+        toolDefaultStyles: synced.toolDefaultStyles,
+      };
+    });
+    persistPrefs(get());
+    void persistence.saveDrawings(get().drawings);
+    if (!options?.silent) {
+      const activeAccent = getActiveDrawingAccent(get().chartSettings);
+      get().showToast(
+        mode === 'classic_blue'
+          ? `Markings set to Classic Blue (${CLASSIC_BLUE_ACCENT})`
+          : `Markings synced to Theme Color (${activeAccent.toUpperCase()})`
+      );
+    }
+  },
+
+  toggleDrawingColorMode: () => {
+    const cur = get().chartSettings.drawingColorMode ?? 'theme';
+    get().setDrawingColorMode(cur === 'theme' ? 'classic_blue' : 'theme');
   },
 
   saveChartTemplate: (rawName, options) => {
@@ -2726,8 +3158,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       let pendingOrders = fresh.pendingOrders;
       let positions = fresh.positions;
       let closedTrades = fresh.closedTrades;
+      let orderHistory = fresh.orderHistory;
       let balance = fresh.balance;
       const allNewlyClosed: ClosedTrade[] = [];
+      const protection = getProtectionRulesFromPrefs(fresh.orderPanelPrefs);
 
       for (const sym of activeSymbols) {
         const symProv = fresh.getProvenance(sym);
@@ -2749,9 +3183,14 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             pendingOrders,
             positions,
             friction,
+            protection,
           });
           pendingOrders = res.pendingOrders;
           positions = res.positions;
+          const evs = brokerEventsFromResult(res);
+          if (evs.length > 0) {
+            orderHistory = [...evs, ...orderHistory].slice(0, MAX_ORDER_HISTORY);
+          }
           if (res.newlyClosed.length > 0) {
             allNewlyClosed.push(...res.newlyClosed);
             closedTrades = [...res.newlyClosed, ...closedTrades];
@@ -2805,9 +3244,13 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         pendingOrders,
         positions,
         closedTrades,
+        orderHistory,
         balance,
         activePrices: nextPrices,
       }));
+      if (orderHistory !== fresh.orderHistory) {
+        saveOrderHistoryToStorage(orderHistory);
+      }
 
       if (allNewlyClosed.length > 0) {
         const first = allNewlyClosed[0];
@@ -3009,8 +3452,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     let pendingOrders = fresh.pendingOrders;
     let positions = fresh.positions;
     let closedTrades = fresh.closedTrades;
+    let orderHistory = fresh.orderHistory;
     let balance = fresh.balance;
     const allNewlyClosed: ClosedTrade[] = [];
+    const protection = getProtectionRulesFromPrefs(fresh.orderPanelPrefs);
 
     for (const sym of activeSymbols) {
       const symProv = fresh.getProvenance(sym);
@@ -3028,9 +3473,14 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           pendingOrders,
           positions,
           friction,
+          protection,
         });
         pendingOrders = res.pendingOrders;
         positions = res.positions;
+        const evs = brokerEventsFromResult(res);
+        if (evs.length > 0) {
+          orderHistory = [...evs, ...orderHistory].slice(0, MAX_ORDER_HISTORY);
+        }
         if (res.newlyClosed.length > 0) {
           allNewlyClosed.push(...res.newlyClosed);
           closedTrades = [...res.newlyClosed, ...closedTrades];
@@ -3052,8 +3502,12 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       pendingOrders,
       positions,
       closedTrades,
+      orderHistory,
       balance,
     }));
+    if (orderHistory !== fresh.orderHistory) {
+      saveOrderHistoryToStorage(orderHistory);
+    }
 
     if (allNewlyClosed.length > 0) {
       persistBrokerState(get());
@@ -3389,12 +3843,29 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         void persistence.saveScreenshotDataUrlAsBlob(pos.id, 'entry', params.entryScreenshot);
       }
 
+      const placedEvent = makeOrderHistoryEvent({
+        timestamp: pos.entryTime,
+        kind: 'order_placed',
+        symbol: pos.symbol,
+        side: pos.side,
+        orderType: 'market',
+        lots: pos.lots,
+        price: pos.entryPrice,
+        entryPrice: pos.entryPrice,
+        stopLoss: pos.stopLoss,
+        takeProfit: pos.takeProfit,
+        source: params.source || params.tag || 'Market Order',
+        note: `Market ${pos.side.toUpperCase()} filled @ ${pos.entryPrice}`,
+      });
+
       set((s) => ({
         positions: [pos, ...s.positions],
+        orderHistory: [placedEvent, ...s.orderHistory].slice(0, MAX_ORDER_HISTORY),
         bottomDrawerOpen: true,
         bottomDrawerTab: 'positions',
       }));
       persistBrokerState(get());
+      saveOrderHistoryToStorage(get().orderHistory);
       const symLabel = state.blindMode && !state.blindRevealed ? 'HIDDEN' : params.symbol;
       state.showToast(`${params.side.toUpperCase()} ${lots} lots ${symLabel} @ ${pos.entryPrice}`);
     } else {
@@ -3410,30 +3881,100 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         timeframe: params.timeframe,
         tag: params.tag,
       });
+      const placedEvent = makeOrderHistoryEvent({
+        timestamp: ord.createdAt,
+        kind: 'order_placed',
+        symbol: ord.symbol,
+        side: ord.side,
+        orderType: ord.type,
+        lots: ord.lots,
+        price: ord.entryPrice,
+        entryPrice: ord.entryPrice,
+        stopLoss: ord.stopLoss,
+        takeProfit: ord.takeProfit,
+        source: params.source || params.tag || 'Pending Order',
+        note: `${ord.side.toUpperCase()} ${ord.type.toUpperCase()} placed @ ${ord.entryPrice}`,
+      });
       set((s) => ({
         pendingOrders: [ord, ...s.pendingOrders],
+        orderHistory: [placedEvent, ...s.orderHistory].slice(0, MAX_ORDER_HISTORY),
         bottomDrawerOpen: true,
         bottomDrawerTab: 'positions',
       }));
       persistBrokerState(get());
+      saveOrderHistoryToStorage(get().orderHistory);
       state.showToast(`${params.side.toUpperCase()} ${params.type.toUpperCase()} placed @ ${entryPrice}`);
     }
   },
 
+  clearOrderHistory: () => {
+    set({ orderHistory: [] });
+    saveOrderHistoryToStorage([]);
+    get().showToast('Order & SL/TP history cleared');
+  },
+
+  openChartSettingsTab: (tab) => set({ activeModal: 'settings', settingsInitialTab: tab }),
+
   modifyPositionLevels: (positionId, patch) => {
+    const prevPos = get().positions.find((p) => p.id === positionId);
+    if (!prevPos) return;
+    const nextSl = patch.stopLoss !== undefined ? patch.stopLoss : prevPos.stopLoss;
+    const nextTp = patch.takeProfit !== undefined ? patch.takeProfit : prevPos.takeProfit;
+    const changed = nextSl !== prevPos.stopLoss || nextTp !== prevPos.takeProfit;
+    const latest = getLatestPriceForSymbol(get(), prevPos.symbol);
+    const modEvent = changed
+      ? makeOrderHistoryEvent({
+          timestamp: latest.time,
+          kind: 'sl_tp_modified',
+          symbol: prevPos.symbol,
+          side: prevPos.side,
+          orderType: 'market',
+          lots: prevPos.lots,
+          price: latest.price,
+          entryPrice: prevPos.entryPrice,
+          stopLoss: nextSl,
+          takeProfit: nextTp,
+          source: 'Chart / Panel',
+          note: 'SL/TP updated',
+        })
+      : null;
+
     set((state) => ({
       positions: state.positions.map((p) => (p.id === positionId ? { ...p, ...patch } : p)),
+      ...(modEvent
+        ? { orderHistory: [modEvent, ...state.orderHistory].slice(0, MAX_ORDER_HISTORY) }
+        : {}),
     }));
     persistBrokerState(get());
+    if (modEvent) saveOrderHistoryToStorage(get().orderHistory);
   },
 
   movePositionToBreakeven: (positionId) => {
+    const prevPos = get().positions.find((p) => p.id === positionId);
+    if (!prevPos) return;
+    const latest = getLatestPriceForSymbol(get(), prevPos.symbol);
+    const beEvent = makeOrderHistoryEvent({
+      timestamp: latest.time,
+      kind: 'breakeven_triggered',
+      symbol: prevPos.symbol,
+      side: prevPos.side,
+      orderType: 'market',
+      lots: prevPos.lots,
+      price: latest.price,
+      entryPrice: prevPos.entryPrice,
+      stopLoss: prevPos.entryPrice,
+      takeProfit: prevPos.takeProfit,
+      source: 'Manual BE',
+      note: `SL moved to breakeven (${prevPos.entryPrice})`,
+    });
     set((state) => ({
       positions: state.positions.map((p) =>
         p.id === positionId ? { ...p, stopLoss: p.entryPrice } : p
       ),
+      orderHistory: [beEvent, ...state.orderHistory].slice(0, MAX_ORDER_HISTORY),
     }));
     persistBrokerState(get());
+    saveOrderHistoryToStorage(get().orderHistory);
     get().showToast('Stop Loss moved to Breakeven');
   },
 
@@ -3461,14 +4002,33 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       void persistence.saveScreenshotDataUrlAsBlob(closedTrade.id, 'exit', exitScreenshot);
     }
 
+    const closeEvent = makeOrderHistoryEvent({
+      timestamp: closedTrade.exitTime,
+      kind: remainingPosition ? 'partial_close' : 'position_closed',
+      symbol: closedTrade.symbol,
+      side: closedTrade.side,
+      orderType: 'market',
+      lots: closedTrade.lots,
+      price: closedTrade.exitPrice,
+      entryPrice: closedTrade.entryPrice,
+      stopLoss: pos.stopLoss,
+      takeProfit: pos.takeProfit,
+      pnlUsd: closedTrade.pnlUsd,
+      pnlPips: closedTrade.pnlPips,
+      rMultiple: closedTrade.rMultiple,
+      source: remainingPosition ? 'Partial Close' : 'Manual Close',
+    });
+
     set((s) => ({
       positions: remainingPosition
         ? s.positions.map((p) => (p.id === positionId ? remainingPosition : p))
         : s.positions.filter((p) => p.id !== positionId),
       closedTrades: [closedTrade, ...s.closedTrades],
+      orderHistory: [closeEvent, ...s.orderHistory].slice(0, MAX_ORDER_HISTORY),
       balance: Number((s.balance + closedTrade.pnlUsd).toFixed(2)),
     }));
     persistBrokerState(get());
+    saveOrderHistoryToStorage(get().orderHistory);
     state.showToast(
       `Closed ${closedTrade.lots} lots (${closedTrade.pnlUsd >= 0 ? '+' : ''}$${closedTrade.pnlUsd.toFixed(2)})`
     );
@@ -3504,10 +4064,33 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   cancelPendingOrder: (orderId) => {
+    const ord = get().pendingOrders.find((o) => o.id === orderId);
+    const latest = ord ? getLatestPriceForSymbol(get(), ord.symbol) : null;
+    const cancelEv =
+      ord && latest
+        ? makeOrderHistoryEvent({
+            timestamp: latest.time,
+            kind: 'order_cancelled',
+            symbol: ord.symbol,
+            side: ord.side,
+            orderType: ord.type,
+            lots: ord.lots,
+            price: ord.entryPrice,
+            entryPrice: ord.entryPrice,
+            stopLoss: ord.stopLoss,
+            takeProfit: ord.takeProfit,
+            source: 'Cancelled',
+            note: `${ord.side.toUpperCase()} ${ord.type.toUpperCase()} cancelled`,
+          })
+        : null;
     set((state) => ({
       pendingOrders: state.pendingOrders.filter((o) => o.id !== orderId),
+      ...(cancelEv
+        ? { orderHistory: [cancelEv, ...state.orderHistory].slice(0, MAX_ORDER_HISTORY) }
+        : {}),
     }));
     persistBrokerState(get());
+    if (cancelEv) saveOrderHistoryToStorage(get().orderHistory);
     get().showToast('Pending order canceled');
   },
 
@@ -3524,14 +4107,41 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set((state) => ({
       quickOrderLotsBySymbol: { ...state.quickOrderLotsBySymbol, [symbol]: clean },
     }));
+    saveQuickLotsToStorage(get().quickOrderLotsBySymbol);
   },
 
-  setQuickOrderMode: (quickOrderMode) => set({ quickOrderMode }),
-
-  updateOrderPanelPrefs: (patch) =>
+  setQuickOrderMode: (quickOrderMode) => {
     set((state) => ({
-      orderPanelPrefs: { ...state.orderPanelPrefs, ...patch },
-    })),
+      quickOrderMode,
+      orderPanelPrefs: {
+        ...state.orderPanelPrefs,
+        sizeMode:
+          quickOrderMode === 'lots'
+            ? 'lots'
+            : state.orderPanelPrefs.sizeMode === 'risk_usd'
+            ? 'risk_usd'
+            : 'risk_pct',
+      },
+    }));
+    saveOrderPrefsToStorage(get().orderPanelPrefs);
+  },
+
+  updateOrderPanelPrefs: (patch) => {
+    set((state) => {
+      const nextPrefs: OrderPanelPrefs = { ...state.orderPanelPrefs, ...patch };
+      const nextQuickMode: 'lots' | 'risk' =
+        patch.sizeMode !== undefined
+          ? patch.sizeMode === 'lots'
+            ? 'lots'
+            : 'risk'
+          : state.quickOrderMode;
+      return {
+        orderPanelPrefs: nextPrefs,
+        quickOrderMode: nextQuickMode,
+      };
+    });
+    saveOrderPrefsToStorage(get().orderPanelPrefs);
+  },
 
   setFavoritesBarPos: (pos) => {
     set({ favoritesBarPos: pos });
@@ -4000,7 +4610,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   setBottomDrawerHeight: (bottomDrawerHeight) =>
     set({ bottomDrawerHeight: Math.max(180, Math.min(560, bottomDrawerHeight)) }),
   setOrderPanelOpen: (orderPanelOpen) => set({ orderPanelOpen }),
-  setActiveModal: (activeModal) => set({ activeModal }),
+  setActiveModal: (activeModal) =>
+    set({ activeModal, ...(activeModal !== 'settings' ? { settingsInitialTab: null } : {}) }),
 
   requestConfirm: (confirmDialog) => set({ confirmDialog }),
   closeConfirm: () => set({ confirmDialog: null }),

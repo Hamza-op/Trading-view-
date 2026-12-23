@@ -1,12 +1,25 @@
 export type SymbolId =
   | 'OANDA:XAUUSD'
+  | 'XAGUSD'
+  | 'USOIL'
   | 'BTCUSD'
   | 'USTEC'
+  | 'US500'
+  | 'US30'
   | 'DE30'
+  | 'UK100'
+  | 'SPY'
+  | 'VOO'
+  | 'DIA'
+  | 'AGG'
   | 'EURUSD'
-  | 'USDJPY';
+  | 'USDJPY'
+  | 'NZDUSD'
+  | 'USDCAD'
+  | 'USDCHF'
+  | 'EURGBP';
 
-export type AssetClass = 'Metals' | 'Crypto' | 'Indices' | 'Forex';
+export type AssetClass = 'Metals' | 'Commodities' | 'Crypto' | 'Indices' | 'ETFs' | 'Forex';
 
 export type Timeframe = '1m' | '3m' | '5m' | '15m' | '30m' | '1H' | '4H' | '1D' | '1W' | '1M';
 
@@ -16,7 +29,7 @@ export type ReplayStepSize = 'chart' | '1m' | '5m' | '15m' | '1H';
 
 export interface DatasetInfo {
   symbol: SymbolId;
-  source: 'binance' | 'dukascopy';
+  source: 'binance' | 'dukascopy' | 'yahoo';
   sourceSymbol: string;
   priceType: 'spot' | 'mid' | 'bid';
   note: string;
@@ -31,7 +44,7 @@ export interface DatasetInfo {
 
 export interface DatasetCatalogItem {
   symbol: SymbolId;
-  source: 'binance' | 'dukascopy';
+  source: 'binance' | 'dukascopy' | 'yahoo';
   sourceSymbol: string;
   priceType: 'spot' | 'mid' | 'bid';
   note: string;
@@ -323,18 +336,51 @@ export interface DrawingTemplate {
 export type MagnetMode = 'off' | 'weak' | 'strong';
 
 export interface ChartSettings {
+  themeId?: string;
+  themeAccentColor?: string;
+  drawingColorMode?: 'theme' | 'classic_blue';
   bullColor: string;
   bearColor: string;
   wickBullColor: string;
   wickBearColor: string;
+  borderBullColor?: string;
+  borderBearColor?: string;
+  showBody?: boolean;
+  showBorders?: boolean;
+  showWicks?: boolean;
+  showLastPriceLine?: boolean;
+  showLastPriceLabel?: boolean;
+  backgroundType?: 'solid' | 'gradient';
   backgroundColor: string;
+  backgroundColor2?: string;
   gridColor: string;
+  gridOpacity?: number;
+  gridMode?: 'both' | 'vert' | 'horz' | 'none';
   showGrid: boolean;
+  crosshairColor?: string;
+  crosshairStyle?: 'dashed' | 'dotted' | 'solid';
+  scaleTextColor?: string;
+  scaleFontSize?: number;
+  scaleLineColor?: string;
+  marginTop?: number;
+  marginBottom?: number;
+  rightOffset?: number;
   showWatermark: boolean;
+  watermarkColor?: string;
+  watermarkOpacity?: number;
   showSessionBreaks: boolean;
   showBidAsk: boolean;
+  bidColor?: string;
+  askColor?: string;
   showCountdown: boolean;
   showTradeMarkers?: boolean;
+  showBuySellButtons?: boolean;
+  showSymbolTitle?: boolean;
+  showMarketStatus?: boolean;
+  showOhlcValues?: boolean;
+  showBarChangeValues?: boolean;
+  showVolumeInLegend?: boolean;
+  showIndicatorLegend?: boolean;
   timezone: TimezoneId;
   renkoBrickSize: number; // 0 = auto ATR
 }
@@ -541,6 +587,38 @@ export interface StrategyBacktestResult {
   runAt: number;
 }
 
+export type OrderHistoryEventKind =
+  | 'order_placed'
+  | 'order_filled'
+  | 'order_cancelled'
+  | 'sl_hit'
+  | 'tp_hit'
+  | 'sl_tp_modified'
+  | 'breakeven_triggered'
+  | 'trailing_sl_moved'
+  | 'position_closed'
+  | 'partial_close';
+
+export interface OrderHistoryEvent {
+  id: string;
+  timestamp: number; // Unix seconds (chart/replay/live bar time)
+  recordedAt: number; // Wall-clock ms
+  kind: OrderHistoryEventKind;
+  symbol: SymbolId;
+  side: OrderSide;
+  orderType: OrderType;
+  lots: number;
+  price: number;
+  entryPrice?: number;
+  stopLoss?: number | null;
+  takeProfit?: number | null;
+  pnlUsd?: number;
+  pnlPips?: number;
+  rMultiple?: number;
+  source?: string;
+  note?: string;
+}
+
 export interface OrderPanelPrefs {
   sizeMode: 'lots' | 'risk_pct' | 'risk_usd';
   riskValue: number;
@@ -549,6 +627,14 @@ export interface OrderPanelPrefs {
   tpPips: number;
   slPips: number;
   tag: string;
+  oneClickTrading?: boolean;
+  leverage?: number;
+  autoBreakEvenEnabled?: boolean;
+  autoBreakEvenTriggerPips?: number;
+  autoBreakEvenOffsetPips?: number;
+  trailingStopEnabled?: boolean;
+  trailingStopPips?: number;
+  confirmClose?: boolean;
 }
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
@@ -647,6 +733,7 @@ export interface UserProfileData {
   positions: OpenPosition[];
   pendingOrders: PendingOrder[];
   closedTrades: ClosedTrade[];
+  orderHistory?: OrderHistoryEvent[];
   savedRuns: SavedRun[];
   strategies?: StrategyDefinition[];
 }

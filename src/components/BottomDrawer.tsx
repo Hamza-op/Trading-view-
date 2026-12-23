@@ -54,6 +54,8 @@ export const BottomDrawer: React.FC = () => {
   const positions = useTradingStore((s) => s.positions);
   const pendingOrders = useTradingStore((s) => s.pendingOrders);
   const closedTrades = useTradingStore((s) => s.closedTrades);
+  const orderHistory = useTradingStore((s) => s.orderHistory);
+  const orderPanelPrefs = useTradingStore((s) => s.orderPanelPrefs);
   const savedRuns = useTradingStore((s) => s.savedRuns);
   const viewingRunId = useTradingStore((s) => s.viewingRunId);
   const strategies = useTradingStore((s) => s.strategies);
@@ -78,6 +80,8 @@ export const BottomDrawer: React.FC = () => {
   const reversePosition = useTradingStore((s) => s.reversePosition);
   const flattenAllPositions = useTradingStore((s) => s.flattenAllPositions);
   const cancelPendingOrder = useTradingStore((s) => s.cancelPendingOrder);
+  const clearOrderHistory = useTradingStore((s) => s.clearOrderHistory);
+  const openChartSettingsTab = useTradingStore((s) => s.openChartSettingsTab);
   const updateTradeJournal = useTradingStore((s) => s.updateTradeJournal);
   const saveRunAndReset = useTradingStore((s) => s.saveRunAndReset);
   const deleteSavedRun = useTradingStore((s) => s.deleteSavedRun);
@@ -92,6 +96,9 @@ export const BottomDrawer: React.FC = () => {
   const showToast = useTradingStore((s) => s.showToast);
 
   const [tradeSubTab, setTradeSubTab] = useState<'positions' | 'orders' | 'history' | 'account'>('positions');
+  const [historyFilter, setHistoryFilter] = useState<
+    'all' | 'placed' | 'tp' | 'sl' | 'filled' | 'modified' | 'closed'
+  >('all');
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
@@ -522,7 +529,7 @@ export const BottomDrawer: React.FC = () => {
                       [
                         ['positions', `Positions`, positions.length],
                         ['orders', `Orders`, pendingOrders.length],
-                        ['history', `History`, closedTrades.length],
+                        ['history', `Order & SL/TP History`, orderHistory.length || closedTrades.length],
                         ['account', `Account Summary`, 0],
                       ] as const
                     ).map(([subId, label, cnt]) => (
@@ -543,6 +550,14 @@ export const BottomDrawer: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openChartSettingsTab('trading')}
+                      title="One-Click, Auto SL/TP, Auto Break-Even & Trailing Stop Settings"
+                      className="px-2 py-1 rounded bg-[#1E1E1E] hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[#DBDBDB] text-[11px] font-medium transition-colors"
+                    >
+                      Trading Settings
+                    </button>
                     <button
                       type="button"
                       onClick={() => setOrderPanelOpen(true)}
@@ -682,7 +697,19 @@ export const BottomDrawer: React.FC = () => {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => closePosition(pos.id, 1)}
+                                    onClick={() => {
+                                      if (orderPanelPrefs.confirmClose) {
+                                        requestConfirm({
+                                          title: `Close ${INSTRUMENTS[pos.symbol].ticker} Position?`,
+                                          message: `Close ${pos.side.toUpperCase()} ${pos.lots.toFixed(2)} lots @ market?`,
+                                          confirmLabel: 'Close Position',
+                                          danger: true,
+                                          onConfirm: () => closePosition(pos.id, 1),
+                                        });
+                                      } else {
+                                        closePosition(pos.id, 1);
+                                      }
+                                    }}
                                     className="px-1.5 py-0.5 rounded bg-[#F23645]/20 text-[#F23645] hover:bg-[#F23645] hover:text-white"
                                   >
                                     Close
@@ -758,59 +785,232 @@ export const BottomDrawer: React.FC = () => {
                   )
                 )}
 
-                {/* Sub-Tab 3: Recent Execution History */}
-                {tradeSubTab === 'history' && (
-                  closedTrades.length === 0 ? (
-                    <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
-                      No closed executions yet.
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse text-[11.5px] tabular-nums">
-                        <thead>
-                          <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
-                            <th className="py-1.5 pr-3 font-medium">Symbol</th>
-                            <th className="py-1.5 pr-3 font-medium">Side</th>
-                            <th className="py-1.5 pr-3 text-right font-medium">Qty</th>
-                            <th className="py-1.5 pr-3 text-right font-medium">Entry</th>
-                            <th className="py-1.5 pr-3 text-right font-medium">Exit</th>
-                            <th className="py-1.5 pr-3 font-medium">Reason</th>
-                            <th className="py-1.5 text-right font-medium">Realized P&amp;L</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#2E2E2E]/60">
-                          {closedTrades.slice(0, 50).map((t) => (
-                            <tr key={t.id} className="hover:bg-[#1E1E1E]">
-                              <td className="py-1.5 pr-3 font-semibold text-[#F2F2F2]">
-                                {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[t.symbol].ticker}
-                              </td>
-                              <td
-                                className={`py-1.5 pr-3 font-semibold uppercase ${
-                                  t.side === 'buy' ? 'text-[#2962FF]' : 'text-[#F23645]'
-                                }`}
-                              >
-                                {t.side}
-                              </td>
-                              <td className="py-1.5 pr-3 text-right">{t.lots.toFixed(2)}</td>
-                              <td className="py-1.5 pr-3 text-right">{formatPrice(t.entryPrice, t.symbol)}</td>
-                              <td className="py-1.5 pr-3 text-right">{formatPrice(t.exitPrice, t.symbol)}</td>
-                              <td className="py-1.5 pr-3 text-[#9598A1] capitalize">
-                                {t.exitReason.replace('_', ' ')}
-                              </td>
-                              <td
-                                className={`py-1.5 text-right font-semibold ${
-                                  t.pnlUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]'
-                                }`}
-                              >
-                                {t.pnlUsd >= 0 ? '+' : ''}${t.pnlUsd.toFixed(2)}
-                              </td>
-                            </tr>
+                {/* Sub-Tab 3: Persisted Order Placement & SL/TP Hit History */}
+                {tradeSubTab === 'history' && (() => {
+                  const filteredHistory = orderHistory.filter((ev) => {
+                    if (historyFilter === 'all') return true;
+                    if (historyFilter === 'placed') return ev.kind === 'order_placed';
+                    if (historyFilter === 'tp') return ev.kind === 'tp_hit';
+                    if (historyFilter === 'sl') return ev.kind === 'sl_hit';
+                    if (historyFilter === 'filled') return ev.kind === 'order_filled';
+                    if (historyFilter === 'modified') {
+                      return (
+                        ev.kind === 'sl_tp_modified' ||
+                        ev.kind === 'breakeven_triggered' ||
+                        ev.kind === 'trailing_sl_moved'
+                      );
+                    }
+                    return (
+                      ev.kind === 'position_closed' ||
+                      ev.kind === 'partial_close' ||
+                      ev.kind === 'order_cancelled'
+                    );
+                  });
+
+                  const badgeForKind = (kind: typeof orderHistory[number]['kind']) => {
+                    switch (kind) {
+                      case 'order_placed':
+                        return { label: 'PLACED', cls: 'bg-[#2962FF]/15 text-[#7CA8FF] border-[#2962FF]/35' };
+                      case 'order_filled':
+                        return { label: 'FILLED', cls: 'bg-[#089981]/15 text-[#26A69A] border-[#089981]/35' };
+                      case 'tp_hit':
+                        return { label: 'TP HIT', cls: 'bg-[#089981]/20 text-[#10B981] border-[#089981]/50' };
+                      case 'sl_hit':
+                        return { label: 'SL HIT', cls: 'bg-[#F23645]/20 text-[#F87171] border-[#F23645]/50' };
+                      case 'breakeven_triggered':
+                        return { label: 'BREAK-EVEN', cls: 'bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/40' };
+                      case 'trailing_sl_moved':
+                        return { label: 'TRAIL SL', cls: 'bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/40' };
+                      case 'sl_tp_modified':
+                        return { label: 'SL/TP MOD', cls: 'bg-[#2E2E2E] text-[#DBDBDB] border-[#3D3D3D]' };
+                      case 'order_cancelled':
+                        return { label: 'CANCELLED', cls: 'bg-[#2E2E2E] text-[#9598A1] border-[#3D3D3D]' };
+                      case 'partial_close':
+                        return { label: 'PARTIAL', cls: 'bg-[#A78BFA]/15 text-[#C4B5FD] border-[#A78BFA]/35' };
+                      default:
+                        return { label: 'CLOSED', cls: 'bg-[#2E2E2E] text-[#DBDBDB] border-[#3D3D3D]' };
+                    }
+                  };
+
+                  const exportOrderHistoryCsv = () => {
+                    if (filteredHistory.length === 0) return;
+                    const header = 'Time,Event,Symbol,Side,Type,Lots,Price,SL,TP,PnL_USD,Pips,R,Source,Note';
+                    const rows = filteredHistory.map((ev) =>
+                      [
+                        formatTimestampInTz(ev.timestamp, timezone, true),
+                        ev.kind,
+                        ev.symbol,
+                        ev.side,
+                        ev.orderType,
+                        ev.lots,
+                        ev.price,
+                        ev.stopLoss ?? '',
+                        ev.takeProfit ?? '',
+                        ev.pnlUsd ?? '',
+                        ev.pnlPips ?? '',
+                        ev.rMultiple ?? '',
+                        `"${(ev.source ?? '').replace(/"/g, '""')}"`,
+                        `"${(ev.note ?? '').replace(/"/g, '""')}"`,
+                      ].join(',')
+                    );
+                    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `order_sl_tp_history_${Date.now()}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  };
+
+                  const tpHits = orderHistory.filter((e) => e.kind === 'tp_hit').length;
+                  const slHits = orderHistory.filter((e) => e.kind === 'sl_hit').length;
+                  const placedCount = orderHistory.filter((e) => e.kind === 'order_placed').length;
+
+                  return (
+                    <div data-testid="order-history-panel" className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(
+                            [
+                              ['all', `All (${orderHistory.length})`],
+                              ['placed', `Placed (${placedCount})`],
+                              ['tp', `TP Hit (${tpHits})`],
+                              ['sl', `SL Hit (${slHits})`],
+                              ['filled', 'Filled'],
+                              ['modified', 'BE / Trail / Mod'],
+                              ['closed', 'Closed'],
+                            ] as const
+                          ).map(([fId, fLabel]) => (
+                            <button
+                              key={fId}
+                              type="button"
+                              onClick={() => setHistoryFilter(fId)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                                historyFilter === fId
+                                  ? 'bg-[#2962FF] text-white'
+                                  : 'bg-[#141414] border border-[#2E2E2E] text-[#9598A1] hover:text-[#DBDBDB]'
+                              }`}
+                            >
+                              {fLabel}
+                            </button>
                           ))}
-                        </tbody>
-                      </table>
+                        </div>
+                        {orderHistory.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={exportOrderHistoryCsv}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1E1E1E] hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[11px] text-[#DBDBDB]"
+                            >
+                              <Download className="w-3 h-3" />
+                              CSV
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                requestConfirm({
+                                  title: 'Clear Order & SL/TP History?',
+                                  message: `Clear all ${orderHistory.length} saved order, SL hit, and TP hit log entries?`,
+                                  confirmLabel: 'Clear History',
+                                  danger: true,
+                                  onConfirm: () => clearOrderHistory(),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F23645]/12 hover:bg-[#F23645]/25 text-[11px] text-[#F23645]"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Clear
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {filteredHistory.length === 0 ? (
+                        <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50">
+                          {orderHistory.length === 0
+                            ? 'No saved order placements or SL/TP hits yet. Orders placed from 1-Click, Price Scale +, or Order Panel are recorded here automatically.'
+                            : 'No events match this filter.'}
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-[11.5px] tabular-nums">
+                            <thead>
+                              <tr className="text-[#9598A1] border-b border-[#2E2E2E]">
+                                <th className="py-1.5 pr-2.5 font-medium">Time</th>
+                                <th className="py-1.5 pr-2.5 font-medium">Event</th>
+                                <th className="py-1.5 pr-2.5 font-medium">Symbol</th>
+                                <th className="py-1.5 pr-2.5 font-medium">Order</th>
+                                <th className="py-1.5 pr-2.5 text-right font-medium">Lots</th>
+                                <th className="py-1.5 pr-2.5 text-right font-medium">Price</th>
+                                <th className="py-1.5 pr-2.5 text-right font-medium">SL / TP</th>
+                                <th className="py-1.5 pr-2.5 font-medium">Source</th>
+                                <th className="py-1.5 text-right font-medium">P&amp;L</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#2E2E2E]/60">
+                              {filteredHistory.slice(0, 100).map((ev) => {
+                                const badge = badgeForKind(ev.kind);
+                                return (
+                                  <tr key={ev.id} data-testid="order-history-row" className="hover:bg-[#1E1E1E]">
+                                    <td className="py-1.5 pr-2.5 text-[#9598A1] whitespace-nowrap">
+                                      {formatTimestampInTz(ev.timestamp, timezone, true)}
+                                    </td>
+                                    <td className="py-1.5 pr-2.5 whitespace-nowrap">
+                                      <span
+                                        className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold ${badge.cls}`}
+                                      >
+                                        {badge.label}
+                                      </span>
+                                    </td>
+                                    <td className="py-1.5 pr-2.5 font-semibold text-[#F2F2F2] whitespace-nowrap">
+                                      {isBlindHidden ? 'HIDDEN' : INSTRUMENTS[ev.symbol].ticker}
+                                    </td>
+                                    <td
+                                      className={`py-1.5 pr-2.5 font-semibold uppercase whitespace-nowrap ${
+                                        ev.side === 'buy' ? 'text-[#2962FF]' : 'text-[#F23645]'
+                                      }`}
+                                    >
+                                      {ev.side} {ev.orderType !== 'market' ? ev.orderType : ''}
+                                    </td>
+                                    <td className="py-1.5 pr-2.5 text-right">{ev.lots.toFixed(2)}</td>
+                                    <td className="py-1.5 pr-2.5 text-right text-[#F2F2F2]">
+                                      {formatPrice(ev.price, ev.symbol)}
+                                    </td>
+                                    <td className="py-1.5 pr-2.5 text-right text-[11px] whitespace-nowrap">
+                                      <span className="text-[#F23645]">
+                                        {ev.stopLoss != null ? formatPrice(ev.stopLoss, ev.symbol) : '—'}
+                                      </span>
+                                      <span className="text-[#5D606B] mx-1">/</span>
+                                      <span className="text-[#089981]">
+                                        {ev.takeProfit != null ? formatPrice(ev.takeProfit, ev.symbol) : '—'}
+                                      </span>
+                                    </td>
+                                    <td className="py-1.5 pr-2.5 text-[#9598A1] truncate max-w-[130px]" title={ev.note || ev.source}>
+                                      {ev.source || '—'}
+                                    </td>
+                                    <td
+                                      className={`py-1.5 text-right font-semibold whitespace-nowrap ${
+                                        ev.pnlUsd == null
+                                          ? 'text-[#787B86]'
+                                          : ev.pnlUsd >= 0
+                                          ? 'text-[#089981]'
+                                          : 'text-[#F23645]'
+                                      }`}
+                                    >
+                                      {ev.pnlUsd != null
+                                        ? `${ev.pnlUsd >= 0 ? '+' : ''}$${ev.pnlUsd.toFixed(2)}`
+                                        : '—'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
-                  )
-                )}
+                  );
+                })()}
 
                 {/* Sub-Tab 4: Paper Trading Account Summary */}
                 {tradeSubTab === 'account' && (

@@ -8,11 +8,26 @@ interface DukaSymbolConfig {
 
 const BROWSER_DUKASCOPY_SYMBOLS: Partial<Record<SymbolId, DukaSymbolConfig>> = {
   'OANDA:XAUUSD': { instrument: 'XAU/USD', decimals: 2 },
+  XAGUSD: { instrument: 'XAG/USD', decimals: 3 },
+  USOIL: { instrument: 'LIGHT.CMD/USD', decimals: 2 },
   EURUSD: { instrument: 'EUR/USD', decimals: 5 },
   USDJPY: { instrument: 'USD/JPY', decimals: 3 },
+  NZDUSD: { instrument: 'NZD/USD', decimals: 5 },
+  USDCAD: { instrument: 'USD/CAD', decimals: 5 },
+  USDCHF: { instrument: 'USD/CHF', decimals: 5 },
+  EURGBP: { instrument: 'EUR/GBP', decimals: 5 },
   USTEC: { instrument: 'USATECH.IDX/USD', decimals: 2 },
+  US500: { instrument: 'USA500.IDX/USD', decimals: 2 },
+  US30: { instrument: 'USA30.IDX/USD', decimals: 2 },
   DE30: { instrument: 'DEU.IDX/EUR', decimals: 2 },
+  UK100: { instrument: 'GBR.IDX/GBP', decimals: 2 },
+  SPY: { instrument: 'SPY.US/USD', decimals: 2 },
+  DIA: { instrument: 'DIA.US/USD', decimals: 2 },
 };
+
+export const BROWSER_DUKASCOPY_SYMBOL_IDS: SymbolId[] = Object.keys(
+  BROWSER_DUKASCOPY_SYMBOLS
+) as SymbolId[];
 
 const BROWSER_DUKA_INTERVAL: Record<Timeframe, { interval: string; needsAgg: boolean }> = {
   '1m': { interval: '1MIN', needsAgg: false },

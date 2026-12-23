@@ -8,14 +8,14 @@
  */
 @layer base {
   :root {
-    --tv-bg: #0F0F0F;
+    --tv-bg: #0D0D0D;
     --tv-panel: #1E1E1E;
     --tv-panel-hover: #2E2E2E;
     --tv-border: #2E2E2E;
     --tv-text: #DBDBDB;
     --tv-muted: #9598A1;
-    --tv-bull: #089981;
-    --tv-bear: #F23645;
+    --tv-bull: #FF9800;
+    --tv-bear: #FFFFFF;
     --tv-accent: #2962FF;
     --tv-font: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
     color-scheme: dark;

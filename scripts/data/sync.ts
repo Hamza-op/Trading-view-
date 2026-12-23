@@ -12,6 +12,7 @@ import {
 } from './db.ts';
 import { type SyncProgressEvent, syncBinanceSymbol } from './sources/binance.ts';
 import { syncDukascopySymbol } from './sources/dukascopy.ts';
+import { syncYahooSymbol } from './sources/yahoo.ts';
 import fs from 'fs';
 
 export interface RunSyncOptions {
@@ -127,6 +128,16 @@ export async function runMarketDataSync(opts: RunSyncOptions = {}): Promise<{
               toSec: rng.to,
               force,
               resume: opts.resume,
+              signal: opts.signal,
+              onBatch,
+              onProgress: opts.onProgress,
+            });
+          } else if (cfg.source === 'yahoo') {
+            await syncYahooSymbol({
+              appSymbol: symbol,
+              sourceSymbol: cfg.sourceSymbol,
+              fromSec: rng.from,
+              toSec: rng.to,
               signal: opts.signal,
               onBatch,
               onProgress: opts.onProgress,

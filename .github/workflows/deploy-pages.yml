@@ -5,7 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    # Refresh all 6 instruments' static market snapshots every 30 minutes
+    # Refresh all instruments' static market snapshots every 30 minutes
     - cron: '*/30 * * * *'
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
-      - name: Export real market data snapshot (all 6 symbols)
+      - name: Export real market data snapshot (all symbols)
         env:
           OANDA_API_KEY: ${{ secrets.OANDA_API_KEY }}
           OANDA_ENV: ${{ secrets.OANDA_ENV }}

@@ -15,7 +15,7 @@ export const MANIFEST_PATH = path.join(DATA_DIR, 'manifest.json');
 
 export interface SymbolSourceConfig {
   symbol: SymbolId;
-  source: 'binance' | 'dukascopy';
+  source: 'binance' | 'dukascopy' | 'yahoo';
   sourceSymbol: string;
   priceType: 'spot' | 'mid' | 'bid';
   note: string;
@@ -42,6 +42,24 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     is24x7: false,
     flagLargeMovePct: 0.05,
   },
+  XAGUSD: {
+    symbol: 'XAGUSD',
+    source: 'dukascopy',
+    sourceSymbol: 'xagusd',
+    priceType: 'mid',
+    note: 'Dukascopy XAG/USD Spot Silver (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: 0.08,
+  },
+  USOIL: {
+    symbol: 'USOIL',
+    source: 'dukascopy',
+    sourceSymbol: 'lightcmdusd',
+    priceType: 'mid',
+    note: 'Dukascopy WTI Light Crude Oil / USD (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
   EURUSD: {
     symbol: 'EURUSD',
     source: 'dukascopy',
@@ -60,6 +78,42 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     is24x7: false,
     flagLargeMovePct: 0.05,
   },
+  NZDUSD: {
+    symbol: 'NZDUSD',
+    source: 'dukascopy',
+    sourceSymbol: 'nzdusd',
+    priceType: 'mid',
+    note: 'Dukascopy NZD/USD Spot FX (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: 0.05,
+  },
+  USDCAD: {
+    symbol: 'USDCAD',
+    source: 'dukascopy',
+    sourceSymbol: 'usdcad',
+    priceType: 'mid',
+    note: 'Dukascopy USD/CAD Spot FX (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: 0.05,
+  },
+  USDCHF: {
+    symbol: 'USDCHF',
+    source: 'dukascopy',
+    sourceSymbol: 'usdchf',
+    priceType: 'mid',
+    note: 'Dukascopy USD/CHF Spot FX (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: 0.05,
+  },
+  EURGBP: {
+    symbol: 'EURGBP',
+    source: 'dukascopy',
+    sourceSymbol: 'eurgbp',
+    priceType: 'mid',
+    note: 'Dukascopy EUR/GBP Spot FX (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: 0.05,
+  },
   USTEC: {
     symbol: 'USTEC',
     source: 'dukascopy',
@@ -69,12 +123,75 @@ export const SYMBOL_SOURCES: Record<SymbolId, SymbolSourceConfig> = {
     is24x7: false,
     flagLargeMovePct: null,
   },
+  US500: {
+    symbol: 'US500',
+    source: 'dukascopy',
+    sourceSymbol: 'usa500idxusd',
+    priceType: 'mid',
+    note: 'Dukascopy US 500 (S&P 500) Spot CFD (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
+  US30: {
+    symbol: 'US30',
+    source: 'dukascopy',
+    sourceSymbol: 'usa30idxusd',
+    priceType: 'mid',
+    note: 'Dukascopy US 30 (Dow Jones) Spot CFD (Mid = (Bid+Ask)/2)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
   DE30: {
     symbol: 'DE30',
     source: 'dukascopy',
     sourceSymbol: 'deuidxeur',
     priceType: 'mid',
-    note: 'Dukascopy Germany 40 Spot CFD (Mid = (Bid+Ask)/2, EUR)',
+    note: 'Dukascopy Germany 40 (DAX 40) Spot CFD (Mid = (Bid+Ask)/2, EUR)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
+  UK100: {
+    symbol: 'UK100',
+    source: 'dukascopy',
+    sourceSymbol: 'gbridxgbp',
+    priceType: 'mid',
+    note: 'Dukascopy UK 100 (FTSE 100) Spot CFD (Mid = (Bid+Ask)/2, GBP)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
+  SPY: {
+    symbol: 'SPY',
+    source: 'dukascopy',
+    sourceSymbol: 'spyususd',
+    priceType: 'mid',
+    note: 'Dukascopy SPY US ETF (Mid = (Bid+Ask)/2, USD)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
+  VOO: {
+    symbol: 'VOO',
+    source: 'yahoo',
+    sourceSymbol: 'VOO',
+    priceType: 'spot',
+    note: 'Yahoo Finance NYSE ARCA VOO ETF (Real Exchange OHLCV)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
+  DIA: {
+    symbol: 'DIA',
+    source: 'dukascopy',
+    sourceSymbol: 'diaususd',
+    priceType: 'mid',
+    note: 'Dukascopy DIA US ETF (Mid = (Bid+Ask)/2, USD)',
+    is24x7: false,
+    flagLargeMovePct: null,
+  },
+  AGG: {
+    symbol: 'AGG',
+    source: 'yahoo',
+    sourceSymbol: 'AGG',
+    priceType: 'spot',
+    note: 'Yahoo Finance NYSE ARCA AGG Bond ETF (Real Exchange OHLCV)',
     is24x7: false,
     flagLargeMovePct: null,
   },
@@ -93,7 +210,7 @@ export interface RawBar1m {
 
 export interface DatasetRow {
   symbol: SymbolId;
-  source: 'binance' | 'dukascopy';
+  source: 'binance' | 'dukascopy' | 'yahoo';
   source_symbol: string;
   price_type: 'spot' | 'mid' | 'bid';
   min_ts: number | null;
@@ -111,7 +228,7 @@ export interface DataIssueRow {
 
 export interface ManifestEntry {
   symbol: SymbolId;
-  source: 'binance' | 'dukascopy';
+  source: 'binance' | 'dukascopy' | 'yahoo';
   sourceSymbol: string;
   priceType: 'spot' | 'mid' | 'bid';
   minTs: number | null;

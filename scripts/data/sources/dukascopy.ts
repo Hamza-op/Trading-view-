@@ -19,10 +19,21 @@ export interface DukascopySyncOptions {
  */
 const FREESERV_INSTRUMENT_MAP: Record<string, string> = {
   xauusd: 'XAU/USD',
+  xagusd: 'XAG/USD',
+  lightcmdusd: 'LIGHT.CMD/USD',
   eurusd: 'EUR/USD',
   usdjpy: 'USD/JPY',
+  nzdusd: 'NZD/USD',
+  usdcad: 'USD/CAD',
+  usdchf: 'USD/CHF',
+  eurgbp: 'EUR/GBP',
   usatechidxusd: 'USATECH.IDX/USD',
+  usa500idxusd: 'USA500.IDX/USD',
+  usa30idxusd: 'USA30.IDX/USD',
   deuidxeur: 'DEU.IDX/EUR',
+  gbridxgbp: 'GBR.IDX/GBP',
+  spyususd: 'SPY.US/USD',
+  diaususd: 'DIA.US/USD',
 };
 
 const MAX_LIMIT_PER_CALL = 30_000;

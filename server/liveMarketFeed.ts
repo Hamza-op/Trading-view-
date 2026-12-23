@@ -17,7 +17,12 @@ import {
   parseDukascopyJsonpBars,
   stitchHistoricalPartialCandle,
 } from './feedPricing.ts';
-import { fetchTvScannerQuotes, TV_SCANNER_TICKERS } from '../src/data/tvScanner.ts';
+import {
+  fetchTvScannerQuotes,
+  TV_SCANNER_NON_CRYPTO_SYMBOLS,
+  TV_SCANNER_TICKERS,
+} from '../src/data/tvScanner.ts';
+import { fetchYahooChartBars } from '../scripts/data/sources/yahoo.ts';
 import {
   aggregateCandlesByTimeframe,
   getBucketSessionRange,
@@ -45,7 +50,7 @@ export interface LiveTickPayload {
   /** Authoritative timeframe bars from TradingView OANDA scanner (1m/5m/15m/30m/1H/4H/1D) */
   tfCandles?: Partial<Record<Timeframe, LiveCandleBar>>;
   isFinal: boolean;
-  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'tradingview';
+  source: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo' | 'tradingview';
   updatedAt: number;
 }
 
@@ -66,10 +71,19 @@ const BINANCE_WS_URLS = [
  */
 const OANDA_SYMBOL_MAP: Partial<Record<SymbolId, { instrument: string; decimals: number }>> = {
   'OANDA:XAUUSD': { instrument: 'XAU_USD', decimals: 2 },
+  XAGUSD: { instrument: 'XAG_USD', decimals: 3 },
+  USOIL: { instrument: 'WTICO_USD', decimals: 2 },
   EURUSD: { instrument: 'EUR_USD', decimals: 5 },
   USDJPY: { instrument: 'USD_JPY', decimals: 3 },
+  NZDUSD: { instrument: 'NZD_USD', decimals: 5 },
+  USDCAD: { instrument: 'USD_CAD', decimals: 5 },
+  USDCHF: { instrument: 'USD_CHF', decimals: 5 },
+  EURGBP: { instrument: 'EUR_GBP', decimals: 5 },
   USTEC: { instrument: 'NAS100_USD', decimals: 2 },
+  US500: { instrument: 'SPX500_USD', decimals: 2 },
+  US30: { instrument: 'US30_USD', decimals: 2 },
   DE30: { instrument: 'DE30_EUR', decimals: 2 },
+  UK100: { instrument: 'UK100_GBP', decimals: 2 },
 };
 
 const OANDA_GRANULARITY_MAP: Record<Timeframe, { granularity: string; needsAgg: boolean }> = {
@@ -102,10 +116,21 @@ function getOandaConfig(): { token: string; baseUrl: string } | null {
  */
 const DUKASCOPY_SYMBOL_MAP: Partial<Record<SymbolId, { instrument: string; decimals: number }>> = {
   'OANDA:XAUUSD': { instrument: 'XAU/USD', decimals: 2 },
+  XAGUSD: { instrument: 'XAG/USD', decimals: 3 },
+  USOIL: { instrument: 'LIGHT.CMD/USD', decimals: 2 },
   EURUSD: { instrument: 'EUR/USD', decimals: 5 },
   USDJPY: { instrument: 'USD/JPY', decimals: 3 },
+  NZDUSD: { instrument: 'NZD/USD', decimals: 5 },
+  USDCAD: { instrument: 'USD/CAD', decimals: 5 },
+  USDCHF: { instrument: 'USD/CHF', decimals: 5 },
+  EURGBP: { instrument: 'EUR/GBP', decimals: 5 },
   USTEC: { instrument: 'USATECH.IDX/USD', decimals: 2 },
+  US500: { instrument: 'USA500.IDX/USD', decimals: 2 },
+  US30: { instrument: 'USA30.IDX/USD', decimals: 2 },
   DE30: { instrument: 'DEU.IDX/EUR', decimals: 2 },
+  UK100: { instrument: 'GBR.IDX/GBP', decimals: 2 },
+  SPY: { instrument: 'SPY.US/USD', decimals: 2 },
+  DIA: { instrument: 'DIA.US/USD', decimals: 2 },
 };
 
 const DUKASCOPY_HEADERS = {
@@ -118,8 +143,13 @@ const DUKASCOPY_HEADERS = {
 /** Institutional Spot BBO quote fallback (pure Spot, never Futures) if Dukascopy live poll ever times out */
 const SWISSQUOTE_SPOT_MAP: Partial<Record<SymbolId, { path: string; decimals: number }>> = {
   'OANDA:XAUUSD': { path: 'XAU/USD', decimals: 2 },
+  XAGUSD: { path: 'XAG/USD', decimals: 3 },
   EURUSD: { path: 'EUR/USD', decimals: 5 },
   USDJPY: { path: 'USD/JPY', decimals: 3 },
+  NZDUSD: { path: 'NZD/USD', decimals: 5 },
+  USDCAD: { path: 'USD/CAD', decimals: 5 },
+  USDCHF: { path: 'USD/CHF', decimals: 5 },
+  EURGBP: { path: 'EUR/GBP', decimals: 5 },
 };
 
 const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
@@ -698,6 +728,16 @@ async function fetchRawSpotCandles(
     const bars = await fetchBinanceKlines(tf, limit, options?.afterTs, options?.asOf);
     return { bars, cacheable: bars.length > 0 };
   }
+  const srcCfg = SYMBOL_SOURCES[symbol];
+  if (srcCfg.source === 'yahoo') {
+    const bars = await fetchYahooChartBars(srcCfg.sourceSymbol, tf, limit, {
+      afterTs: options?.afterTs,
+      asOf: options?.asOf,
+      decimals: 2,
+      symbol,
+    });
+    return { bars, cacheable: bars.length > 0 };
+  }
   // Prefer native OANDA v20 REST midpoint candles when OANDA_API_KEY is configured
   const oanda = await fetchOandaMidCandles(symbol, tf, limit, options);
   if (oanda && oanda.bars.length > 0) {
@@ -799,8 +839,10 @@ export async function fetchLiveCandlesForSymbol(
     try {
       let bars: LiveCandleBar[] = [];
       let cacheable = true;
+      const isYahooSource = SYMBOL_SOURCES[symbol].source === 'yahoo';
       const needsHistoricalStitch =
         isHistorical &&
+        !isYahooSource &&
         options?.asOf != null &&
         tf !== '1m' &&
         !(symbol !== 'BTCUSD' && tf === '3m'); // Dukascopy 3m already aggregates 1m <= asOf
@@ -835,7 +877,7 @@ export async function fetchLiveCandlesForSymbol(
         cacheable = rawRes.cacheable;
 
         // Live Dukascopy HTF feeds (5m..1D) omit the currently forming candle; stitch it from 1m/1H sub-bars
-        if (!isHistorical && symbol !== 'BTCUSD' && !getOandaConfig()) {
+        if (!isHistorical && symbol !== 'BTCUSD' && !isYahooSource && !getOandaConfig()) {
           if (tf !== '1m' && tf !== '3m') {
             const latest1m = (await fetchRawSpotCandles(symbol, '1m', 4)).bars;
             if (latest1m.length > 0) {
@@ -859,53 +901,53 @@ export async function fetchLiveCandlesForSymbol(
               }
             }
           }
+        }
 
-          // Reconcile the live/latest candle with TradingView OANDA:* scanner OHLC when supported
-          if (TV_SCANNER_TICKERS[symbol] && bars.length > 0) {
-            const tvMap = await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 2500);
-            const tvQ = tvMap.get(symbol);
-            if (tvQ) {
-              if (tf === '3m') {
-                const tv1m = tvQ.candle1m;
-                const bucket3m = getUtcBucketStart(tv1m.time, '3m', symbol);
+        // Reconcile the live/latest candle with TradingView scanner OHLC when supported
+        if (!isHistorical && symbol !== 'BTCUSD' && !getOandaConfig() && TV_SCANNER_TICKERS[symbol] && bars.length > 0) {
+          const tvMap = await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500);
+          const tvQ = tvMap.get(symbol);
+          if (tvQ) {
+            if (tf === '3m') {
+              const tv1m = tvQ.candle1m;
+              const bucket3m = getUtcBucketStart(tv1m.time, '3m', symbol);
+              const last = bars[bars.length - 1];
+              if (last.time === bucket3m) {
+                bars = [
+                  ...bars.slice(0, -1),
+                  {
+                    ...last,
+                    high: Math.max(last.high, tv1m.high),
+                    low: Math.min(last.low, tv1m.low),
+                    close: tv1m.close,
+                  },
+                ];
+              } else if (bucket3m > last.time) {
+                bars = [...bars, { ...tv1m, time: bucket3m }];
+              }
+            } else {
+              const tvBar = tf === '1m' ? tvQ.candle1m : tvQ.tfCandles[tf];
+              if (tvBar) {
                 const last = bars[bars.length - 1];
-                if (last.time === bucket3m) {
+                if (last.time === tvBar.time) {
                   bars = [
                     ...bars.slice(0, -1),
-                    {
-                      ...last,
-                      high: Math.max(last.high, tv1m.high),
-                      low: Math.min(last.low, tv1m.low),
-                      close: tv1m.close,
-                    },
+                    { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : last.volume },
                   ];
-                } else if (bucket3m > last.time) {
-                  bars = [...bars, { ...tv1m, time: bucket3m }];
-                }
-              } else {
-                const tvBar = tf === '1m' ? tvQ.candle1m : tvQ.tfCandles[tf];
-                if (tvBar) {
-                  const last = bars[bars.length - 1];
-                  if (last.time === tvBar.time) {
-                    bars = [
-                      ...bars.slice(0, -1),
-                      { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : last.volume },
-                    ];
-                  } else if (tvBar.time > last.time) {
-                    bars = [...bars, tvBar];
-                  } else if (bars.length >= 2 && bars[bars.length - 2].time === tvBar.time) {
-                    const prev = bars[bars.length - 2];
-                    bars = [
-                      ...bars.slice(0, -2),
-                      { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : prev.volume },
-                      last,
-                    ];
-                  }
+                } else if (tvBar.time > last.time) {
+                  bars = [...bars, tvBar];
+                } else if (bars.length >= 2 && bars[bars.length - 2].time === tvBar.time) {
+                  const prev = bars[bars.length - 2];
+                  bars = [
+                    ...bars.slice(0, -2),
+                    { ...tvBar, volume: tvBar.volume > 0 ? tvBar.volume : prev.volume },
+                    last,
+                  ];
                 }
               }
-              if (bars.length > limit) {
-                bars = bars.slice(bars.length - limit);
-              }
+            }
+            if (bars.length > limit) {
+              bars = bars.slice(bars.length - limit);
             }
           }
         }
@@ -1405,7 +1447,7 @@ export class LiveMarketFeedManager {
       const nonCrypto: SymbolId[] = ALL_SYMBOLS.filter((s) => s !== 'BTCUSD');
       const useOandaV20 = Boolean(getOandaConfig());
       const tvQuotes = !useOandaV20
-        ? await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 2500)
+        ? await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500)
         : new Map();
 
       for (const sym of nonCrypto) {
@@ -1448,6 +1490,28 @@ export class LiveMarketFeedManager {
             source: 'tradingview',
             updatedAt: tvQ.updatedAt,
           });
+          continue;
+        }
+
+        if (SYMBOL_SOURCES[sym].source === 'yahoo') {
+          const yBars = await fetchYahooChartBars(SYMBOL_SOURCES[sym].sourceSymbol, '1m', 3, {
+            decimals: 2,
+            symbol: sym,
+          });
+          if (yBars.length > 0) {
+            const last = yBars[yBars.length - 1];
+            const prevClose = (await this.getDailyPrevClose(sym, last.time)) ?? last.open;
+            this.broadcastTick({
+              symbol: sym,
+              price: last.close,
+              prevClose,
+              candle: last,
+              recentBars: yBars.slice(-3),
+              isFinal: false,
+              source: 'yahoo',
+              updatedAt: Date.now(),
+            });
+          }
           continue;
         }
 

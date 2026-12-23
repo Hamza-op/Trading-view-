@@ -13,6 +13,7 @@ import {
   type StorageLike,
 } from './browserStorage';
 import { getDefaultFriction } from '../backtest/broker';
+import { INSTRUMENT_LIST } from './instruments';
 import type { ChartPaneState, InstrumentFriction, SymbolId } from './types';
 
 function createMemoryStorage(): StorageLike {
@@ -49,14 +50,9 @@ function makeBaseWorkspace() {
       invertJpyUsd: false,
     },
   ];
-  const frictions: Record<SymbolId, InstrumentFriction> = {
-    'OANDA:XAUUSD': getDefaultFriction('OANDA:XAUUSD'),
-    BTCUSD: getDefaultFriction('BTCUSD'),
-    USTEC: getDefaultFriction('USTEC'),
-    DE30: getDefaultFriction('DE30'),
-    EURUSD: getDefaultFriction('EURUSD'),
-    USDJPY: getDefaultFriction('USDJPY'),
-  };
+  const frictions = Object.fromEntries(
+    INSTRUMENT_LIST.map((inst) => [inst.id, getDefaultFriction(inst.id)])
+  ) as Record<SymbolId, InstrumentFriction>;
   return {
     demoModeEnabled: true,
     layoutMode: '2h' as const,

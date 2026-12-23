@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { ALL_SYMBOLS, SYMBOL_SOURCES } from './db.ts';
 import { fetchLiveCandlesForSymbol, type LiveCandleBar } from '../../server/liveMarketFeed.ts';
-import { fetchTvScannerQuotes } from '../../src/data/tvScanner.ts';
+import { fetchTvScannerQuotes, TV_SCANNER_NON_CRYPTO_SYMBOLS } from '../../src/data/tvScanner.ts';
 import type { SymbolId, Timeframe } from '../../src/data/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -14,20 +14,34 @@ const OUT_DIR = path.resolve(__dirname, '../../public/market-data');
 export const STATIC_SYMBOL_SLUG: Record<SymbolId, string> = {
   BTCUSD: 'btcusd',
   'OANDA:XAUUSD': 'xauusd',
+  XAGUSD: 'xagusd',
+  USOIL: 'usoil',
   EURUSD: 'eurusd',
   USDJPY: 'usdjpy',
+  NZDUSD: 'nzdusd',
+  USDCAD: 'usdcad',
+  USDCHF: 'usdchf',
+  EURGBP: 'eurgbp',
   USTEC: 'ustec',
+  US500: 'us500',
+  US30: 'us30',
   DE30: 'de30',
+  UK100: 'uk100',
+  SPY: 'spy',
+  VOO: 'voo',
+  DIA: 'dia',
+  AGG: 'agg',
 };
 
+// Order 1D before 4H/1W/1M so Dukascopy's 3-chunk 1HOUR cache is populated once and reused by 4H/1W/1M
 const EXPORT_TIMEFRAMES: Array<{ tf: Timeframe; btcLimit: number; otherLimit: number }> = [
   { tf: '1m', btcLimit: 1000, otherLimit: 2500 },
   { tf: '5m', btcLimit: 1000, otherLimit: 2500 },
   { tf: '15m', btcLimit: 1000, otherLimit: 2000 },
   { tf: '30m', btcLimit: 1000, otherLimit: 1000 },
   { tf: '1H', btcLimit: 1000, otherLimit: 2500 },
-  { tf: '4H', btcLimit: 1000, otherLimit: 2500 },
   { tf: '1D', btcLimit: 1000, otherLimit: 1200 },
+  { tf: '4H', btcLimit: 1000, otherLimit: 2500 },
   { tf: '1W', btcLimit: 300, otherLimit: 300 },
   { tf: '1M', btcLimit: 120, otherLimit: 120 },
 ];
@@ -52,7 +66,7 @@ async function exportAll(): Promise<void> {
   const nowSec = Math.floor(Date.now() / 1000);
   const datasets: Array<{
     symbol: SymbolId;
-    source: 'binance' | 'dukascopy';
+    source: 'binance' | 'dukascopy' | 'yahoo';
     sourceSymbol: string;
     priceType: 'spot' | 'mid' | 'bid';
     note: string;
@@ -67,12 +81,12 @@ async function exportAll(): Promise<void> {
 
   const latestQuotes: Partial<Record<SymbolId, { price: number; prevClose: number; time: number }>> = {};
   const tvQuotes = !process.env.OANDA_API_KEY
-    ? await fetchTvScannerQuotes(['OANDA:XAUUSD', 'EURUSD', 'USDJPY', 'DE30'], 0)
+    ? await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 0)
     : new Map();
   let totalBars = 0;
   let totalBytes = 0;
 
-  for (const symbol of ALL_SYMBOLS) {
+  const exportSymbol = async (symbol: SymbolId) => {
     const cfg = SYMBOL_SOURCES[symbol];
     const slug = STATIC_SYMBOL_SLUG[symbol];
     const symDir = path.join(OUT_DIR, slug);
@@ -133,7 +147,13 @@ async function exportAll(): Promise<void> {
       };
     }
 
-    datasets.push({
+    console.log(
+      `[export-static] ${symbol.padEnd(13)} ${String(symBars).padStart(6)} bars | ${
+        minTs ? new Date(minTs * 1000).toISOString().slice(0, 10) : 'n/a'
+      } -> ${maxTs ? new Date(maxTs * 1000).toISOString().slice(0, 16) : 'n/a'}`
+    );
+
+    return {
       symbol: cfg.symbol,
       source: cfg.source,
       sourceSymbol: cfg.sourceSymbol,
@@ -145,14 +165,27 @@ async function exportAll(): Promise<void> {
       issueCount: 0,
       issueCounts: {},
       syncedAt: nowSec,
-      isReal: true,
-    });
+      isReal: true as const,
+    };
+  };
 
-    console.log(
-      `[export-static] ${symbol.padEnd(13)} ${String(symBars).padStart(6)} bars | ${
-        minTs ? new Date(minTs * 1000).toISOString().slice(0, 10) : 'n/a'
-      } -> ${maxTs ? new Date(maxTs * 1000).toISOString().slice(0, 16) : 'n/a'}`
-    );
+  // Run distinct upstream providers concurrently (Binance + Yahoo + Dukascopy) while keeping
+  // Dukascopy sequential to avoid per-IP concurrency throttling and print steady progress.
+  const resultsBySymbol = new Map<SymbolId, (typeof datasets)[number]>();
+  const binanceSyms = ALL_SYMBOLS.filter((s) => SYMBOL_SOURCES[s].source === 'binance');
+  const yahooSyms = ALL_SYMBOLS.filter((s) => SYMBOL_SOURCES[s].source === 'yahoo');
+  const dukaSyms = ALL_SYMBOLS.filter((s) => SYMBOL_SOURCES[s].source === 'dukascopy');
+
+  const runGroup = async (group: SymbolId[]) => {
+    for (const sym of group) {
+      resultsBySymbol.set(sym, await exportSymbol(sym));
+    }
+  };
+
+  await Promise.all([runGroup(binanceSyms), runGroup(yahooSyms), runGroup(dukaSyms)]);
+  for (const sym of ALL_SYMBOLS) {
+    const entry = resultsBySymbol.get(sym);
+    if (entry) datasets.push(entry);
   }
 
   const catalog = ALL_SYMBOLS.map((sym) => {
@@ -187,7 +220,14 @@ async function exportAll(): Promise<void> {
   );
 }
 
-void exportAll().catch((err) => {
-  console.error('[export-static] Fatal error:', err);
-  process.exit(1);
-});
+const isDirectRun =
+  typeof process !== 'undefined' &&
+  process.argv[1] != null &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectRun) {
+  void exportAll().catch((err) => {
+    console.error('[export-static] Fatal error:', err);
+    process.exit(1);
+  });
+}
