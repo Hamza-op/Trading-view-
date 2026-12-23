@@ -391,21 +391,34 @@ export function createDefaultDrawingStyle(tool: DrawingToolId): DrawingStyle {
   };
 }
 
+export function cloneDrawingStyle(style: DrawingStyle): DrawingStyle {
+  return {
+    ...style,
+    ...(style.fibLevels ? { fibLevels: style.fibLevels.map((l) => ({ ...l })) } : {}),
+  };
+}
+
 export function createDrawingObject(
   tool: DrawingToolId,
   symbol: SymbolId,
   points: DrawingObject['points'],
   zIndex: number,
-  extra?: Partial<DrawingObject>
+  extra?: Partial<DrawingObject>,
+  rememberedStyle?: Partial<DrawingStyle>
 ): DrawingObject {
   const def = ALL_DRAWING_TOOLS[tool];
+  const baseStyle = createDefaultDrawingStyle(tool);
+  const mergedStyle: DrawingStyle = cloneDrawingStyle({
+    ...baseStyle,
+    ...(rememberedStyle ?? {}),
+    ...(extra?.style ?? {}),
+  });
   return {
     id: `drw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     symbol,
     tool,
     name: def?.label || tool,
     points,
-    style: createDefaultDrawingStyle(tool),
     text:
       tool === 'text' || tool === 'anchored_text' || tool === 'note' || tool === 'callout' || tool === 'signpost'
         ? 'Analysis Note'
@@ -416,5 +429,6 @@ export function createDrawingObject(
     visibleTimeframes: [...TIMEFRAMES],
     createdAt: Date.now(),
     ...extra,
+    style: mergedStyle,
   };
 }

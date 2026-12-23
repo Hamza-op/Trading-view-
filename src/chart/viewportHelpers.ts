@@ -102,3 +102,164 @@ export function classifyTouchPanAxis(dx: number, dy: number): 'horizontal' | 've
   if (Math.hypot(absDx, absDy) < 6) return null;
   return absDy > absDx * 1.5 ? 'vertical' : 'horizontal';
 }
+
+/**
+ * Maps any UNIX timestamp to a continuous logical bar index relative to `candles`.
+ * Monotonically increasing across exact candles, sub-bar MTF positions, weekend gaps,
+ * and past/future whitespace.
+ */
+export function timeToLogicalIndex(time: number, candles: Candle[], tfSec: number): number {
+  const safeTf = Math.max(1, tfSec);
+  const len = candles.length;
+  if (len === 0) return time / safeTf;
+
+  const first = candles[0];
+  const last = candles[len - 1];
+  if (time <= first.time) {
+    return (time - first.time) / safeTf;
+  }
+  if (time >= last.time) {
+    return len - 1 + (time - last.time) / safeTf;
+  }
+
+  let lo = 0;
+  let hi = len - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (candles[mid].time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  if (candles[lo].time === time) return lo;
+  const prevIdx = Math.max(0, lo - 1);
+  const prevTime = candles[prevIdx].time;
+  const nextTime = candles[lo].time;
+  const span = nextTime - prevTime;
+  if (span > 0 && span <= safeTf * 2) {
+    return prevIdx + (time - prevTime) / span;
+  }
+  // Across weekend/holiday gaps, keep sub-bar fraction strictly within [0, 0.98] of the containing candle
+  const frac = Math.max(0, Math.min(0.98, (time - prevTime) / safeTf));
+  return prevIdx + frac;
+}
+
+/**
+ * Inverse of `timeToLogicalIndex`: converts a continuous logical bar index back to a UNIX timestamp.
+ * Preserves exact bar-width across weekends, holiday gaps, and future whitespace.
+ */
+export function logicalIndexToTime(logical: number, candles: Candle[], tfSec: number): number {
+  const safeTf = Math.max(1, tfSec);
+  const len = candles.length;
+  if (len === 0) return Math.round(logical * safeTf);
+
+  if (logical <= 0) {
+    return Math.round(candles[0].time + logical * safeTf);
+  }
+  if (logical >= len - 1) {
+    return Math.round(candles[len - 1].time + (logical - (len - 1)) * safeTf);
+  }
+
+  const base = Math.floor(logical);
+  const frac = logical - base;
+  if (frac <= 1e-6) return candles[base].time;
+  const prevTime = candles[base].time;
+  const nextTime = candles[base + 1].time;
+  const span = nextTime - prevTime;
+  const effectiveSpan = span > 0 && span <= safeTf * 2 ? span : safeTf;
+  return Math.round(prevTime + frac * effectiveSpan);
+}
+
+/**
+ * Translates drawing points by a logical bar delta and price delta (or log ratio)
+ * so moving a drawing across weekends, gaps, or future whitespace NEVER changes its size.
+ */
+export function translatePointsPreservingSize(
+  origPoints: Array<{ time: number; price: number }>,
+  origLogicals: number[],
+  dLogical: number,
+  startPrice: number,
+  curPrice: number,
+  candles: Candle[],
+  tfSec: number,
+  isLogScale = false
+): Array<{ time: number; price: number }> {
+  const dp = curPrice - startPrice;
+  const useLogRatio = isLogScale && startPrice > 0 && curPrice > 0;
+  const priceRatio = useLogRatio ? curPrice / startPrice : 1;
+
+  return origPoints.map((p, idx) => {
+    const baseLogical = origLogicals[idx] ?? timeToLogicalIndex(p.time, candles, tfSec);
+    const nextTime = logicalIndexToTime(baseLogical + dLogical, candles, tfSec);
+    const nextPrice = useLogRatio && p.price > 0 ? p.price * priceRatio : p.price + dp;
+    return { time: nextTime, price: nextPrice };
+  });
+}
+
+/**
+ * Strictly monotonic time -> screen X mapper that relies ONLY on Lightweight Charts'
+ * actual `timeToCoordinate(candleTime)` + `barSpacing` (never assumes `candles[i]`
+ * matches LWC's internal logical index `i`, preventing cross-TF direction flips!).
+ */
+export function mapTimeToXMonotonic(
+  time: number,
+  candles: Candle[],
+  tfSec: number,
+  barSpacing: number,
+  timeToCoordinate: (t: number) => number | null
+): number | null {
+  if (!Number.isFinite(time) || candles.length === 0) return null;
+  const safeTf = Math.max(1, tfSec);
+  const safeSpacing = barSpacing > 0 && Number.isFinite(barSpacing) ? barSpacing : 8;
+
+  const direct = timeToCoordinate(time);
+  if (direct != null && Number.isFinite(direct)) return direct;
+
+  const first = candles[0];
+  const last = candles[candles.length - 1];
+
+  if (time <= first.time) {
+    const xFirst = timeToCoordinate(first.time);
+    if (xFirst == null || !Number.isFinite(xFirst)) return null;
+    return xFirst + ((time - first.time) / safeTf) * safeSpacing;
+  }
+
+  if (time >= last.time) {
+    const xLast = timeToCoordinate(last.time);
+    if (xLast == null || !Number.isFinite(xLast)) return null;
+    return xLast + ((time - last.time) / safeTf) * safeSpacing;
+  }
+
+  let lo = 0;
+  let hi = candles.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (candles[mid].time < time) lo = mid + 1;
+    else hi = mid;
+  }
+
+  if (candles[lo].time === time) {
+    const exact = timeToCoordinate(candles[lo].time);
+    return exact != null && Number.isFinite(exact) ? exact : null;
+  }
+
+  const prevIdx = Math.max(0, lo - 1);
+  const prevTime = candles[prevIdx].time;
+  const nextTime = candles[lo].time;
+  const xPrev = timeToCoordinate(prevTime);
+  const xNext = timeToCoordinate(nextTime);
+  const span = nextTime - prevTime;
+  const frac =
+    span > 0 && span <= safeTf * 2
+      ? (time - prevTime) / span
+      : Math.max(0, Math.min(0.98, (time - prevTime) / safeTf));
+
+  if (xPrev != null && xNext != null && Number.isFinite(xPrev) && Number.isFinite(xNext)) {
+    return xPrev + (xNext - xPrev) * frac;
+  }
+  if (xPrev != null && Number.isFinite(xPrev)) {
+    return xPrev + frac * safeSpacing;
+  }
+  if (xNext != null && Number.isFinite(xNext)) {
+    return xNext - (1 - frac) * safeSpacing;
+  }
+  return null;
+}

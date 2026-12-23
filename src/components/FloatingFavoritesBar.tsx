@@ -81,7 +81,7 @@ export const FloatingFavoritesBar: React.FC = () => {
                 : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
             }`}
           >
-            <DrawingToolIcon tool={toolId} className="w-[17px] h-[17px]" />
+            <DrawingToolIcon tool={toolId} className="w-[22px] h-[22px]" />
           </button>
         );
       })}

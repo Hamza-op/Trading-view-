@@ -6,6 +6,7 @@ import type {
   ChecklistItem,
   ClosedTrade,
   DrawingObject,
+  DrawingStyle,
   DrawingTemplate,
   DrawingToolId,
   IndicatorInstance,
@@ -67,6 +68,8 @@ export interface LocalCoreBackup {
   activeSessionId?: string;
   drawings?: DrawingObject[];
   drawingTemplates?: DrawingTemplate[];
+  toolDefaultStyles?: Partial<Record<DrawingToolId, Partial<DrawingStyle>>>;
+  toolDefaultVisibility?: Partial<Record<DrawingToolId, Timeframe[]>>;
   startingBalance?: number;
   balance?: number;
   positions?: OpenPosition[];

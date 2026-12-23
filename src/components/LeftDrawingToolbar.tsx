@@ -1,22 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
-import {
-  ChevronRight,
-  Eye,
-  EyeOff,
-  Link2,
-  Lock,
-  Magnet,
-  Pencil,
-  Ruler,
-  Star,
-  Trash2,
-  Unlock,
-  ZoomIn,
-} from 'lucide-react';
+import { ChevronRight, Star } from 'lucide-react';
 import { DrawingCategory, DrawingToolId } from '../data/types';
 import { ALL_DRAWING_TOOLS, DRAWING_GROUPS } from '../drawings/catalog';
 import { useTradingStore } from '../store/useTradingStore';
-import { DrawingToolIcon } from './DrawingToolIcon';
+import { DrawingToolIcon, TvUtilityIcon } from './DrawingToolIcon';
 
 export const LeftDrawingToolbar: React.FC = () => {
   const activeTool = useTradingStore((s) => s.activeTool);
@@ -119,7 +106,7 @@ export const LeftDrawingToolbar: React.FC = () => {
             : 'bg-[#1E1E1E]/95 border-[#363A45] text-[#DBDBDB]'
         }`}
       >
-        <DrawingToolIcon tool={activeTool} className="w-4 h-4" />
+        <DrawingToolIcon tool={activeTool} className="w-5 h-5" />
         <span className="max-w-[90px] truncate">
           {mobileOpen ? 'Done' : activeTool === 'crosshair' ? 'Draw' : ALL_DRAWING_TOOLS[activeTool]?.label ?? 'Draw'}
         </span>
@@ -161,7 +148,7 @@ export const LeftDrawingToolbar: React.FC = () => {
               aria-label={group.label}
               className={toolBtn(isGroupActive)}
             >
-              <DrawingToolIcon tool={currentDef.id} className="w-[19px] h-[19px]" />
+              <DrawingToolIcon tool={currentDef.id} className="w-[25px] h-[25px]" />
             </button>
             <button
               type="button"
@@ -189,7 +176,7 @@ export const LeftDrawingToolbar: React.FC = () => {
         aria-label="Measure Ruler"
         className={toolBtn(activeTool === 'measure')}
       >
-        <Ruler className="w-[19px] h-[19px]" strokeWidth={1.5} />
+        <DrawingToolIcon tool="measure" className="w-[25px] h-[25px]" />
       </button>
 
       {/* Zoom In */}
@@ -200,7 +187,7 @@ export const LeftDrawingToolbar: React.FC = () => {
         aria-label="Zoom In"
         className={toolBtn(activeTool === 'zoom_in')}
       >
-        <ZoomIn className="w-[19px] h-[19px]" strokeWidth={1.5} />
+        <DrawingToolIcon tool="zoom_in" className="w-[25px] h-[25px]" />
       </button>
 
       <div className="w-6 h-px bg-[#2E2E2E] my-1.5 shrink-0" />
@@ -213,7 +200,7 @@ export const LeftDrawingToolbar: React.FC = () => {
         aria-label={`Magnet Mode ${magnetMode}`}
         className={`relative ${toolBtn(magnetMode !== 'off')}`}
       >
-        <Magnet className="w-[19px] h-[19px]" strokeWidth={1.5} />
+        <TvUtilityIcon name="magnet" className="w-[25px] h-[25px]" />
         {magnetMode === 'strong' && (
           <span className="absolute bottom-1 right-1 text-[8px] font-semibold text-[#2962FF] leading-none">
             S
@@ -234,7 +221,7 @@ export const LeftDrawingToolbar: React.FC = () => {
         aria-label="Stay in Drawing Mode"
         className={toolBtn(stayInDrawingMode)}
       >
-        <Pencil className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        <TvUtilityIcon name="stay_draw" className="w-[25px] h-[25px]" />
       </button>
 
       {/* Lock All Drawings */}
@@ -245,11 +232,7 @@ export const LeftDrawingToolbar: React.FC = () => {
         aria-label="Lock All Drawings"
         className={toolBtn(lockAllDrawings)}
       >
-        {lockAllDrawings ? (
-          <Lock className="w-[18px] h-[18px]" strokeWidth={1.5} />
-        ) : (
-          <Unlock className="w-[18px] h-[18px]" strokeWidth={1.5} />
-        )}
+        <TvUtilityIcon name={lockAllDrawings ? 'lock' : 'unlock'} className="w-[25px] h-[25px]" />
       </button>
 
       {/* Visibility Menu */}
@@ -260,11 +243,7 @@ export const LeftDrawingToolbar: React.FC = () => {
         aria-label="Visibility Options"
         className={toolBtn(anyHidden || openFlyout === 'visibility')}
       >
-        {anyHidden ? (
-          <EyeOff className="w-[18px] h-[18px]" strokeWidth={1.5} />
-        ) : (
-          <Eye className="w-[18px] h-[18px]" strokeWidth={1.5} />
-        )}
+        <TvUtilityIcon name={anyHidden ? 'eye_off' : 'eye'} className="w-[25px] h-[25px]" />
       </button>
 
       {/* Sync Drawings */}
@@ -275,7 +254,7 @@ export const LeftDrawingToolbar: React.FC = () => {
         aria-label="Sync Drawings"
         className={toolBtn(syncDrawings)}
       >
-        <Link2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        <TvUtilityIcon name="sync" className="w-[25px] h-[25px]" />
       </button>
 
       {/* Trash Menu */}
@@ -290,7 +269,7 @@ export const LeftDrawingToolbar: React.FC = () => {
             : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
         }`}
       >
-        <Trash2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        <TvUtilityIcon name="trash" className="w-[25px] h-[25px]" />
       </button>
 
       {/* Favorites Floating Bar Toggle */}
@@ -336,7 +315,7 @@ export const LeftDrawingToolbar: React.FC = () => {
                         className="flex-1 text-left flex items-center justify-between gap-2 min-w-0 h-full"
                       >
                         <span className="flex items-center gap-2.5 min-w-0">
-                          <DrawingToolIcon tool={tool.id} className="w-[17px] h-[17px] shrink-0" />
+                          <DrawingToolIcon tool={tool.id} className="w-[22px] h-[22px] shrink-0" />
                           <span className="truncate">{tool.label}</span>
                         </span>
                         {tool.shortcut && (

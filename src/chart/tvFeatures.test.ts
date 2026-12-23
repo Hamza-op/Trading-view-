@@ -2,7 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTradingViewInterval } from './intervalParser';
 import { getSessionStatus } from './sessionClock';
-import { classifyPinchAxis, classifyTouchPanAxis, scalePriceRange } from './viewportHelpers';
+import {
+  classifyPinchAxis,
+  classifyTouchPanAxis,
+  mapTimeToXMonotonic,
+  scalePriceRange,
+  timeToLogicalIndex,
+  translatePointsPreservingSize,
+} from './viewportHelpers';
+import { createDrawingObject } from '../drawings/catalog';
+import { hitTestDrawing } from '../drawings/math';
+import {
+  computeExnessBracket,
+  computeOrderMarginUsd,
+  detectPendingOrderType,
+} from '../backtest/exnessOrderMath';
 import { DEFAULT_CHART_SETTINGS, useTradingStore } from '../store/useTradingStore';
 
 test('parseTradingViewInterval parses numeric minutes, hours, and daily/weekly/monthly shortcuts', () => {
@@ -283,4 +297,189 @@ test('vertical price scale math, pinch/pan axis classifiers, and setPaneAutoScal
   assert.equal(useTradingStore.getState().panes[0].autoScale, false);
   useTradingStore.getState().setPaneAutoScale(paneId, true);
   assert.equal(useTradingStore.getState().panes[0].autoScale, true);
+});
+
+test('moving drawings across weekend gaps preserves exact bar width & height and unselected clicks move instead of resizing', () => {
+  // Build 1H candles with a 48h weekend gap between index 3 and index 4
+  const tfSec = 3600;
+  const friStart = 1735916400; // Friday
+  const candles = [
+    { time: friStart + 0 * tfSec, open: 2600, high: 2605, low: 2595, close: 2602, volume: 10 },
+    { time: friStart + 1 * tfSec, open: 2602, high: 2608, low: 2599, close: 2606, volume: 10 },
+    { time: friStart + 2 * tfSec, open: 2606, high: 2610, low: 2601, close: 2604, volume: 10 },
+    { time: friStart + 3 * tfSec, open: 2604, high: 2609, low: 2600, close: 2607, volume: 10 },
+    // 48h weekend jump
+    { time: friStart + 51 * tfSec, open: 2610, high: 2615, low: 2605, close: 2612, volume: 10 },
+    { time: friStart + 52 * tfSec, open: 2612, high: 2618, low: 2608, close: 2616, volume: 10 },
+    { time: friStart + 53 * tfSec, open: 2616, high: 2620, low: 2611, close: 2614, volume: 10 },
+    { time: friStart + 54 * tfSec, open: 2614, high: 2619, low: 2610, close: 2617, volume: 10 },
+  ];
+
+  // Rectangle spanning bars 1..3 (width = 2 bars, height = 20 price units)
+  const origPoints = [
+    { time: candles[1].time, price: 2600 },
+    { time: candles[3].time, price: 2620 },
+  ];
+  const origLogicals = origPoints.map((p) => timeToLogicalIndex(p.time, candles, tfSec));
+
+  // Drag right by +2 bars directly across the 48-hour weekend gap (now spans bars 3..5)
+  const moved = translatePointsPreservingSize(origPoints, origLogicals, 2, 2610, 2625, candles, tfSec, false);
+  const movedLogicals = moved.map((p) => timeToLogicalIndex(p.time, candles, tfSec));
+  assert.equal(movedLogicals[1] - movedLogicals[0], 2);
+  assert.equal(moved[1].price - moved[0].price, 20);
+  assert.equal(moved[0].time, candles[3].time);
+  assert.equal(moved[1].time, candles[5].time);
+
+  // Clicking on an unselected small rectangle's corner moves it (anchorIndex === -1) instead of resizing
+  const rect = createDrawingObject('rectangle', 'OANDA:XAUUSD', origPoints, 1);
+  const mapper = {
+    width: 800,
+    height: 500,
+    plotWidth: 730,
+    plotHeight: 470,
+    symbol: 'OANDA:XAUUSD' as const,
+    invertJpyUsd: false,
+    candles,
+    timeToX: (t: number) => 100 + timeToLogicalIndex(t, candles, tfSec) * 20,
+    priceToY: (p: number) => 400 - (p - 2590) * 5,
+    xToTime: (x: number) => candles[0].time + Math.round(((x - 100) / 20) * tfSec),
+    yToPrice: (y: number) => 2590 + (400 - y) / 5,
+  };
+  const cornerX = mapper.timeToX(origPoints[0].time)!;
+  const cornerY = mapper.priceToY(origPoints[0].price)!;
+  const hitUnselected = hitTestDrawing(rect, { x: cornerX, y: cornerY }, mapper, 8, false);
+  assert.equal(hitUnselected.hit, true);
+  assert.equal(hitUnselected.anchorIndex, -1);
+
+  const hitSelected = hitTestDrawing(rect, { x: cornerX, y: cornerY }, mapper, 8, true);
+  assert.equal(hitSelected.hit, true);
+  assert.equal(hitSelected.anchorIndex, 0);
+});
+
+test('drawing style changes persist per tool for new drawings and MTF timeToX stays strictly monotonic', () => {
+  const st = useTradingStore.getState();
+  const rect = createDrawingObject('rectangle', 'OANDA:XAUUSD', [
+    { time: 1735916400, price: 2600 },
+    { time: 1735920000, price: 2620 },
+  ], 1);
+  st.addDrawing(rect);
+  st.updateDrawing(rect.id, {
+    style: { ...rect.style, strokeColor: '#F23645', fillColor: '#F23645', fillOpacity: 0.3, showMidline: true },
+  }, true);
+
+  const remembered = useTradingStore.getState().toolDefaultStyles.rectangle;
+  assert.equal(remembered?.strokeColor, '#F23645');
+  assert.equal(remembered?.fillColor, '#F23645');
+  assert.equal(remembered?.fillOpacity, 0.3);
+  assert.equal(remembered?.showMidline, true);
+
+  const nextRect = createDrawingObject(
+    'rectangle',
+    'OANDA:XAUUSD',
+    [
+      { time: 1735923600, price: 2610 },
+      { time: 1735927200, price: 2630 },
+    ],
+    2,
+    undefined,
+    remembered
+  );
+  assert.equal(nextRect.style.strokeColor, '#F23645');
+  assert.equal(nextRect.style.fillColor, '#F23645');
+  assert.equal(nextRect.style.fillOpacity, 0.3);
+  assert.equal(nextRect.style.showMidline, true);
+  useTradingStore.getState().deleteDrawing(rect.id);
+
+  // Cross-TF monotonic mapping: even if LWC timeScale has an offset (e.g. +500px),
+  // a 15m trendline viewed on 1H across a weekend gap NEVER reverses direction (x0 < x1)
+  const tfSec = 3600;
+  const t0 = 1735916400;
+  const h1Candles = [
+    { time: t0, open: 1, high: 2, low: 1, close: 2, volume: 1 },
+    { time: t0 + tfSec, open: 2, high: 3, low: 2, close: 3, volume: 1 },
+    { time: t0 + 50 * tfSec, open: 3, high: 4, low: 3, close: 4, volume: 1 }, // weekend gap
+  ];
+  const coordMap = new Map<number, number>([
+    [h1Candles[0].time, 500],
+    [h1Candles[1].time, 512],
+    [h1Candles[2].time, 524],
+  ]);
+  const lwcTimeToCoord = (t: number) => coordMap.get(t) ?? null;
+
+  const sampleTimes = [
+    t0 - 1800,           // before first bar
+    t0,                  // exact bar 0
+    t0 + 900,            // 15m sub-bar inside bar 0
+    t0 + 2700,           // 45m sub-bar inside bar 0
+    t0 + tfSec,          // exact bar 1
+    t0 + tfSec + 900,    // 15m sub-bar before weekend gap
+    t0 + tfSec + 2700,   // 45m sub-bar before weekend gap
+    t0 + 50 * tfSec,     // exact bar 2 after weekend
+    t0 + 50 * tfSec + 1800, // after last bar
+  ];
+  const xs = sampleTimes.map((t) => mapTimeToXMonotonic(t, h1Candles, tfSec, 12, lwcTimeToCoord));
+  for (let i = 1; i < xs.length; i++) {
+    assert.ok(xs[i - 1] != null && xs[i] != null, `x[${i}] should be non-null`);
+    assert.ok(xs[i]! > xs[i - 1]!, `expected x[${i}] (${xs[i]}) > x[${i - 1}] (${xs[i - 1]})`);
+  }
+});
+
+test('Exness order math: pending Limit/Stop detection, Price/Pips/USD/% brackets, validation & margin', () => {
+  // Pending order auto-detection
+  assert.equal(detectPendingOrderType('buy', 3640, 3650, 3650.25), 'limit');
+  assert.equal(detectPendingOrderType('buy', 3660, 3650, 3650.25), 'stop');
+  assert.equal(detectPendingOrderType('sell', 3660, 3650, 3650.25), 'limit');
+  assert.equal(detectPendingOrderType('sell', 3640, 3650, 3650.25), 'stop');
+
+  // XAUUSD: 1 lot = 100 oz, 1 pip = $0.10 => $10/pip per lot => at 0.1 lot, $1/pip
+  const tpUsd = computeExnessBracket({
+    kind: 'tp',
+    unit: 'usd',
+    value: 50,
+    side: 'buy',
+    entryPrice: 3650,
+    lots: 0.1,
+    balance: 10000,
+    pipValuePerLotUsd: 10,
+    symbol: 'OANDA:XAUUSD',
+  });
+  assert.equal(tpUsd.valid, true);
+  assert.equal(tpUsd.pips, 50);
+  assert.equal(tpUsd.price, 3655);
+  assert.equal(tpUsd.pct, 0.5);
+
+  // % of balance Stop Loss on Sell
+  const slPct = computeExnessBracket({
+    kind: 'sl',
+    unit: 'pct',
+    value: 1,
+    side: 'sell',
+    entryPrice: 3650,
+    lots: 0.1,
+    balance: 10000,
+    pipValuePerLotUsd: 10,
+    symbol: 'OANDA:XAUUSD',
+  });
+  assert.equal(slPct.valid, true);
+  assert.equal(slPct.usd, 100);
+  assert.equal(slPct.pips, 100);
+  assert.equal(slPct.price, 3660);
+
+  // Wrong-side validation: Buy SL above entry must be flagged invalid
+  const invalidSl = computeExnessBracket({
+    kind: 'sl',
+    unit: 'price',
+    value: 3665,
+    side: 'buy',
+    entryPrice: 3650,
+    lots: 0.1,
+    balance: 10000,
+    pipValuePerLotUsd: 10,
+    symbol: 'OANDA:XAUUSD',
+  });
+  assert.equal(invalidSl.valid, false);
+  assert.ok(invalidSl.error?.includes('below entry'));
+
+  // Margin at 1:500 for 0.1 lot XAUUSD @ 3650 = (0.1 * 100 * 3650) / 500 = $73.00
+  assert.equal(computeOrderMarginUsd('OANDA:XAUUSD', 0.1, 3650, 500), 73);
 });

@@ -12,6 +12,7 @@ import {
   DatasetCatalogItem,
   DatasetInfo,
   DrawingObject,
+  DrawingStyle,
   DrawingTemplate,
   DrawingToolId,
   GitHubSyncConfig,
@@ -378,6 +379,8 @@ export interface TradingState {
   selectedDrawingIds: string[];
   editingDrawingSettingsId: string | null;
   drawingTemplates: DrawingTemplate[];
+  toolDefaultStyles: Partial<Record<DrawingToolId, Partial<DrawingStyle>>>;
+  toolDefaultVisibility: Partial<Record<DrawingToolId, Timeframe[]>>;
   undoStack: DrawingObject[][];
   redoStack: DrawingObject[][];
 
@@ -541,6 +544,11 @@ export interface TradingState {
   redo: () => void;
   saveDrawingTemplate: (name: string, style: DrawingObject['style'], tool?: DrawingToolId) => void;
   deleteDrawingTemplate: (id: string) => void;
+  setToolDefaults: (
+    tool: DrawingToolId,
+    style: Partial<DrawingStyle> | undefined,
+    visibleTimeframes?: Timeframe[]
+  ) => void;
 
   // Bar Replay (Forward-only — no step backward!)
   toggleReplayMode: () => void;
@@ -827,6 +835,8 @@ function buildUserProfileSnapshot(
     activeSessionId: state.activeSessionId,
     drawings: state.drawings,
     drawingTemplates: state.drawingTemplates,
+    toolDefaultStyles: state.toolDefaultStyles,
+    toolDefaultVisibility: state.toolDefaultVisibility,
     alerts: state.alerts.slice(0, 100),
 
     replayActive: Boolean(state.replayActive),
@@ -940,6 +950,8 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
     activeSessionId: sessionId,
     drawings: (profile.drawings ?? []).map((d) => (d.sessionId ? d : { ...d, sessionId })),
     drawingTemplates: mergedTemplates,
+    toolDefaultStyles: profile.toolDefaultStyles ?? {},
+    toolDefaultVisibility: profile.toolDefaultVisibility ?? {},
     selectedDrawingId: null,
     selectedDrawingIds: [],
     editingDrawingSettingsId: null,
@@ -1088,6 +1100,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   selectedDrawingIds: [],
   editingDrawingSettingsId: null,
   drawingTemplates: INITIAL_MERGED_TEMPLATES,
+  toolDefaultStyles:
+    INITIAL_BOOT_PROFILE?.toolDefaultStyles ?? INITIAL_LOCAL_BACKUP?.toolDefaultStyles ?? {},
+  toolDefaultVisibility:
+    INITIAL_BOOT_PROFILE?.toolDefaultVisibility ?? INITIAL_LOCAL_BACKUP?.toolDefaultVisibility ?? {},
   undoStack: [],
   redoStack: [],
 
@@ -2046,9 +2062,39 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const undoStack = recordHistory
         ? [...state.undoStack.slice(-39), state.drawings]
         : state.undoStack;
-      const drawings = state.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d));
+      let nextToolDefaults = state.toolDefaultStyles;
+      let nextToolVisibility = state.toolDefaultVisibility;
+      const drawings = state.drawings.map((d) => {
+        if (d.id !== id) return d;
+        const updated = { ...d, ...patch };
+        if (patch.style) {
+          const clonedStyle: DrawingStyle = {
+            ...updated.style,
+            ...(updated.style.fibLevels
+              ? { fibLevels: updated.style.fibLevels.map((l) => ({ ...l })) }
+              : {}),
+          };
+          nextToolDefaults = {
+            ...nextToolDefaults,
+            [d.tool]: clonedStyle,
+          };
+        }
+        if (patch.visibleTimeframes && patch.visibleTimeframes.length > 0) {
+          nextToolVisibility = {
+            ...nextToolVisibility,
+            [d.tool]: [...patch.visibleTimeframes],
+          };
+        }
+        return updated;
+      });
       void persistence.saveDrawings(drawings);
-      return { drawings, undoStack, redoStack: recordHistory ? [] : state.redoStack };
+      return {
+        drawings,
+        toolDefaultStyles: nextToolDefaults,
+        toolDefaultVisibility: nextToolVisibility,
+        undoStack,
+        redoStack: recordHistory ? [] : state.redoStack,
+      };
     }),
 
   updateDrawings: (ids, updater, recordHistory = false) =>
@@ -2058,13 +2104,40 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const undoStack = recordHistory
         ? [...state.undoStack.slice(-39), state.drawings]
         : state.undoStack;
+      let nextToolDefaults = state.toolDefaultStyles;
+      let nextToolVisibility = state.toolDefaultVisibility;
       const drawings = state.drawings.map((d) => {
         if (!idSet.has(d.id)) return d;
         const patch = typeof updater === 'function' ? updater(d) : updater;
-        return { ...d, ...patch };
+        const updated = { ...d, ...patch };
+        if (patch.style) {
+          const clonedStyle: DrawingStyle = {
+            ...updated.style,
+            ...(updated.style.fibLevels
+              ? { fibLevels: updated.style.fibLevels.map((l) => ({ ...l })) }
+              : {}),
+          };
+          nextToolDefaults = {
+            ...nextToolDefaults,
+            [d.tool]: clonedStyle,
+          };
+        }
+        if (patch.visibleTimeframes && patch.visibleTimeframes.length > 0) {
+          nextToolVisibility = {
+            ...nextToolVisibility,
+            [d.tool]: [...patch.visibleTimeframes],
+          };
+        }
+        return updated;
       });
       void persistence.saveDrawings(drawings);
-      return { drawings, undoStack, redoStack: recordHistory ? [] : state.redoStack };
+      return {
+        drawings,
+        toolDefaultStyles: nextToolDefaults,
+        toolDefaultVisibility: nextToolVisibility,
+        undoStack,
+        redoStack: recordHistory ? [] : state.redoStack,
+      };
     }),
 
   pushDrawingUndoSnapshot: (snapshot) =>
@@ -2279,6 +2352,28 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const drawingTemplates = state.drawingTemplates.filter((t) => t.id !== id);
       void persistence.saveTemplates(drawingTemplates);
       return { drawingTemplates };
+    }),
+
+  setToolDefaults: (tool, style, visibleTimeframes) =>
+    set((state) => {
+      const nextStyles = { ...state.toolDefaultStyles };
+      if (style) {
+        nextStyles[tool] = {
+          ...style,
+          ...(style.fibLevels ? { fibLevels: style.fibLevels.map((l) => ({ ...l })) } : {}),
+        };
+      } else {
+        delete nextStyles[tool];
+      }
+      const nextVis = { ...state.toolDefaultVisibility };
+      if (visibleTimeframes !== undefined) {
+        if (visibleTimeframes.length > 0) nextVis[tool] = [...visibleTimeframes];
+        else delete nextVis[tool];
+      }
+      return {
+        toolDefaultStyles: nextStyles,
+        toolDefaultVisibility: nextVis,
+      };
     }),
 
   // --- BAR REPLAY ENGINE (FORWARD-ONLY, REAL SQLITE 1M EXECUTION) ---
@@ -4175,6 +4270,8 @@ if (typeof window !== 'undefined') {
       activeSessionId: state.activeSessionId,
       drawings: state.drawings,
       drawingTemplates: state.drawingTemplates,
+      toolDefaultStyles: state.toolDefaultStyles,
+      toolDefaultVisibility: state.toolDefaultVisibility,
       startingBalance: state.startingBalance,
       balance: state.balance,
       positions: cleaned.positions,
@@ -4227,6 +4324,8 @@ if (typeof window !== 'undefined') {
       prev.activeSessionId !== state.activeSessionId ||
       prev.drawings !== state.drawings ||
       prev.drawingTemplates !== state.drawingTemplates ||
+      prev.toolDefaultStyles !== state.toolDefaultStyles ||
+      prev.toolDefaultVisibility !== state.toolDefaultVisibility ||
       prev.startingBalance !== state.startingBalance ||
       prev.balance !== state.balance ||
       prev.positions !== state.positions ||
@@ -4261,6 +4360,8 @@ if (typeof window !== 'undefined') {
           activeSessionId: latest.activeSessionId,
           drawings: latest.drawings,
           drawingTemplates: latest.drawingTemplates,
+          toolDefaultStyles: latest.toolDefaultStyles,
+          toolDefaultVisibility: latest.toolDefaultVisibility,
           startingBalance: latest.startingBalance,
           balance: latest.balance,
           positions: cleaned.positions,

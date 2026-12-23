@@ -628,6 +628,8 @@ export interface UserProfileData {
   activeSessionId: string;
   drawings: DrawingObject[];
   drawingTemplates: DrawingTemplate[];
+  toolDefaultStyles?: Partial<Record<DrawingToolId, Partial<DrawingStyle>>>;
+  toolDefaultVisibility?: Partial<Record<DrawingToolId, Timeframe[]>>;
   alerts: PriceAlert[];
 
   replayActive: boolean;

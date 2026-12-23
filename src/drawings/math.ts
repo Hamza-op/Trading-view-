@@ -444,7 +444,8 @@ export function hitTestDrawing(
   drawing: DrawingObject,
   pos: ScreenPoint,
   mapper: CanvasMapper,
-  tolerancePx = 8
+  tolerancePx = 8,
+  allowAnchors = true
 ): HitTestResult {
   const anchors = getDrawingAnchors(drawing, mapper);
   if (anchors.length === 0) return { hit: false, anchorIndex: -1, cursor: 'default' };
@@ -454,10 +455,25 @@ export function hitTestDrawing(
   const anchorTol = tolerancePx + 2;
   const borderTol = Math.max(6, Math.round(tolerancePx * 0.75));
 
-  // 1. Check anchor handles first (slightly generous radius for effortless TradingView grabbing)
-  for (let i = 0; i < anchors.length; i++) {
-    if (Math.hypot(pos.x - anchors[i].x, pos.y - anchors[i].y) <= anchorTol) {
-      return { hit: true, anchorIndex: i, cursor: getAnchorCursor(drawing, i) };
+  // 1. Check anchor handles ONLY when the drawing is already selected (allowAnchors=true),
+  //    so clicking/dragging an unselected drawing always moves it cleanly without accidental resizing!
+  if (allowAnchors) {
+    let effAnchorTol = anchorTol;
+    let skipRectMidpoints = false;
+    if (drawing.tool === 'rectangle' && anchors.length >= 2) {
+      const rw = Math.abs(anchors[1].x - anchors[0].x);
+      const rh = Math.abs(anchors[1].y - anchors[0].y);
+      const minDim = Math.min(rw, rh);
+      if (minDim < 36) {
+        skipRectMidpoints = true;
+        effAnchorTol = Math.max(5, Math.min(anchorTol, minDim * 0.28));
+      }
+    }
+    for (let i = 0; i < anchors.length; i++) {
+      if (skipRectMidpoints && i >= 4) continue;
+      if (Math.hypot(pos.x - anchors[i].x, pos.y - anchors[i].y) <= effAnchorTol) {
+        return { hit: true, anchorIndex: i, cursor: getAnchorCursor(drawing, i) };
+      }
     }
   }
 
@@ -494,16 +510,18 @@ export function hitTestDrawing(
     const minY = Math.min(yEntry, yStop, yTarget);
     const maxY = Math.max(yEntry, yStop, yTarget);
 
-    if (pos.x >= minX - 4 && pos.x <= maxX + 4) {
-      if (Math.abs(pos.y - yStop) <= borderTol) {
-        return { hit: true, anchorIndex: 2, cursor: 'ns-resize' };
+    if (allowAnchors) {
+      if (pos.x >= minX - 4 && pos.x <= maxX + 4) {
+        if (Math.abs(pos.y - yStop) <= borderTol) {
+          return { hit: true, anchorIndex: 2, cursor: 'ns-resize' };
+        }
+        if (Math.abs(pos.y - yTarget) <= borderTol) {
+          return { hit: true, anchorIndex: 3, cursor: 'ns-resize' };
+        }
       }
-      if (Math.abs(pos.y - yTarget) <= borderTol) {
-        return { hit: true, anchorIndex: 3, cursor: 'ns-resize' };
+      if (pos.y >= minY - 4 && pos.y <= maxY + 4 && Math.abs(pos.x - maxX) <= 6) {
+        return { hit: true, anchorIndex: 1, cursor: 'ew-resize' };
       }
-    }
-    if (pos.y >= minY - 4 && pos.y <= maxY + 4 && Math.abs(pos.x - maxX) <= 6) {
-      return { hit: true, anchorIndex: 1, cursor: 'ew-resize' };
     }
     if (pos.x >= minX - 4 && pos.x <= maxX + 4 && pos.y >= minY - 4 && pos.y <= maxY + 4) {
       return { hit: true, anchorIndex: -1, cursor: 'grab' };
