@@ -473,6 +473,7 @@ export interface TradingState {
   setPaneTimeframe: (paneId: string, tf: Timeframe) => void;
   setPaneChartType: (paneId: string, ct: ChartType) => void;
   setPanePriceScaleMode: (paneId: string, mode: PriceScaleModeType) => void;
+  setPaneAutoScale: (paneId: string, autoScale: boolean) => void;
   togglePaneAutoScale: (paneId: string) => void;
   togglePaneInvertJpyUsd: (paneId: string) => void;
   togglePaneInvertScale: (paneId: string) => void;
@@ -1803,6 +1804,15 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set((state) => ({
       panes: state.panes.map((p) => (p.id === paneId ? { ...p, priceScaleMode } : p)),
     })),
+
+  setPaneAutoScale: (paneId, autoScale) =>
+    set((state) => {
+      const target = state.panes.find((p) => p.id === paneId);
+      if (!target || target.autoScale === autoScale) return state;
+      return {
+        panes: state.panes.map((p) => (p.id === paneId ? { ...p, autoScale } : p)),
+      };
+    }),
 
   togglePaneAutoScale: (paneId) =>
     set((state) => ({

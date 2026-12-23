@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTradingViewInterval } from './intervalParser';
 import { getSessionStatus } from './sessionClock';
+import { classifyPinchAxis, classifyTouchPanAxis, scalePriceRange } from './viewportHelpers';
 import { DEFAULT_CHART_SETTINGS, useTradingStore } from '../store/useTradingStore';
 
 test('parseTradingViewInterval parses numeric minutes, hours, and daily/weekly/monthly shortcuts', () => {
@@ -245,4 +246,41 @@ test('TradingView shortcuts store actions: copy/paste, select all, nudge, lock, 
 
   // Clean up test drawings
   useTradingStore.getState().deleteDrawings([drwId, ...pastedIds]);
+});
+
+test('vertical price scale math, pinch/pan axis classifiers, and setPaneAutoScale sync', () => {
+  // Zoom in (factor < 1) narrows range symmetrically around midpoint -> taller candles
+  const zoomedIn = scalePriceRange({ from: 2000, to: 2100 }, 0.5);
+  assert.ok(zoomedIn);
+  assert.equal(zoomedIn.from, 2025);
+  assert.equal(zoomedIn.to, 2075);
+
+  // Zoom out (factor > 1) widens range symmetrically around midpoint -> shorter candles
+  const zoomedOut = scalePriceRange({ from: 2000, to: 2100 }, 2);
+  assert.ok(zoomedOut);
+  assert.equal(zoomedOut.from, 1950);
+  assert.equal(zoomedOut.to, 2150);
+
+  // Invalid inputs return null safely
+  assert.equal(scalePriceRange({ from: 100, to: 100 }, 0.5), null);
+  assert.equal(scalePriceRange({ from: 100, to: 200 }, 0), null);
+
+  // Vertical 2-finger pinch vs horizontal 2-finger pinch
+  assert.equal(classifyPinchAxis(20, 120, 22, 160), 'vertical');
+  assert.equal(classifyPinchAxis(120, 20, 160, 22), 'horizontal');
+  assert.equal(classifyPinchAxis(60, 60, 62, 62), null);
+  assert.equal(classifyPinchAxis(60, 60, 62, 90), 'vertical');
+  assert.equal(classifyPinchAxis(60, 60, 90, 62), 'horizontal');
+
+  // Single-finger touch pan axis lock prevents horizontal swipes from drifting vertically
+  assert.equal(classifyTouchPanAxis(2, 2), null);
+  assert.equal(classifyTouchPanAxis(30, 12), 'horizontal');
+  assert.equal(classifyTouchPanAxis(8, 30), 'vertical');
+
+  // Store setPaneAutoScale updates target pane cleanly
+  const paneId = useTradingStore.getState().panes[0].id;
+  useTradingStore.getState().setPaneAutoScale(paneId, false);
+  assert.equal(useTradingStore.getState().panes[0].autoScale, false);
+  useTradingStore.getState().setPaneAutoScale(paneId, true);
+  assert.equal(useTradingStore.getState().panes[0].autoScale, true);
 });

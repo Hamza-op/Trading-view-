@@ -108,7 +108,13 @@ import {
 import { renderChartOverlay } from '../drawings/renderer';
 import { getPositionUnrealized } from '../backtest/broker';
 import { useTradingStore } from '../store/useTradingStore';
-import { findCandleIndexByTime, findNearestCandleIndexByTime } from './viewportHelpers';
+import {
+  classifyPinchAxis,
+  classifyTouchPanAxis,
+  findCandleIndexByTime,
+  findNearestCandleIndexByTime,
+  scalePriceRange,
+} from './viewportHelpers';
 import { ChartBottomStrip } from './ChartBottomStrip';
 import { getSessionStatus } from './sessionClock';
 
@@ -336,6 +342,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const setEditingDrawingSettingsId = useTradingStore((s) => s.setEditingDrawingSettingsId);
   const startReplayAtTimestamp = useTradingStore((s) => s.startReplayAtTimestamp);
   const setPanePriceScaleMode = useTradingStore((s) => s.setPanePriceScaleMode);
+  const setPaneAutoScale = useTradingStore((s) => s.setPaneAutoScale);
   const togglePaneAutoScale = useTradingStore((s) => s.togglePaneAutoScale);
   const modifyPositionLevels = useTradingStore((s) => s.modifyPositionLevels);
   const modifyPendingOrder = useTradingStore((s) => s.modifyPendingOrder);
@@ -1247,8 +1254,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         pinch: true,
       },
       kineticScroll: {
-        touch: true,
-        mouse: true,
+        touch: false,
+        mouse: false,
       },
     });
 
@@ -1419,6 +1426,85 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       zoomAnimRafRef.current = requestAnimationFrame(stepZoom);
     };
 
+    const getPaneLayoutMetrics = () => {
+      const rect = hostRectCacheRef.current ?? host.getBoundingClientRect();
+      hostRectCacheRef.current = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+      let rightAxisW = lastAxisWidthRef.current;
+      if (!(rightAxisW > 20)) {
+        try {
+          rightAxisW = chart.priceScale('right').width();
+          if (rightAxisW > 20) lastAxisWidthRef.current = Math.round(rightAxisW);
+        } catch {
+          rightAxisW = 68;
+        }
+      }
+      let timeAxisH = 28;
+      try {
+        const th = chart.timeScale().height();
+        if (th > 10) timeAxisH = th;
+      } catch {
+        timeAxisH = 28;
+      }
+      const plotW = Math.max(40, rect.width - Math.max(40, rightAxisW));
+      const totalPlotH = Math.max(40, rect.height - timeAxisH);
+      let pane0H = totalPlotH;
+      try {
+        const p0 = chart.paneSize(0);
+        if (p0 && p0.height > 20) {
+          pane0H = Math.min(totalPlotH, p0.height);
+        }
+      } catch {
+        pane0H = totalPlotH;
+      }
+      return { rect, rightAxisW, timeAxisH, plotW, totalPlotH, pane0H };
+    };
+
+    const syncStoreAutoScale = (nextAuto: boolean) => {
+      const st = useTradingStore.getState();
+      const curPane = st.panes.find((p) => p.id === pane.id);
+      if (curPane && curPane.autoScale !== nextAuto) {
+        st.setPaneAutoScale(pane.id, nextAuto);
+      }
+    };
+
+    const zoomPriceScaleByFactor = (
+      factor: number,
+      baseRange?: { from: number; to: number } | null
+    ): boolean => {
+      const ps = chart.priceScale('right');
+      const opts = ps.options();
+      if (opts.mode !== PriceScaleMode.Normal) {
+        return false;
+      }
+      const curRange = baseRange ?? ps.getVisibleRange();
+      if (!curRange) return false;
+      const next = scalePriceRange(curRange, factor);
+      if (!next) return false;
+      ps.setVisibleRange(next);
+      ps.applyOptions({ autoScale: false });
+      syncStoreAutoScale(false);
+      redrawOverlay();
+      lastViewportSigRef.current = getViewportTransformSig();
+      if (hasPositionOverlaysRef.current) {
+        setOverlayVersion((v) => v + 1);
+      }
+      startLiveOverlaySyncRef.current(180);
+      return true;
+    };
+
+    const resetPriceScaleAuto = () => {
+      const ps = chart.priceScale('right');
+      ps.setAutoScale(true);
+      ps.applyOptions({ autoScale: true });
+      syncStoreAutoScale(true);
+      redrawOverlay();
+      lastViewportSigRef.current = getViewportTransformSig();
+      if (hasPositionOverlaysRef.current) {
+        setOverlayVersion((v) => v + 1);
+      }
+      startLiveOverlaySyncRef.current(260);
+    };
+
     const onWheel = (e: WheelEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-chart-popover="true"]')) return;
@@ -1442,56 +1528,41 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
 
       if (liveRange && Math.abs(rawDeltaY) > 0 && Math.abs(rawDeltaY) >= Math.abs(rawDeltaX)) {
-        const rect = hostRectCacheRef.current ?? host.getBoundingClientRect();
-        hostRectCacheRef.current = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+        const { rect, plotW, totalPlotH, pane0H } = getPaneLayoutMetrics();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
 
-        let rightAxisW = lastAxisWidthRef.current;
-        if (!(rightAxisW > 20)) {
-          try {
-            rightAxisW = chart.priceScale('right').width();
-            if (rightAxisW > 20) lastAxisWidthRef.current = Math.round(rightAxisW);
-          } catch {
-            rightAxisW = 68;
-          }
-        }
-        let timeAxisH = 28;
-        try {
-          const th = ts.height();
-          if (th > 10) timeAxisH = th;
-        } catch {
-          timeAxisH = 28;
-        }
-
-        const plotW = Math.max(40, rect.width - Math.max(40, rightAxisW));
-        const totalPlotH = Math.max(40, rect.height - timeAxisH);
         const isOverTimeAxis = y >= totalPlotH && x >= 0 && x < plotW;
-        const isOverRightPriceScale = x >= plotW - 2 && x <= rect.width + 2 && y >= 0 && y < totalPlotH;
-        const isOverPlot = x >= 0 && x < plotW && y >= 0 && y < totalPlotH;
+        const isOverRightPriceScale = x >= plotW - 4 && x <= rect.width + 2 && y >= 0 && y < totalPlotH;
+        const isOverPlot = x >= 0 && x < plotW - 4 && y >= 0 && y < totalPlotH;
 
         if (isOverRightPriceScale || isOverPlot || isOverTimeAxis) {
           e.preventDefault();
           e.stopPropagation();
+          const clampedDelta = Math.sign(rawDeltaY) * Math.min(Math.abs(rawDeltaY), 160);
+
+          if (isOverRightPriceScale) {
+            // Wheel over the vertical right price scale zooms PRICE vertically (wheel up = taller candles, wheel down = shorter)
+            if (y < pane0H) {
+              const priceFactor = Math.pow(1.0022, clampedDelta);
+              zoomPriceScaleByFactor(priceFactor);
+            }
+            return;
+          }
+
           const base = zoomTargetRef.current ?? liveRange;
           const curSpan = base.to - base.from;
-          const clampedDelta = Math.sign(rawDeltaY) * Math.min(Math.abs(rawDeltaY), 160);
           const zoomFactor = Math.pow(1.0018, clampedDelta);
           const nextSpan = Math.max(5, Math.min(4000, curSpan * zoomFactor));
           const isTrackpad = Math.abs(rawDeltaY) < 30;
-
-          if (isOverRightPriceScale) {
-            animateZoomTo(base.to - nextSpan, base.to, isTrackpad);
-          } else {
-            const clampedX = Math.max(0, Math.min(plotW, x));
-            const anchor = ts.coordinateToLogical(clampedX) ?? (base.from + base.to) / 2;
-            const ratio = curSpan > 0 ? nextSpan / curSpan : 1;
-            animateZoomTo(
-              anchor - (anchor - base.from) * ratio,
-              anchor + (base.to - anchor) * ratio,
-              isTrackpad
-            );
-          }
+          const clampedX = Math.max(0, Math.min(plotW, x));
+          const anchor = ts.coordinateToLogical(clampedX) ?? (base.from + base.to) / 2;
+          const ratio = curSpan > 0 ? nextSpan / curSpan : 1;
+          animateZoomTo(
+            anchor - (anchor - base.from) * ratio,
+            anchor + (base.to - anchor) * ratio,
+            isTrackpad
+          );
           return;
         }
       }
@@ -1500,7 +1571,373 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     };
     wheelTarget.addEventListener('wheel', onWheel, { passive: false, capture: true });
 
-    // Real-time 60fps overlay sync during price-axis drags, time-axis drags, pinch zoom, double-click resets & kinetic glide
+    // Unified PC-first + Mobile Vertical Price-Axis Drag, Double-Click Reset, Anti-Drift Pan, & 2-Finger Pinch (Vertical + Horizontal)
+    let priceAxisDrag: {
+      pointerId: number;
+      startY: number;
+      startRange: { from: number; to: number };
+      moved: boolean;
+    } | null = null;
+    let lastAxisTapTime = 0;
+    let lastAxisTapY = 0;
+
+    let mousePanGuard: {
+      active: boolean;
+      startX: number;
+      startY: number;
+      unlockedVertical: boolean;
+      lockedPriceRange: { from: number; to: number };
+    } | null = null;
+
+    let pinchState: {
+      active: boolean;
+      axis: 'vertical' | 'horizontal' | null;
+      initDx: number;
+      initDy: number;
+      initTimeRange: { from: number; to: number } | null;
+      initPriceRange: { from: number; to: number } | null;
+      anchorLogical: number | null;
+      canScalePrice: boolean;
+    } = {
+      active: false,
+      axis: null,
+      initDx: 0,
+      initDy: 0,
+      initTimeRange: null,
+      initPriceRange: null,
+      anchorLogical: null,
+      canScalePrice: true,
+    };
+    let pinchCooldown = false;
+
+    let touchPanLock: {
+      active: boolean;
+      touchId: number;
+      startX: number;
+      startY: number;
+      axis: 'horizontal' | 'vertical' | null;
+      lockedPriceRange: { from: number; to: number } | null;
+    } = {
+      active: false,
+      touchId: -1,
+      startX: 0,
+      startY: 0,
+      axis: null,
+      lockedPriceRange: null,
+    };
+
+    const endPriceAxisDrag = () => {
+      if (!priceAxisDrag) return;
+      priceAxisDrag = null;
+      document.body.style.cursor = '';
+      window.removeEventListener('pointermove', onPriceAxisPointerMove);
+      window.removeEventListener('pointerup', onPriceAxisPointerUp);
+      window.removeEventListener('pointercancel', onPriceAxisPointerUp);
+      startLiveOverlaySyncRef.current(260);
+    };
+
+    const onPriceAxisPointerMove = (ev: PointerEvent) => {
+      if (!priceAxisDrag || ev.pointerId !== priceAxisDrag.pointerId) return;
+      const dy = ev.clientY - priceAxisDrag.startY;
+      if (Math.abs(dy) >= 2) {
+        priceAxisDrag.moved = true;
+        // Exponential TradingView-style vertical drag: drag UP -> taller candles, drag DOWN -> shorter candles
+        const factor = Math.exp(dy * 0.0065);
+        zoomPriceScaleByFactor(factor, priceAxisDrag.startRange);
+      }
+    };
+
+    const onPriceAxisPointerUp = (ev: PointerEvent) => {
+      if (!priceAxisDrag || ev.pointerId !== priceAxisDrag.pointerId) return;
+      endPriceAxisDrag();
+    };
+
+    const onViewportPointerDownPriceAxis = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'touch' && !e.isPrimary) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, a, [data-chart-popover="true"]')) return;
+
+      const { rect, plotW, pane0H } = getPaneLayoutMetrics();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const isOverMainPriceAxis = x >= plotW - 4 && x <= rect.width + 2 && y >= 0 && y < pane0H;
+
+      if (isOverMainPriceAxis) {
+        cancelZoomAnim();
+        const ps = chart.priceScale('right');
+        const mode = ps.options().mode;
+
+        // Double-click / double-tap on right price scale resets auto-scale cleanly
+        const now = performance.now();
+        if (now - lastAxisTapTime < 340 && Math.abs(y - lastAxisTapY) < 24) {
+          lastAxisTapTime = 0;
+          e.preventDefault();
+          e.stopPropagation();
+          resetPriceScaleAuto();
+          return;
+        }
+        lastAxisTapTime = now;
+        lastAxisTapY = y;
+
+        if (mode === PriceScaleMode.Normal) {
+          const startRange = ps.getVisibleRange();
+          if (startRange) {
+            e.preventDefault();
+            e.stopPropagation();
+            setActivePaneId(pane.id);
+            setContextMenu(null);
+            setAxisMenu(null);
+            setQuickQtyOpen(false);
+            priceAxisDrag = {
+              pointerId: e.pointerId,
+              startY: e.clientY,
+              startRange,
+              moved: false,
+            };
+            document.body.style.cursor = 'ns-resize';
+            window.addEventListener('pointermove', onPriceAxisPointerMove);
+            window.addEventListener('pointerup', onPriceAxisPointerUp);
+            window.addEventListener('pointercancel', onPriceAxisPointerUp);
+          }
+        }
+        return;
+      }
+
+      // PC mouse horizontal pan anti-drift guard when autoScale is manually off
+      if (e.pointerType === 'mouse' && x >= 0 && x < plotW - 4 && y >= 0 && y < pane0H) {
+        const ps = chart.priceScale('right');
+        const opts = ps.options();
+        if (!opts.autoScale && opts.mode === PriceScaleMode.Normal) {
+          const lockedRange = ps.getVisibleRange();
+          if (lockedRange) {
+            mousePanGuard = {
+              active: true,
+              startX: e.clientX,
+              startY: e.clientY,
+              unlockedVertical: false,
+              lockedPriceRange: lockedRange,
+            };
+          }
+        }
+      }
+    };
+
+    const onViewportMouseDownBlock = (e: MouseEvent) => {
+      if (priceAxisDrag) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    const onWinMouseMoveGuard = (e: MouseEvent) => {
+      if (!mousePanGuard?.active) return;
+      if ((e.buttons & 1) === 0) {
+        mousePanGuard = null;
+        return;
+      }
+      if (!mousePanGuard.unlockedVertical) {
+        const absDx = Math.abs(e.clientX - mousePanGuard.startX);
+        const absDy = Math.abs(e.clientY - mousePanGuard.startY);
+        // Keep vertical scale steady during horizontal mouse pans; unlock full 2D pan on deliberate vertical drag
+        if (absDy >= 14 && absDy > absDx * 0.6) {
+          mousePanGuard.unlockedVertical = true;
+        } else {
+          const ps = chart.priceScale('right');
+          ps.setVisibleRange(mousePanGuard.lockedPriceRange);
+          ps.applyOptions({ autoScale: false });
+        }
+      }
+    };
+
+    const onWinMouseUpGuard = () => {
+      mousePanGuard = null;
+      // Sync Zustand autoScale if user used LWC's native price-axis drag (e.g. in Log mode)
+      const ps = chart.priceScale('right');
+      syncStoreAutoScale(Boolean(ps.options().autoScale));
+    };
+
+    const onViewportTouchStart = (e: TouchEvent) => {
+      if (priceAxisDrag) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, a, [data-chart-popover="true"]')) return;
+
+      const { rect, plotW, pane0H } = getPaneLayoutMetrics();
+
+      if (e.touches.length === 2) {
+        cancelZoomAnim();
+        touchPanLock.active = false;
+        pinchCooldown = false;
+        if (dragStateRef.current) {
+          dragStateRef.current = null;
+          isCursorDraggingRef.current = false;
+        }
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const initDx = Math.abs(t1.clientX - t0.clientX);
+        const initDy = Math.abs(t1.clientY - t0.clientY);
+        const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const ts = chart.timeScale();
+        const ps = chart.priceScale('right');
+        const canScalePrice = ps.options().mode === PriceScaleMode.Normal;
+        pinchState = {
+          active: true,
+          axis: null,
+          initDx,
+          initDy,
+          initTimeRange: ts.getVisibleLogicalRange(),
+          initPriceRange: canScalePrice ? ps.getVisibleRange() : null,
+          anchorLogical: ts.coordinateToLogical(Math.max(0, Math.min(plotW, midX))),
+          canScalePrice,
+        };
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      if (e.touches.length === 1 && !pinchState.active && !pinchCooldown) {
+        const t = e.touches[0];
+        const x = t.clientX - rect.left;
+        const y = t.clientY - rect.top;
+        if (x >= 0 && x < plotW - 4 && y >= 0 && y < pane0H) {
+          const ps = chart.priceScale('right');
+          const opts = ps.options();
+          if (!opts.autoScale && opts.mode === PriceScaleMode.Normal) {
+            touchPanLock = {
+              active: true,
+              touchId: t.identifier,
+              startX: t.clientX,
+              startY: t.clientY,
+              axis: null,
+              lockedPriceRange: ps.getVisibleRange(),
+            };
+          }
+        }
+      }
+    };
+
+    const onViewportTouchMove = (e: TouchEvent) => {
+      if (priceAxisDrag) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (pinchCooldown && !pinchState.active) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (pinchState.active) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.touches.length < 2) return;
+
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const curDx = Math.abs(t1.clientX - t0.clientX);
+        const curDy = Math.abs(t1.clientY - t0.clientY);
+
+        if (pinchState.axis === null) {
+          const classified = classifyPinchAxis(pinchState.initDx, pinchState.initDy, curDx, curDy);
+          if (classified === 'vertical' && !pinchState.canScalePrice) {
+            pinchState.axis = 'horizontal';
+          } else if (classified != null) {
+            pinchState.axis = classified;
+          }
+        }
+
+        if (pinchState.axis === 'vertical' && pinchState.initPriceRange) {
+          const baseY = Math.max(40, pinchState.initDy);
+          const curY = Math.max(12, curDy);
+          const factor = baseY / curY;
+          zoomPriceScaleByFactor(factor, pinchState.initPriceRange);
+        } else if (pinchState.axis === 'horizontal' && pinchState.initTimeRange) {
+          const baseX = Math.max(40, pinchState.initDx);
+          const curX = Math.max(12, curDx);
+          const ratio = baseX / curX;
+          const initSpan = pinchState.initTimeRange.to - pinchState.initTimeRange.from;
+          const nextSpan = Math.max(5, Math.min(4000, initSpan * ratio));
+          const effRatio = initSpan > 0 ? nextSpan / initSpan : 1;
+          const anchor =
+            pinchState.anchorLogical ??
+            (pinchState.initTimeRange.from + pinchState.initTimeRange.to) / 2;
+          chart.timeScale().setVisibleLogicalRange({
+            from: anchor - (anchor - pinchState.initTimeRange.from) * effRatio,
+            to: anchor + (pinchState.initTimeRange.to - anchor) * effRatio,
+          });
+          redrawOverlay();
+          lastViewportSigRef.current = getViewportTransformSig();
+          if (hasPositionOverlaysRef.current) {
+            setOverlayVersion((v) => v + 1);
+          }
+          startLiveOverlaySyncRef.current(160);
+        }
+        return;
+      }
+
+      if (touchPanLock.active && e.touches.length === 1) {
+        let touch: Touch | null = null;
+        for (let i = 0; i < e.touches.length; i++) {
+          if (e.touches[i].identifier === touchPanLock.touchId) {
+            touch = e.touches[i];
+            break;
+          }
+        }
+        if (touch && touchPanLock.axis === null) {
+          touchPanLock.axis = classifyTouchPanAxis(
+            touch.clientX - touchPanLock.startX,
+            touch.clientY - touchPanLock.startY
+          );
+        }
+      }
+    };
+
+    // Bubble-phase listener on window runs AFTER LWC's documentElement touchmove handler and BEFORE paint,
+    // pinning the vertical price scale during horizontal mobile swipes so there is zero vertical drift.
+    const onWinTouchMoveBubble = () => {
+      if (
+        touchPanLock.active &&
+        touchPanLock.lockedPriceRange &&
+        !pinchState.active &&
+        touchPanLock.axis !== 'vertical'
+      ) {
+        const ps = chart.priceScale('right');
+        ps.setVisibleRange(touchPanLock.lockedPriceRange);
+        ps.applyOptions({ autoScale: false });
+      }
+    };
+
+    const onViewportTouchEnd = (e: TouchEvent) => {
+      if (pinchState.active && e.touches.length < 2) {
+        pinchState.active = false;
+        pinchState.axis = null;
+        pinchCooldown = e.touches.length > 0;
+      }
+      if (e.touches.length === 0) {
+        pinchCooldown = false;
+        touchPanLock.active = false;
+        touchPanLock.axis = null;
+        touchPanLock.lockedPriceRange = null;
+        const ps = chart.priceScale('right');
+        syncStoreAutoScale(Boolean(ps.options().autoScale));
+      }
+    };
+
+    wheelTarget.addEventListener('pointerdown', onViewportPointerDownPriceAxis, { capture: true });
+    wheelTarget.addEventListener('mousedown', onViewportMouseDownBlock, { capture: true });
+    wheelTarget.addEventListener('touchstart', onViewportTouchStart, { capture: true, passive: false });
+    wheelTarget.addEventListener('touchmove', onViewportTouchMove, { capture: true, passive: false });
+    wheelTarget.addEventListener('touchend', onViewportTouchEnd, { capture: true, passive: true });
+    wheelTarget.addEventListener('touchcancel', onViewportTouchEnd, { capture: true, passive: true });
+    window.addEventListener('mousemove', onWinMouseMoveGuard, { passive: true });
+    window.addEventListener('mouseup', onWinMouseUpGuard, { passive: true });
+    window.addEventListener('touchmove', onWinTouchMoveBubble, { passive: true });
+
+    // Real-time 60fps overlay sync during price-axis drags, time-axis drags, pinch zoom & double-click resets
     const onHostPointerDown = () => {
       cancelZoomAnim();
       activePointersCountRef.current += 1;
@@ -1520,6 +1957,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       startLiveOverlaySyncRef.current(550);
     };
     const onHostDblClick = () => {
+      const ps = chart.priceScale('right');
+      syncStoreAutoScale(Boolean(ps.options().autoScale));
       startLiveOverlaySyncRef.current(500);
     };
 
@@ -1732,9 +2171,20 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     ro.observe(host);
 
     return () => {
+      endPriceAxisDrag();
+      mousePanGuard = null;
       window.removeEventListener('resize', onWinResizeOrScroll);
       window.removeEventListener('scroll', onWinResizeOrScroll, true);
       wheelTarget.removeEventListener('wheel', onWheel, true);
+      wheelTarget.removeEventListener('pointerdown', onViewportPointerDownPriceAxis, true);
+      wheelTarget.removeEventListener('mousedown', onViewportMouseDownBlock, true);
+      wheelTarget.removeEventListener('touchstart', onViewportTouchStart, true);
+      wheelTarget.removeEventListener('touchmove', onViewportTouchMove, true);
+      wheelTarget.removeEventListener('touchend', onViewportTouchEnd, true);
+      wheelTarget.removeEventListener('touchcancel', onViewportTouchEnd, true);
+      window.removeEventListener('mousemove', onWinMouseMoveGuard);
+      window.removeEventListener('mouseup', onWinMouseUpGuard);
+      window.removeEventListener('touchmove', onWinTouchMoveBubble);
       host.removeEventListener('pointerdown', onHostPointerDown, true);
       window.removeEventListener('pointermove', onHostPointerMove);
       window.removeEventListener('pointerup', onHostPointerUp);
@@ -2183,6 +2633,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       lastHoveredCloseRef.current = null;
       pendingHoveredCandleRef.current = null;
       chart.priceScale('right').applyOptions({ autoScale: true });
+      setPaneAutoScale(pane.id, true);
       const hostW = chartHostRef.current?.clientWidth || 900;
       const targetRange = replayActive
         ? computeJumpVisibleRange(displayCandles, pane.timeframe, replayContextHours, hostW)
@@ -2223,6 +2674,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     displayCandles,
     displayCandles.length,
     latestCandleTime,
+    pane.id,
+    setPaneAutoScale,
     scheduleOverlayRedraw,
     startLiveOverlaySync,
   ]);
@@ -3410,6 +3863,16 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const info = getPointerInfo(e, { allowTempMagnet: false });
     if (!info) return;
 
+    const plotW = info.mapper.plotWidth ?? Math.max(80, info.mapper.width - 68);
+    const plotH = info.mapper.plotHeight ?? Math.max(80, info.mapper.height - 28);
+    if (info.x >= plotW - 4 && info.y < plotH) {
+      if (hoverCursor !== 'ns-resize') setHoverCursor('ns-resize');
+      return;
+    }
+    if (hoverCursor === 'ns-resize') {
+      setHoverCursor('');
+    }
+
     if (measureDraftRef.current && !measureLockedRef.current) {
       measureDraftRef.current = {
         ...measureDraftRef.current,
@@ -3468,7 +3931,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       btn.style.opacity = '0';
       btn.style.pointerEvents = 'none';
     }
-    if (hoveredDrawingRef.current.id !== null || magnetSnapRef.current !== null) {
+    if (hoveredDrawingRef.current.id !== null || magnetSnapRef.current !== null || hoverCursor !== '') {
       hoveredDrawingRef.current = { id: null, anchorIndex: -1, cursor: '' };
       magnetSnapRef.current = null;
       setHoverCursor('');
@@ -3510,6 +3973,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       });
     }
     chart.priceScale('right').applyOptions({ autoScale: true });
+    setPaneAutoScale(pane.id, true);
     const total = displayCandles.length;
     chart.timeScale().setVisibleLogicalRange({
       from: Math.max(0, total - Math.min(total, 130)),
@@ -3694,6 +4158,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const fromSec = nowSec - targetSpanSec;
       const fromIdx = Math.max(0, findNearestCandleIndexByTime(displayCandles, fromSec));
       chart.priceScale('right').applyOptions({ autoScale: true });
+      setPaneAutoScale(pane.id, true);
       chart.timeScale().setVisibleLogicalRange({
         from: fromIdx,
         to: displayCandles.length + 6,
