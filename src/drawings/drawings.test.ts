@@ -6,14 +6,17 @@ import {
   computeAnchoredVWAP,
   computeChannelOffsetY,
   computeFRVP,
+  computePassThroughQuadControl,
   computeResizedDrawingPoints,
   doesDrawingIntersectRect,
+  getAnchorCursor,
   getDrawingAnchorEntries,
   getDrawingAnchors,
   getVisibleRectAnchorSet,
   hexToRgba,
   hitTestDrawing,
   normalizeHexColor,
+  simplifyFreehandPoints,
   snapPointToOHLCWithMeta,
 } from './math';
 import { ALL_DRAWING_TOOLS, createDefaultDrawingStyle, DRAWING_GROUPS } from './catalog';
@@ -1000,4 +1003,178 @@ test('all 24 new TradingView drawing tools support hitTestDrawing, doesDrawingIn
     }
   }
 });
+
+test('simplifyFreehandPoints decimates dense collinear points while preserving endpoints and corners', () => {
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  // Dense straight horizontal line from x=100 to x=300, then sharp corner up to (300, 100)
+  const rawPts = [];
+  for (let x = 100; x <= 300; x += 5) {
+    rawPts.push({ time: xToTime(x), price: yToPrice(250 + (x % 10 === 0 ? 0.3 : -0.3)) });
+  }
+  for (let y = 240; y >= 100; y -= 10) {
+    rawPts.push({ time: xToTime(300), price: yToPrice(y) });
+  }
+
+  const simplified = simplifyFreehandPoints(rawPts, mapper, 1.6);
+  assert.ok(simplified.length < rawPts.length / 4, `expected heavy decimation, got ${simplified.length}/${rawPts.length}`);
+  assert.deepEqual(simplified[0], rawPts[0], 'first endpoint preserved');
+  assert.deepEqual(simplified[simplified.length - 1], rawPts[rawPts.length - 1], 'last endpoint preserved');
+  const corner = simplified.find(
+    (p) => Math.abs(mapper.timeToX(p.time)! - 300) < 3 && Math.abs(mapper.priceToY(p.price)! - 250) < 3
+  );
+  assert.ok(corner, 'sharp corner near (300, 250) must be preserved');
+});
+
+test('brush and highlighter prevent interior vertex tearing and highlighter has wide stroke hit tolerance', () => {
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  const densePts = [
+    { time: xToTime(150), price: yToPrice(240) },
+    { time: xToTime(220), price: yToPrice(210) },
+    { time: xToTime(290), price: yToPrice(240) },
+    { time: xToTime(360), price: yToPrice(200) },
+  ];
+
+  const brush = makeDrawing('brush', densePts);
+  const midHit = hitTestDrawing(brush, { x: 220, y: 210 }, mapper);
+  assert.equal(midHit.hit, true);
+  assert.equal(midHit.anchorIndex, -1, 'brush interior vertex should move whole stroke, not tear');
+  assert.equal(midHit.cursor, 'grab');
+
+  const highlighter = makeDrawing('highlighter', densePts, {
+    style: { ...createDefaultDrawingStyle('highlighter'), lineWidth: 4 },
+  });
+  // Click on interior vertex -> grab whole stroke
+  const hlMid = hitTestDrawing(highlighter, { x: 220, y: 210 }, mapper);
+  assert.equal(hlMid.hit, true);
+  assert.equal(hlMid.anchorIndex, -1);
+  assert.equal(hlMid.cursor, 'grab');
+
+  // Click ~12px off the stroke centerline -> still hits highlighter because of wide band tolerance
+  const hlWide = hitTestDrawing(highlighter, { x: 220, y: 222 }, mapper);
+  assert.equal(hlWide.hit, true);
+  assert.equal(hlWide.anchorIndex, -1);
+});
+
+test('ellipse exposes perimeter cardinal handles 2..5 with axis cursors and resizes cleanly', () => {
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  const ellipse = makeDrawing('ellipse', [
+    { time: xToTime(200), price: yToPrice(150) },
+    { time: xToTime(400), price: yToPrice(250) },
+  ]);
+
+  const entries = getDrawingAnchorEntries(ellipse, mapper);
+  const indices = entries.map((e) => e.index);
+  for (const idx of [0, 1, 2, 3, 4, 5]) {
+    assert.ok(indices.includes(idx), `ellipse missing anchor index ${idx}`);
+  }
+
+  assert.equal(getAnchorCursor(ellipse, 2), 'ns-resize');
+  assert.equal(getAnchorCursor(ellipse, 3), 'ns-resize');
+  assert.equal(getAnchorCursor(ellipse, 4), 'ew-resize');
+  assert.equal(getAnchorCursor(ellipse, 5), 'ew-resize');
+
+  // Hit-testing cardinal handle 2 (top center: 300, 150) returns anchorIndex 2
+  const hitTop = hitTestDrawing(ellipse, { x: 300, y: 150 }, mapper);
+  assert.equal(hitTop.hit, true);
+  assert.equal(hitTop.anchorIndex, 2);
+  assert.equal(hitTop.cursor, 'ns-resize');
+
+  // Resizing top handle moves top edge up while keeping X bounds intact
+  const resizedTop = computeResizedDrawingPoints(
+    ellipse,
+    2,
+    { time: xToTime(300), price: yToPrice(120) },
+    ellipse.points
+  );
+  assert.ok(resizedTop.points);
+  assert.equal(resizedTop.points[0].price, yToPrice(120));
+  assert.equal(resizedTop.points[0].time, ellipse.points[0].time);
+  assert.equal(resizedTop.points[1].time, ellipse.points[1].time);
+});
+
+test('computePassThroughQuadControl passes directly through apex at t=0.5 and curve/arc hit-test p2 and fill', () => {
+  const p0 = { x: 100, y: 300 };
+  const p1 = { x: 300, y: 300 };
+  const apex = { x: 200, y: 140 };
+  const ctrl = computePassThroughQuadControl(p0, p1, apex);
+
+  const evalQuad = (t: number) => ({
+    x: (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * ctrl.x + t * t * p1.x,
+    y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * ctrl.y + t * t * p1.y,
+  });
+  const mid = evalQuad(0.5);
+  assert.ok(Math.abs(mid.x - apex.x) < 1e-6);
+  assert.ok(Math.abs(mid.y - apex.y) < 1e-6);
+
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+  const pts = [
+    { time: xToTime(100), price: yToPrice(300) },
+    { time: xToTime(300), price: yToPrice(300) },
+    { time: xToTime(200), price: yToPrice(140) },
+  ];
+
+  const curve = makeDrawing('curve', pts);
+  const hitApex = hitTestDrawing(curve, apex, mapper);
+  assert.equal(hitApex.hit, true);
+  assert.equal(hitApex.anchorIndex, 2);
+
+  const arc = makeDrawing('arc', pts, {
+    style: { ...createDefaultDrawingStyle('arc'), showFill: true, fillOpacity: 0.25 },
+  });
+  const hitInterior = hitTestDrawing(arc, { x: 200, y: 240 }, mapper);
+  assert.equal(hitInterior.hit, true, 'filled arc should hit inside its chord interior');
+});
+
+test('closed filled polyline hits its interior and arrow honors extendRight/extendLeft', () => {
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  const closedPoly = makeDrawing(
+    'polyline',
+    [
+      { time: xToTime(200), price: yToPrice(150) },
+      { time: xToTime(360), price: yToPrice(150) },
+      { time: xToTime(360), price: yToPrice(270) },
+      { time: xToTime(200), price: yToPrice(270) },
+      { time: xToTime(200), price: yToPrice(150) },
+    ],
+    {
+      style: { ...createDefaultDrawingStyle('polyline'), showFill: true, fillOpacity: 0.2 },
+    }
+  );
+  const polyInterior = hitTestDrawing(closedPoly, { x: 280, y: 210 }, mapper);
+  assert.equal(polyInterior.hit, true);
+  assert.equal(polyInterior.anchorIndex, -1);
+
+  const arrow = makeDrawing(
+    'arrow',
+    [
+      { time: xToTime(200), price: yToPrice(200) },
+      { time: xToTime(320), price: yToPrice(200) },
+    ],
+    {
+      style: { ...createDefaultDrawingStyle('arrow'), extendLeft: true, extendRight: true },
+    }
+  );
+  assert.equal(hitTestDrawing(arrow, { x: 480, y: 200 }, mapper).hit, true, 'arrow should hit extendRight ray');
+  assert.equal(hitTestDrawing(arrow, { x: 80, y: 200 }, mapper).hit, true, 'arrow should hit extendLeft ray');
+});
+
 

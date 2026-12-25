@@ -229,6 +229,78 @@ export function snapPointToOHLC(
 }
 
 /**
+ * Screen-space Ramer–Douglas–Peucker decimation for freehand brush/highlighter strokes.
+ * Always preserves first and last points and significant corners while removing redundant micro-samples.
+ */
+export function simplifyFreehandPoints(
+  points: DrawingPoint[],
+  mapper: CanvasMapper,
+  epsilonPx = 1.6
+): DrawingPoint[] {
+  if (points.length <= 2) return points;
+  const screenPts: Array<ScreenPoint | null> = points.map((p) => {
+    const x = mapper.timeToX(p.time);
+    const y = mapper.priceToY(p.price);
+    if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y };
+  });
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+
+  const stack: Array<[number, number]> = [[0, points.length - 1]];
+  while (stack.length > 0) {
+    const [start, end] = stack.pop()!;
+    if (end - start <= 1) continue;
+    const a = screenPts[start];
+    const b = screenPts[end];
+    if (!a || !b) {
+      for (let i = start + 1; i < end; i++) keep[i] = 1;
+      continue;
+    }
+    let maxDist = -1;
+    let maxIdx = -1;
+    for (let i = start + 1; i < end; i++) {
+      const p = screenPts[i];
+      if (!p) {
+        keep[i] = 1;
+        continue;
+      }
+      const d = distToSegment(p, a, b);
+      if (d > maxDist) {
+        maxDist = d;
+        maxIdx = i;
+      }
+    }
+    if (maxDist > epsilonPx && maxIdx !== -1) {
+      keep[maxIdx] = 1;
+      stack.push([start, maxIdx], [maxIdx, end]);
+    }
+  }
+
+  const out: DrawingPoint[] = [];
+  for (let i = 0; i < points.length; i++) {
+    if (keep[i]) out.push(points[i]);
+  }
+  return out.length >= 2 ? out : [points[0], points[points.length - 1]];
+}
+
+/**
+ * Computes the quadratic Bezier control point so a curve from `p0` to `p1`
+ * passes directly through `apex` at t = 0.5.
+ */
+export function computePassThroughQuadControl(
+  p0: ScreenPoint,
+  p1: ScreenPoint,
+  apex: ScreenPoint
+): ScreenPoint {
+  return {
+    x: 2 * apex.x - 0.5 * (p0.x + p1.x),
+    y: 2 * apex.y - 0.5 * (p0.y + p1.y),
+  };
+}
+
+/**
  * TradingView Shift-key constraint:
  * - Lines/rays/arrows/channels snap to 0° / 45° / 90° angles in screen space.
  * - Rectangles/ellipses/Gann boxes constrain to 1:1 square aspect ratio in screen space.
@@ -262,6 +334,9 @@ export function applyShiftConstraint(
     'trend_angle',
     'arrow',
     'arrow_marker',
+    'brush',
+    'highlighter',
+    'rotated_rectangle',
     'parallel_channel',
     'flat_channel',
     'disjoint_channel',
@@ -334,6 +409,22 @@ export function getDrawingAnchorEntries(drawing: DrawingObject, mapper: CanvasMa
       { index: 5, point: { x: midX, y: p1.y } },
       { index: 6, point: { x: p0.x, y: midY } },
       { index: 7, point: { x: p1.x, y: midY } },
+    ];
+  }
+
+  if (drawing.tool === 'ellipse') {
+    const p0 = mapped[0];
+    const p1 = mapped[1];
+    if (!p0 || !p1) return [];
+    const cx = (p0.x + p1.x) / 2;
+    const cy = (p0.y + p1.y) / 2;
+    return [
+      { index: 0, point: p0 },
+      { index: 1, point: p1 },
+      { index: 2, point: { x: cx, y: p0.y } },
+      { index: 3, point: { x: cx, y: p1.y } },
+      { index: 4, point: { x: p0.x, y: cy } },
+      { index: 5, point: { x: p1.x, y: cy } },
     ];
   }
 
@@ -499,6 +590,17 @@ export function computeResizedDrawingPoints(
     }
   }
 
+  if (drawing.tool === 'ellipse' && origPoints.length >= 2) {
+    const p0 = { ...origPoints[0] };
+    const p1 = { ...origPoints[1] };
+    if (anchorIndex === 0) return { points: [newPoint, p1] };
+    if (anchorIndex === 1) return { points: [p0, newPoint] };
+    if (anchorIndex === 2) return { points: [{ time: p0.time, price: newPoint.price }, p1] };
+    if (anchorIndex === 3) return { points: [p0, { time: p1.time, price: newPoint.price }] };
+    if (anchorIndex === 4) return { points: [{ time: newPoint.time, price: p0.price }, p1] };
+    if (anchorIndex === 5) return { points: [p0, { time: newPoint.time, price: p1.price }] };
+  }
+
   // Long / Short Position handles: 0=Entry-Left, 1=Entry-Right (duration), 2=Stop, 3=Target
   if ((drawing.tool === 'long_position' || drawing.tool === 'short_position') && origMeta && origPoints.length >= 1) {
     const isLong = drawing.tool === 'long_position';
@@ -568,7 +670,7 @@ export function computeResizedDrawingPoints(
   return { points: nextPoints };
 }
 
-function getAnchorCursor(drawing: DrawingObject, anchorIndex: number): string {
+export function getAnchorCursor(drawing: DrawingObject, anchorIndex: number): string {
   if (drawing.tool === 'long_position' || drawing.tool === 'short_position') {
     if (anchorIndex === 2 || anchorIndex === 3) return 'ns-resize';
     if (anchorIndex === 1) return 'ew-resize';
@@ -581,6 +683,14 @@ function getAnchorCursor(drawing: DrawingObject, anchorIndex: number): string {
     if (anchorIndex === 2 || anchorIndex === 3) return 'nesw-resize';
     if (anchorIndex === 4 || anchorIndex === 5) return 'ns-resize';
     if (anchorIndex === 6 || anchorIndex === 7) return 'ew-resize';
+  }
+  if (drawing.tool === 'ellipse') {
+    if (anchorIndex === 0 || anchorIndex === 1) return 'nwse-resize';
+    if (anchorIndex === 2 || anchorIndex === 3) return 'ns-resize';
+    if (anchorIndex === 4 || anchorIndex === 5) return 'ew-resize';
+  }
+  if (drawing.tool === 'circle') {
+    return anchorIndex === 0 ? 'move' : 'nwse-resize';
   }
   return 'pointer';
 }
@@ -638,7 +748,9 @@ export function hitTestDrawing(
 
   // 1. Check anchor handles ONLY when the drawing is already selected (allowAnchors=true),
   //    so clicking/dragging an unselected drawing always moves it cleanly without accidental resizing!
-  if (allowAnchors) {
+  const skipFreehandAnchors =
+    (drawing.tool === 'brush' || drawing.tool === 'highlighter') && drawing.points.length > 2;
+  if (allowAnchors && !skipFreehandAnchors) {
     let rectVisibleAnchors: Set<number> | null = null;
     if (drawing.tool === 'rectangle' && byIndex.has(0) && byIndex.has(1)) {
       const a0 = byIndex.get(0)!;
@@ -649,6 +761,7 @@ export function hitTestDrawing(
     let bestDist = Infinity;
     for (const entry of anchorEntries) {
       if (rectVisibleAnchors && !rectVisibleAnchors.has(entry.index)) continue;
+      if (drawing.tool === 'ellipse' && (entry.index < 2 || entry.index > 5)) continue;
       const d = Math.hypot(pos.x - entry.point.x, pos.y - entry.point.y);
       if (d <= anchorTol && d < bestDist) {
         bestDist = d;
@@ -1248,11 +1361,13 @@ export function hitTestDrawing(
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
 
-  // 14. Curve / Arc (sampled quadratic bezier) & Double Curve (sampled cubic bezier)
+  // 14. Curve / Arc (sampled pass-through quadratic bezier) & Double Curve (sampled cubic bezier)
   if ((drawing.tool === 'curve' || drawing.tool === 'arc') && byIndex.has(0) && byIndex.has(1)) {
     const p0 = byIndex.get(0)!;
     const p1 = byIndex.get(1)!;
-    const ctrl = byIndex.get(2) ?? { x: (p0.x + p1.x) / 2, y: Math.min(p0.y, p1.y) - 45 };
+    const apex = byIndex.get(2) ?? { x: (p0.x + p1.x) / 2, y: Math.min(p0.y, p1.y) - 45 };
+    const ctrl = computePassThroughQuadControl(p0, p1, apex);
+    const sampled: ScreenPoint[] = [p0];
     let prev = p0;
     for (let i = 1; i <= 16; i++) {
       const t = i / 16;
@@ -1261,10 +1376,19 @@ export function hitTestDrawing(
         x: mt * mt * p0.x + 2 * mt * t * ctrl.x + t * t * p1.x,
         y: mt * mt * p0.y + 2 * mt * t * ctrl.y + t * t * p1.y,
       };
+      sampled.push(cur);
       if (distToSegment(pos, prev, cur) <= tol) {
         return { hit: true, anchorIndex: -1, cursor: 'grab' };
       }
       prev = cur;
+    }
+    if (
+      drawing.tool === 'arc' &&
+      drawing.style.showFill !== false &&
+      drawing.style.fillOpacity > 0 &&
+      pointInPolygon(pos, sampled)
+    ) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
     }
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
@@ -1387,17 +1511,47 @@ export function hitTestDrawing(
     return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
   }
 
+  // 16b. Arrow (honors extendLeft / extendRight) & Arrow Marker (wider shaft tolerance)
+  if (drawing.tool === 'arrow' && byIndex.has(0) && byIndex.has(1)) {
+    const hit =
+      distToExtendedLine(
+        pos,
+        byIndex.get(0)!,
+        byIndex.get(1)!,
+        !!drawing.style.extendLeft,
+        !!drawing.style.extendRight
+      ) <= tol;
+    return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+  }
+  if (drawing.tool === 'arrow_marker' && byIndex.has(0) && byIndex.has(1)) {
+    const markerTol = Math.max(tol, drawing.style.lineWidth * 2 + 4);
+    const hit = distToSegment(pos, byIndex.get(0)!, byIndex.get(1)!) <= markerTol;
+    return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+  }
+
   // 17. Single-point fallback
   if (anchors.length === 1) {
     const hit = Math.hypot(pos.x - anchors[0].x, pos.y - anchors[0].y) <= 24;
     return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
   }
 
-  // 18. Generic Polyline / Segments (Patterns, Brush, Highlighter, Path, Arrow)
+  // 18. Generic Polyline / Segments (Patterns, Brush, Highlighter, Path, Polyline)
+  const segTol =
+    drawing.tool === 'highlighter' ? Math.max(tol, drawing.style.lineWidth * 2.5 + 4) : tol;
   for (let i = 0; i < anchors.length - 1; i++) {
-    if (distToSegment(pos, anchors[i], anchors[i + 1]) <= tol) {
+    if (distToSegment(pos, anchors[i], anchors[i + 1]) <= segTol) {
       return { hit: true, anchorIndex: -1, cursor: 'grab' };
     }
+  }
+  if (
+    drawing.tool === 'polyline' &&
+    anchors.length >= 4 &&
+    Math.hypot(anchors[0].x - anchors[anchors.length - 1].x, anchors[0].y - anchors[anchors.length - 1].y) <= 2 &&
+    drawing.style.showFill !== false &&
+    drawing.style.fillOpacity > 0 &&
+    pointInPolygon(pos, anchors)
+  ) {
+    return { hit: true, anchorIndex: -1, cursor: 'grab' };
   }
   if (drawing.tool === 'triangle_pattern' && anchors.length >= 3) {
     if (distToSegment(pos, anchors[anchors.length - 1], anchors[0]) <= tol) {

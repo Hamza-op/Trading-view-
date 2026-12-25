@@ -322,14 +322,64 @@ export function createDefaultDrawingStyle(
   accentColor = '#FFB300',
   isLightBg = false
 ): DrawingStyle {
+  if (tool === 'brush') {
+    return {
+      strokeColor: accentColor,
+      strokeOpacity: 1,
+      showBorder: true,
+      fillColor: accentColor,
+      fillOpacity: 0.15,
+      showFill: false,
+      lineWidth: 2,
+      lineStyle: 'solid',
+      fontSize: 12,
+    };
+  }
   if (tool === 'highlighter') {
     return {
       strokeColor: '#FBC02D',
+      strokeOpacity: 0.35,
+      showBorder: true,
       fillColor: '#FBC02D',
       fillOpacity: 0.35,
+      showFill: false,
       lineWidth: 3,
       lineStyle: 'solid',
       fontSize: 12,
+    };
+  }
+  if (tool === 'polyline') {
+    return {
+      strokeColor: accentColor,
+      strokeOpacity: 1,
+      showBorder: true,
+      fillColor: accentColor,
+      fillOpacity: 0.14,
+      showFill: false,
+      lineWidth: 2,
+      lineStyle: 'solid',
+      fontSize: 12,
+    };
+  }
+  if (tool === 'rotated_rectangle') {
+    return {
+      strokeColor: accentColor,
+      strokeOpacity: 1,
+      showBorder: true,
+      fillColor: accentColor,
+      fillOpacity: 0.15,
+      showFill: true,
+      lineWidth: 1,
+      lineStyle: 'solid',
+      fontSize: 12,
+      textColor: isLightBg ? '#1F2937' : '#DBDBDB',
+      textAlignH: 'center',
+      textAlignV: 'middle',
+      showMidline: false,
+      midlineColor: accentColor,
+      midlineOpacity: 0.85,
+      midlineWidth: 1,
+      midlineStyle: 'dashed',
     };
   }
   if (tool === 'rectangle') {

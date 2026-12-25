@@ -139,7 +139,7 @@ function renderSingleDrawing(
   } else if (cat === 'forecasting') {
     renderForecastingDrawing(ctx, drawing, pts, mapper);
   } else if (cat === 'shapes') {
-    renderShapeDrawing(ctx, drawing, pts, mapper);
+    renderShapeDrawing(ctx, drawing, pts, mapper, isSelected || isHovered);
   } else if (cat === 'annotations') {
     renderAnnotationDrawing(ctx, drawing, pts, mapper);
   }
@@ -171,9 +171,9 @@ function renderSingleDrawing(
       ctx.strokeRect(p0.x - 5, p0.y - fontSize - 2, tw + 10, th + 6);
     }
 
-    // For dense freehand brush/highlighter strokes, draw clean start/mid/end handles instead of every sampled point
+    // For freehand brush/highlighter strokes, draw clean start/end handles instead of every sampled point
     const isDenseFreehand =
-      (drawing.tool === 'brush' || drawing.tool === 'highlighter') && anchorEntries.length > 6;
+      (drawing.tool === 'brush' || drawing.tool === 'highlighter') && anchorEntries.length > 2;
     let rectVisibleAnchors: Set<number> | null = null;
     if (drawing.tool === 'rectangle') {
       const p0 = anchorEntries.find((e) => e.index === 0)?.point;
@@ -183,11 +183,9 @@ function renderSingleDrawing(
       }
     }
     const visibleEntries = isDenseFreehand
-      ? [
-          anchorEntries[0],
-          anchorEntries[Math.floor(anchorEntries.length / 2)],
-          anchorEntries[anchorEntries.length - 1],
-        ]
+      ? [anchorEntries[0], anchorEntries[anchorEntries.length - 1]]
+      : drawing.tool === 'ellipse'
+      ? anchorEntries.filter((e) => e.index >= 2 && e.index <= 5)
       : rectVisibleAnchors
       ? anchorEntries.filter((e) => rectVisibleAnchors!.has(e.index))
       : anchorEntries;
@@ -1539,6 +1537,28 @@ export function renderChartOverlay(params: OverlayRenderParams) {
   // 5. Draft Drawing in progress
   if (draftDrawing) {
     renderSingleDrawing(ctx, draftDrawing, mapper, true, false, -1);
+    if (draftDrawing.tool === 'polyline' && draftDrawing.points.length >= 4) {
+      const startP = draftDrawing.points[0];
+      const curP = draftDrawing.points[draftDrawing.points.length - 1];
+      const sx = mapper.timeToX(startP.time);
+      const sy = mapper.priceToY(startP.price);
+      const cx = mapper.timeToX(curP.time);
+      const cy = mapper.priceToY(curP.price);
+      if (
+        sx != null && sy != null && cx != null && cy != null &&
+        Math.hypot(cx - sx, cy - sy) <= 10
+      ) {
+        ctx.save();
+        ctx.strokeStyle = '#2962FF';
+        ctx.fillStyle = 'rgba(41, 98, 255, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 
   // 6. Live Measure Ruler

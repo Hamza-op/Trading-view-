@@ -541,8 +541,13 @@ export const DrawingSettingsModal: React.FC = () => {
   const isFib = drawing.tool === 'fib_retracement';
   const supportsExtend = [
     'trend_line',
+    'arrow',
     'info_line',
     'trend_angle',
+    'regression_trend',
+    'inside_pitchfork',
+    'pitchfan',
+    'trend_fib_time',
     'parallel_channel',
     'flat_channel',
     'disjoint_channel',
@@ -553,11 +558,17 @@ export const DrawingSettingsModal: React.FC = () => {
     'frvp',
   ].includes(drawing.tool);
 
-  const supportsMidline = ['rectangle', 'parallel_channel', 'flat_channel', 'disjoint_channel'].includes(
-    drawing.tool
-  );
+  const supportsMidline = [
+    'rectangle',
+    'rotated_rectangle',
+    'parallel_channel',
+    'flat_channel',
+    'disjoint_channel',
+  ].includes(drawing.tool);
 
   const supportsFill = [
+    'brush',
+    'polyline',
     'rectangle',
     'rotated_rectangle',
     'circle',
@@ -565,14 +576,23 @@ export const DrawingSettingsModal: React.FC = () => {
     'triangle',
     'arc',
     'parallel_channel',
+    'regression_trend',
     'flat_channel',
     'disjoint_channel',
     'fib_retracement',
+    'fib_circles',
+    'fib_wedge',
     'gann_box',
+    'gann_square',
+    'gann_square_fixed',
     'xabcd_pattern',
+    'cypher_pattern',
     'abcd_pattern',
     'head_shoulders',
     'triangle_pattern',
+    'three_drives',
+    'forecast',
+    'projection',
     'price_range',
     'date_range',
     'date_price_range',
@@ -733,7 +753,7 @@ export const DrawingSettingsModal: React.FC = () => {
                   />
                   <TvWidthDropdown
                     value={borderVisible ? drawing.style.lineWidth : 0}
-                    allowNone={isRect}
+                    allowNone={supportsFill}
                     ariaLabel="Line width"
                     onChange={(w) =>
                       patchStyle({

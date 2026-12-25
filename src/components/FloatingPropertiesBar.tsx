@@ -123,6 +123,8 @@ export const FloatingPropertiesBar: React.FC = () => {
   const supportsFill =
     isMulti ||
     [
+      'brush',
+      'polyline',
       'rectangle',
       'rotated_rectangle',
       'circle',
@@ -154,6 +156,7 @@ export const FloatingPropertiesBar: React.FC = () => {
   const supportsExtend =
     !isMulti &&
     (drawing.tool === 'trend_line' ||
+      drawing.tool === 'arrow' ||
       drawing.tool === 'info_line' ||
       drawing.tool === 'trend_angle' ||
       drawing.tool === 'regression_trend' ||
@@ -177,12 +180,26 @@ export const FloatingPropertiesBar: React.FC = () => {
       drawing.tool === 'signpost');
   const hasText =
     !isMulti &&
-    (isAnnotation || isRect || drawing.tool === 'trend_line' || drawing.tool === 'horizontal_line');
+    (isAnnotation ||
+      isRect ||
+      drawing.tool === 'rotated_rectangle' ||
+      drawing.tool === 'circle' ||
+      drawing.tool === 'ellipse' ||
+      drawing.tool === 'triangle' ||
+      drawing.tool === 'arrow' ||
+      drawing.tool === 'arrow_marker' ||
+      drawing.tool === 'arrow_mark_up' ||
+      drawing.tool === 'arrow_mark_down' ||
+      drawing.tool === 'trend_line' ||
+      drawing.tool === 'horizontal_line');
 
   const allLocked = selectedDrawings.every((d) => d.locked);
   const strokeAlpha = drawing.style.showBorder === false ? 0 : (drawing.style.strokeOpacity ?? 1);
   const fillAlpha = drawing.style.showFill === false ? 0 : drawing.style.fillOpacity;
-  const midlineOn = isRect ? Boolean(drawing.style.showMidline) : drawing.style.showMidline !== false;
+  const midlineOn =
+    isRect || drawing.tool === 'rotated_rectangle'
+      ? Boolean(drawing.style.showMidline)
+      : drawing.style.showMidline !== false;
   const openPopUp =
     typeof window !== 'undefined' && pos != null && pos.y > window.innerHeight - 280;
   const popDirCls = openPopUp
@@ -604,8 +621,8 @@ export const FloatingPropertiesBar: React.FC = () => {
         </>
       )}
 
-      {/* Midline toggle (Rectangle & Channels) */}
-      {(isRect || isChannel) && (
+      {/* Midline toggle (Rectangle, Rotated Rectangle & Channels) */}
+      {(isRect || isChannel || drawing.tool === 'rotated_rectangle') && (
         <button
           type="button"
           data-testid="fpb-midline-toggle"

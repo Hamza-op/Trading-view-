@@ -105,8 +105,32 @@ import {
   doesDrawingIntersectRect,
   hitTestDrawing,
   hexToRgba,
+  simplifyFreehandPoints,
   snapPointToOHLCWithMeta,
 } from '../drawings/math';
+
+function dedupeTrailingPolylinePoints(points: DrawingPoint[], mapper: CanvasMapper | null): DrawingPoint[] {
+  const out = [...points];
+  while (out.length > 2) {
+    const a = out[out.length - 1];
+    const b = out[out.length - 2];
+    if (mapper) {
+      const ax = mapper.timeToX(a.time);
+      const ay = mapper.priceToY(a.price);
+      const bx = mapper.timeToX(b.time);
+      const by = mapper.priceToY(b.price);
+      if (ax != null && ay != null && bx != null && by != null && Math.hypot(ax - bx, ay - by) < 2) {
+        out.pop();
+        continue;
+      }
+    } else if (a.time === b.time && a.price === b.price) {
+      out.pop();
+      continue;
+    }
+    break;
+  }
+  return out;
+}
 import { renderChartOverlay } from '../drawings/renderer';
 import { getPositionUnrealized } from '../backtest/broker';
 import { useTradingStore } from '../store/useTradingStore';
@@ -3702,7 +3726,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           // Only open-ended multi-point tools (requiredPoints === -1: path/polyline/curve) commit placed vertices on Escape;
           // fixed-point tools (trend line, fib, rectangle, channel, etc.) cancel cleanly like TradingView.
           if (def?.requiredPoints === -1 && d.points.length >= 3) {
-            addDrawing({ ...d, points: d.points.slice(0, -1) });
+            const cleaned = dedupeTrailingPolylinePoints(d.points.slice(0, -1), createMapper());
+            if (cleaned.length >= 2) {
+              addDrawing({ ...d, points: cleaned });
+            }
           }
           needsRedraw = true;
         }
@@ -3722,6 +3749,22 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         magnetSnapRef.current = null;
         draftClickStartRef.current = null;
         if (needsRedraw) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setHoverCursor('');
+          redrawOverlay();
+        }
+      } else if (e.key === 'Enter' && draftDrawingRef.current) {
+        const d = draftDrawingRef.current;
+        const def = ALL_DRAWING_TOOLS[d.tool];
+        if (def?.requiredPoints === -1 && d.points.length >= 3) {
+          const cleaned = dedupeTrailingPolylinePoints(d.points.slice(0, -1), createMapper());
+          draftDrawingRef.current = null;
+          draftClickStartRef.current = null;
+          magnetSnapRef.current = null;
+          if (cleaned.length >= 2) {
+            addDrawing({ ...d, points: cleaned });
+          }
           e.preventDefault();
           e.stopImmediatePropagation();
           setHoverCursor('');
@@ -4331,6 +4374,22 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       scheduleOverlayRedrawRef.current();
     } else {
       const draft = draftDrawingRef.current;
+      // TradingView polyline snap-to-close: clicking near the first vertex closes the polygon and enables fill
+      if (draft.tool === 'polyline' && draft.points.length >= 4) {
+        const first = draft.points[0];
+        const fx = info.mapper.timeToX(first.time);
+        const fy = info.mapper.priceToY(first.price);
+        if (fx != null && fy != null && Math.hypot(info.x - fx, info.y - fy) <= 10) {
+          const closedPts = [...draft.points.slice(0, -1), { ...first }];
+          const closedStyle = { ...draft.style, showFill: rememberedStyle?.showFill ?? true };
+          draftDrawingRef.current = null;
+          draftClickStartRef.current = null;
+          magnetSnapRef.current = null;
+          addDrawing({ ...draft, points: closedPts, style: closedStyle });
+          scheduleOverlayRedrawRef.current();
+          return;
+        }
+      }
       let commitPt = info.point;
       if (e.shiftKey && draft.points.length >= 2) {
         const originPt = draft.points[draft.points.length - 2];
@@ -4388,14 +4447,27 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     }
 
     if (dragStateRef.current?.type === 'freehand' && draftDrawingRef.current) {
+      const draft = draftDrawingRef.current;
+      if (e.shiftKey && draft.points.length >= 1) {
+        const originPt = draft.points[0];
+        const constrained = applyShiftConstraint(draft.tool, originPt, { x: info.x, y: info.y }, info.mapper);
+        const endPt = constrained ? constrained.point : info.rawPoint;
+        lastFreehandScreenRef.current = { x: info.x, y: info.y };
+        draftDrawingRef.current = {
+          ...draft,
+          points: [originPt, endPt],
+        };
+        scheduleOverlayRedrawRef.current();
+        return;
+      }
       const lastScreen = lastFreehandScreenRef.current;
       if (lastScreen && Math.hypot(info.x - lastScreen.x, info.y - lastScreen.y) < 2.5) {
         return;
       }
       lastFreehandScreenRef.current = { x: info.x, y: info.y };
       draftDrawingRef.current = {
-        ...draftDrawingRef.current,
-        points: [...draftDrawingRef.current.points, info.rawPoint],
+        ...draft,
+        points: [...draft.points, info.rawPoint],
       };
       scheduleOverlayRedrawRef.current();
       return;
@@ -4462,8 +4534,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       if (draftDrawingRef.current) {
         const completed = draftDrawingRef.current;
         draftDrawingRef.current = null;
-        if (completed.points.length >= 2) {
-          addDrawing(completed);
+        if (completed.points.length >= 1) {
+          const mapper = createMapper();
+          const finalPoints =
+            completed.points.length > 2 && mapper
+              ? simplifyFreehandPoints(completed.points, mapper, 1.5)
+              : completed.points;
+          addDrawing({ ...completed, points: finalPoints });
         }
         scheduleOverlayRedrawRef.current();
       }
@@ -4500,9 +4577,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const def = ALL_DRAWING_TOOLS[completed.tool];
       // Only open-ended multi-point tools (path/polyline/curve) finish on double-click with >= 2 placed vertices
       if (def?.requiredPoints === -1 && completed.points.length >= 3) {
+        const cleaned = dedupeTrailingPolylinePoints(completed.points.slice(0, -1), createMapper());
         draftDrawingRef.current = null;
         draftClickStartRef.current = null;
-        addDrawing({ ...completed, points: completed.points.slice(0, -1) });
+        magnetSnapRef.current = null;
+        if (cleaned.length >= 2) {
+          addDrawing({ ...completed, points: cleaned });
+        }
         scheduleOverlayRedrawRef.current();
       }
     }
