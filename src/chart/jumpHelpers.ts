@@ -1,5 +1,6 @@
 import { Candle, Timeframe } from '../data/types';
 import { TIMEFRAME_SECONDS } from '../data/instruments';
+import { logicalIndexToTime, timeToLogicalIndex } from './viewportHelpers';
 
 /**
  * Computes the candle fetch limit needed when jumping to a past date so that BOTH:
@@ -127,4 +128,231 @@ export function parseUtcDateAndTime(dateStr: string, timeStr: string): number | 
     return null;
   }
   return Math.floor(ms / 1000);
+}
+
+export interface ViewportAreaSnapshot {
+  fromTime: number;
+  toTime: number;
+  centerTime: number;
+  visibleBars: number;
+  candleBars: number;
+  rightOffsetBars: number;
+  atRightEdge: boolean;
+}
+
+/**
+ * Captures the user's currently viewed time window and right-edge relationship
+ * before switching timeframes so both Normal and Bar Replay modes stay anchored.
+ */
+export function captureViewportAreaSnapshot(
+  candles: Candle[],
+  tf: Timeframe,
+  logicalRange: { from: number; to: number } | null,
+  isHistoricalWindow = false
+): ViewportAreaSnapshot | null {
+  if (!logicalRange || candles.length === 0) return null;
+  if (
+    !Number.isFinite(logicalRange.from) ||
+    !Number.isFinite(logicalRange.to) ||
+    !(logicalRange.to > logicalRange.from)
+  ) {
+    return null;
+  }
+
+  const tfSec = TIMEFRAME_SECONDS[tf] || 900;
+  const lastIdx = candles.length - 1;
+  const visibleBars = logicalRange.to - logicalRange.from;
+  const rightOffsetBars = logicalRange.to - lastIdx;
+  // Never treat a detached historical window as being at the live/replay right edge
+  const atRightEdge =
+    !isHistoricalWindow && logicalRange.to >= lastIdx - 2.5 && logicalRange.from < lastIdx - 1;
+
+  const clampedFrom = Math.max(0, Math.min(lastIdx, logicalRange.from));
+  const clampedTo = Math.max(0, Math.min(lastIdx, logicalRange.to));
+  const candleBars = Math.max(1, clampedTo - clampedFrom);
+  const fromTime = logicalIndexToTime(clampedFrom, candles, tfSec);
+  const toTime = logicalIndexToTime(clampedTo, candles, tfSec);
+  const centerLogical = Math.max(0, Math.min(lastIdx, (logicalRange.from + logicalRange.to) / 2));
+  const centerTime = logicalIndexToTime(centerLogical, candles, tfSec);
+
+  return {
+    fromTime,
+    toTime,
+    centerTime,
+    visibleBars,
+    candleBars,
+    rightOffsetBars,
+    atRightEdge,
+  };
+}
+
+/**
+ * Computes a historical window end timestamp and fetch limit centered around
+ * a saved viewport snapshot, strictly capped at `tailLimitTime` (zero lookahead in Replay).
+ */
+export function computeHistoricalWindowEndSec(
+  snapshot: ViewportAreaSnapshot,
+  targetTf: Timeframe,
+  tailLimitTime: number
+): { windowEnd: number; limit: number } {
+  const tfSec = TIMEFRAME_SECONDS[targetTf] || 900;
+  const rightContextBars = Math.max(
+    320,
+    Math.min(550, Math.ceil(Math.max(0, snapshot.toTime - snapshot.centerTime) / tfSec) + 200)
+  );
+  let rawEnd = Math.floor(snapshot.centerTime + rightContextBars * tfSec);
+  if (tfSec < 86400) {
+    const dow = new Date(rawEnd * 1000).getUTCDay();
+    if (dow === 6 || dow === 0) {
+      rawEnd += 48 * 3600;
+    }
+  }
+  const windowEnd = Math.min(Math.floor(tailLimitTime), rawEnd);
+  const limit = Math.min(2500, Math.max(1200, rightContextBars + 850));
+  return { windowEnd, limit };
+}
+
+/**
+ * Plans the candle fetch for a timeframe switch so that historical areas are
+ * guaranteed to be covered without over-fetching massive multi-month LTF buffers.
+ */
+export function computeTimeframeSwitchFetchPlan(params: {
+  snapshot: ViewportAreaSnapshot | null;
+  targetTf: Timeframe;
+  defaultLimit: number;
+  tailLimitTime: number;
+  replayActive: boolean;
+}): { asOf: number | null; limit: number; isHistoricalWindow: boolean } {
+  const { snapshot, targetTf, defaultLimit, tailLimitTime, replayActive } = params;
+  if (!snapshot || snapshot.atRightEdge) {
+    return {
+      asOf: replayActive ? Math.floor(tailLimitTime) : null,
+      limit: defaultLimit,
+      isHistoricalWindow: false,
+    };
+  }
+
+  const tfSec = TIMEFRAME_SECONDS[targetTf] || 900;
+  const estimatedBarsToTail = Math.ceil(Math.max(0, tailLimitTime - snapshot.fromTime) / tfSec) + 260;
+  if (estimatedBarsToTail <= 2400) {
+    return {
+      asOf: replayActive ? Math.floor(tailLimitTime) : null,
+      limit: Math.min(3000, Math.max(defaultLimit, estimatedBarsToTail)),
+      isHistoricalWindow: false,
+    };
+  }
+
+  const { windowEnd, limit } = computeHistoricalWindowEndSec(snapshot, targetTf, tailLimitTime);
+  if (windowEnd >= tailLimitTime - tfSec * 40) {
+    return {
+      asOf: replayActive ? Math.floor(tailLimitTime) : null,
+      limit: Math.min(3000, Math.max(defaultLimit, 2400)),
+      isHistoricalWindow: false,
+    };
+  }
+
+  return { asOf: windowEnd, limit, isHistoricalWindow: true };
+}
+
+/**
+ * Maps a saved viewport area snapshot onto the newly loaded timeframe's candles,
+ * preserving right-edge anchoring or centered historical viewing with readable zoom bounds.
+ */
+export function computeTimeframeSwitchLogicalRange(
+  candles: Candle[],
+  targetTf: Timeframe,
+  snapshot: ViewportAreaSnapshot,
+  viewportWidth = 900,
+  replayActive = false
+): { from: number; to: number } {
+  const total = candles.length;
+  if (total === 0) return { from: 0, to: 10 };
+
+  const lastIdx = total - 1;
+  const tfSec = TIMEFRAME_SECONDS[targetTf] || 900;
+  const safePlotW = Math.max(220, viewportWidth - 76);
+  const maxReadableBars = Math.max(72, Math.floor(safePlotW / 4.2));
+  const minReadableBars = Math.min(
+    total,
+    targetTf === '1W' ? 28 : targetTf === '1D' ? 34 : targetTf === '4H' ? 36 : 26
+  );
+
+  if (snapshot.atRightEdge) {
+    const mappedFrom = timeToLogicalIndex(snapshot.fromTime, candles, tfSec);
+    const rawCandleBars = Math.max(1, lastIdx - mappedFrom);
+    let targetCandleBars: number;
+    if (rawCandleBars >= minReadableBars && rawCandleBars <= maxReadableBars) {
+      targetCandleBars = rawCandleBars;
+    } else if (rawCandleBars > maxReadableBars) {
+      targetCandleBars = Math.min(
+        maxReadableBars,
+        Math.max(minReadableBars, Math.round(snapshot.candleBars))
+      );
+    } else {
+      targetCandleBars = Math.min(
+        total,
+        Math.max(minReadableBars, Math.round(Math.min(snapshot.candleBars, 95)))
+      );
+    }
+
+    let rightMargin: number;
+    if (snapshot.rightOffsetBars > 0) {
+      const rightFrac = Math.min(0.55, snapshot.rightOffsetBars / Math.max(1, snapshot.visibleBars));
+      rightMargin = Math.max(
+        2,
+        Math.min(
+          targetCandleBars * 1.1,
+          (targetCandleBars * rightFrac) / Math.max(0.45, 1 - rightFrac)
+        )
+      );
+    } else {
+      rightMargin = Math.max(-1.5, snapshot.rightOffsetBars);
+    }
+
+    return {
+      from: Math.max(-4, lastIdx - targetCandleBars),
+      to: lastIdx + rightMargin,
+    };
+  }
+
+  const mappedFrom = timeToLogicalIndex(snapshot.fromTime, candles, tfSec);
+  const mappedTo = timeToLogicalIndex(snapshot.toTime, candles, tfSec);
+  const mappedCenter = timeToLogicalIndex(snapshot.centerTime, candles, tfSec);
+  const rawSpan = Math.max(0, mappedTo - mappedFrom);
+
+  let from: number;
+  let to: number;
+  if (rawSpan >= minReadableBars && rawSpan <= maxReadableBars) {
+    from = mappedFrom;
+    to = mappedTo;
+  } else {
+    const targetSpan =
+      rawSpan > maxReadableBars
+        ? Math.min(maxReadableBars, Math.max(minReadableBars, Math.round(snapshot.visibleBars)))
+        : Math.min(
+            Math.max(minReadableBars, total),
+            Math.max(minReadableBars, Math.round(Math.min(snapshot.visibleBars, 100)))
+          );
+    from = mappedCenter - targetSpan / 2;
+    to = mappedCenter + targetSpan / 2;
+  }
+
+  const span = Math.max(10, to - from);
+  if (to < 2) {
+    from = -2;
+    to = from + span;
+  } else if (from > lastIdx - 2) {
+    to = lastIdx + Math.min(12, Math.max(4, Math.round(span * 0.1)));
+    from = Math.max(-4, to - span);
+  }
+
+  if (replayActive) {
+    const maxReplayRightPad = Math.max(10, Math.round(span * 0.22));
+    if (to > lastIdx + maxReplayRightPad) {
+      to = lastIdx + maxReplayRightPad;
+      from = Math.max(-4, to - span);
+    }
+  }
+
+  return { from, to };
 }
