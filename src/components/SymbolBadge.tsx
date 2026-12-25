@@ -36,10 +36,10 @@ export const SymbolBadge: React.FC<{
   const meta = SYMBOL_BADGES[symbol] ?? { short: '•', bg: '#2962FF', text: '#FFFFFF' };
   const dims =
     size === 'xs'
-      ? 'w-4 h-4 text-[9px]'
+      ? 'w-4 h-4 text-[10px]'
       : size === 'md'
       ? 'w-6 h-6 text-[11px]'
-      : 'w-[18px] h-[18px] text-[9px]';
+      : 'w-[18px] h-[18px] text-[10px]';
 
   return (
     <span

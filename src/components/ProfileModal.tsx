@@ -270,7 +270,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
             type="button"
             onClick={onClose}
             aria-label="Close Team Profiles"
-            className="p-1 rounded text-[#787B86] hover:text-[#DBDBDB] hover:bg-[#2E2E2E]"
+            className="p-1 rounded text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#2E2E2E]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -326,7 +326,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-[#787B86] mt-0.5">
+                  <div className="text-[11px] text-[#9598A1] mt-0.5">
                     {activeUsername
                       ? lastSavedAt
                         ? `Auto-saves all settings, drawings, alerts & trades · ${formatRelativeTime(lastSavedAt)}`
@@ -373,7 +373,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
               </label>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#787B86] font-semibold">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9598A1] font-semibold">
                     @
                   </span>
                   <input
@@ -384,7 +384,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                     onChange={(e) => setUsernameInput(e.target.value)}
                     placeholder="e.g. hamza, ali, sara..."
                     maxLength={24}
-                    className="w-full bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] rounded pl-7 pr-3 py-2 text-xs text-[#F2F2F2] placeholder:text-[#787B86] focus:outline-none"
+                    className="w-full bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] rounded pl-7 pr-3 py-2 text-xs text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none"
                   />
                 </div>
                 <button
@@ -436,7 +436,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
               </div>
 
               {knownProfiles.length === 0 ? (
-                <div className="rounded-md bg-[#0F0F0F] border border-dashed border-[#2E2E2E] p-5 text-center text-[#787B86]">
+                <div className="rounded-md bg-[#0F0F0F] border border-dashed border-[#2E2E2E] p-5 text-center text-[#9598A1]">
                   No profiles saved yet. Type your username above to create your workspace — every setting will auto-save.
                 </div>
               ) : (
@@ -490,7 +490,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                                   : 'Local'}
                               </span>
                             </div>
-                            <div className="text-[10.5px] text-[#787B86]">
+                            <div className="text-[10.5px] text-[#9598A1]">
                               {formatRelativeTime(p.updatedAt)}
                             </div>
                           </div>
@@ -531,7 +531,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                             }
                             title={`Remove @${p.username} from this browser`}
                             aria-label={`Delete local profile ${p.username}`}
-                            className="p-1.5 rounded text-[#787B86] hover:text-[#F23645] hover:bg-[#2E2E2E]"
+                            className="p-1.5 rounded text-[#9598A1] hover:text-[#F23645] hover:bg-[#2E2E2E]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -675,7 +675,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                   onChange={(e) => setGhToken(e.target.value)}
                   placeholder="github_pat_..."
                   autoComplete="off"
-                  className="flex-1 bg-transparent px-2.5 py-1.5 text-xs text-[#F2F2F2] placeholder:text-[#787B86] focus:outline-none"
+                  className="flex-1 bg-transparent px-2.5 py-1.5 text-xs text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -691,7 +691,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
             <label className="flex items-center justify-between px-2.5 py-2 rounded bg-[#0F0F0F] border border-[#2E2E2E] cursor-pointer">
               <div>
                 <div className="text-xs font-medium text-[#DBDBDB]">Auto-save every change to GitHub</div>
-                <div className="text-[10.5px] text-[#787B86]">
+                <div className="text-[10.5px] text-[#9598A1]">
                   Batches edits automatically (~3.5s after your last change) into a clean commit
                 </div>
               </div>

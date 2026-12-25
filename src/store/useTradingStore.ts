@@ -205,7 +205,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   gridOpacity: 1,
   gridMode: 'none',
   showGrid: false,
-  crosshairColor: '#787B86',
+  crosshairColor: '#9598A1',
   crosshairStyle: 'dashed',
   scaleTextColor: '#B2B5BE',
   scaleFontSize: 12,

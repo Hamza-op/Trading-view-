@@ -105,7 +105,7 @@ export function getSessionStatus(timestampSec: number): SessionStatus {
   return {
     session: 'Off-Session',
     shortLabel: 'OFF',
-    color: '#787B86',
+    color: '#9598A1',
     isKillzone: false,
     remainingMinutes: rem,
     remainingText: formatDurationMinutes(rem),

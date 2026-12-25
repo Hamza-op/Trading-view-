@@ -132,7 +132,7 @@ export function renderFibDrawing(
       const y = mapper.priceToY(targetPrice);
       if (y == null || !Number.isFinite(y)) continue;
       if (strokeAlpha > 0 && style.lineWidth > 0) {
-        ctx.strokeStyle = hexToRgba(lv === 1.618 || lv === 1 ? '#2962FF' : '#787B86', strokeAlpha);
+        ctx.strokeStyle = hexToRgba(lv === 1.618 || lv === 1 ? '#2962FF' : '#9598A1', strokeAlpha);
         ctx.lineWidth = style.lineWidth;
         applyLineStyle(ctx, style.lineStyle);
         ctx.beginPath();
@@ -200,7 +200,7 @@ export function renderFibDrawing(
       if (x > plotW) break;
       if (x < -10) continue;
       if (strokeAlpha > 0 && style.lineWidth > 0) {
-        ctx.strokeStyle = hexToRgba(f === 0 || f === 1 ? '#2962FF' : '#787B86', f === 0 || f === 1 ? strokeAlpha : strokeAlpha * 0.7);
+        ctx.strokeStyle = hexToRgba(f === 0 || f === 1 ? '#2962FF' : '#9598A1', f === 0 || f === 1 ? strokeAlpha : strokeAlpha * 0.7);
         ctx.lineWidth = style.lineWidth;
         applyLineStyle(ctx, style.lineStyle);
         ctx.beginPath();
@@ -220,7 +220,7 @@ export function renderFibDrawing(
     const dy = p1.y - p0.y;
     if (Math.hypot(dx, dy) >= 1 && strokeAlpha > 0 && style.lineWidth > 0) {
       const ratios = [0.25, 0.382, 0.5, 0.618, 0.75, 1];
-      ctx.strokeStyle = hexToRgba('#787B86', strokeAlpha * 0.4);
+      ctx.strokeStyle = hexToRgba('#9598A1', strokeAlpha * 0.4);
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.strokeRect(Math.min(p0.x, p1.x), Math.min(p0.y, p1.y), Math.abs(dx), Math.abs(dy));
@@ -284,7 +284,7 @@ export function renderFibDrawing(
     ];
     for (const a of angles) {
       if (strokeAlpha > 0 && style.lineWidth > 0) {
-        ctx.strokeStyle = hexToRgba(a.m === 1 ? '#2962FF' : '#787B86', strokeAlpha);
+        ctx.strokeStyle = hexToRgba(a.m === 1 ? '#2962FF' : '#9598A1', strokeAlpha);
         ctx.lineWidth = a.m === 1 ? Math.max(2, style.lineWidth) : style.lineWidth;
         applyLineStyle(ctx, style.lineStyle);
         ctx.beginPath();
@@ -309,7 +309,7 @@ export function renderFibDrawing(
       if (x > plotW + 10) break;
       if (strokeAlpha > 0 && style.lineWidth > 0) {
         const isKey = r === 0 || r === 1 || r === 1.618;
-        ctx.strokeStyle = hexToRgba(isKey ? '#2962FF' : style.strokeColor || '#787B86', isKey ? strokeAlpha : strokeAlpha * 0.72);
+        ctx.strokeStyle = hexToRgba(isKey ? '#2962FF' : style.strokeColor || '#9598A1', isKey ? strokeAlpha : strokeAlpha * 0.72);
         ctx.lineWidth = style.lineWidth;
         applyLineStyle(ctx, style.lineStyle);
         ctx.beginPath();
@@ -332,7 +332,7 @@ export function renderFibDrawing(
       const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
 
       if (style.showFibTrendline !== false && strokeAlpha > 0) {
-        ctx.strokeStyle = hexToRgba('#787B86', strokeAlpha * 0.65);
+        ctx.strokeStyle = hexToRgba('#9598A1', strokeAlpha * 0.65);
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
@@ -345,7 +345,7 @@ export function renderFibDrawing(
         const rad = baseR * r;
         if (!Number.isFinite(rad) || rad < 1 || rad > Math.hypot(plotW, plotH) * 4) continue;
         if (strokeAlpha > 0 && style.lineWidth > 0) {
-          ctx.strokeStyle = hexToRgba(r === 0.618 || r === 1 ? '#2962FF' : style.strokeColor || '#787B86', strokeAlpha * (r === 1 ? 1 : 0.75));
+          ctx.strokeStyle = hexToRgba(r === 0.618 || r === 1 ? '#2962FF' : style.strokeColor || '#9598A1', strokeAlpha * (r === 1 ? 1 : 0.75));
           ctx.lineWidth = style.lineWidth;
           applyLineStyle(ctx, style.lineStyle);
           ctx.beginPath();
@@ -371,7 +371,7 @@ export function renderFibDrawing(
       const baseAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
 
       if (strokeAlpha > 0) {
-        ctx.strokeStyle = hexToRgba('#787B86', strokeAlpha * 0.6);
+        ctx.strokeStyle = hexToRgba('#9598A1', strokeAlpha * 0.6);
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
@@ -412,7 +412,7 @@ export function renderFibDrawing(
       const dirAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
 
       if (style.showFibTrendline !== false && strokeAlpha > 0) {
-        ctx.strokeStyle = hexToRgba('#787B86', strokeAlpha * 0.65);
+        ctx.strokeStyle = hexToRgba('#9598A1', strokeAlpha * 0.65);
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
@@ -425,7 +425,7 @@ export function renderFibDrawing(
         const rad = baseR * r;
         if (!Number.isFinite(rad) || rad < 1 || rad > Math.hypot(plotW, plotH) * 4) continue;
         if (strokeAlpha > 0 && style.lineWidth > 0) {
-          ctx.strokeStyle = hexToRgba(r === 0.618 || r === 1 ? '#2962FF' : style.strokeColor || '#787B86', strokeAlpha);
+          ctx.strokeStyle = hexToRgba(r === 0.618 || r === 1 ? '#2962FF' : style.strokeColor || '#9598A1', strokeAlpha);
           ctx.lineWidth = style.lineWidth;
           applyLineStyle(ctx, style.lineStyle);
           ctx.beginPath();
@@ -508,7 +508,7 @@ export function renderFibDrawing(
     const farScale = Math.max(plotW, plotH) * 2;
 
     if (strokeAlpha > 0) {
-      ctx.strokeStyle = hexToRgba('#787B86', strokeAlpha * 0.55);
+      ctx.strokeStyle = hexToRgba('#9598A1', strokeAlpha * 0.55);
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();

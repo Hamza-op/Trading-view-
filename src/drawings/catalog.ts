@@ -19,14 +19,14 @@ export interface DrawingToolDef {
 }
 
 export const DEFAULT_FIB_LEVELS: FibLevelConfig[] = [
-  { level: 0, color: '#787B86', visible: true },
+  { level: 0, color: '#9598A1', visible: true },
   { level: 0.236, color: '#F23645', visible: true },
   { level: 0.382, color: '#FF9800', visible: true },
   { level: 0.5, color: '#089981', visible: true },
   { level: 0.618, color: '#2962FF', visible: true },
   { level: 0.705, color: '#AB47BC', visible: true },
   { level: 0.786, color: '#26C6DA', visible: true },
-  { level: 1, color: '#787B86', visible: true },
+  { level: 1, color: '#9598A1', visible: true },
   { level: 1.272, color: '#2962FF', visible: false },
   { level: 1.618, color: '#FBC02D', visible: true },
 ];
@@ -242,12 +242,12 @@ export const DEFAULT_DRAWING_TEMPLATES: DrawingTemplate[] = [
       lineStyle: 'solid',
       showPrices: true,
       fibLevels: [
-        { level: 0, color: '#787B86', visible: true },
+        { level: 0, color: '#9598A1', visible: true },
         { level: 0.5, color: '#089981', visible: true },
         { level: 0.618, color: '#FBC02D', visible: true },
         { level: 0.705, color: '#2962FF', visible: true },
         { level: 0.786, color: '#AB47BC', visible: true },
-        { level: 1, color: '#787B86', visible: true },
+        { level: 1, color: '#9598A1', visible: true },
       ],
     },
   },
@@ -420,7 +420,7 @@ export function createDefaultDrawingStyle(
     tool === 'gann_fan'
   ) {
     return {
-      strokeColor: '#787B86',
+      strokeColor: '#9598A1',
       strokeOpacity: 1,
       showBorder: true,
       fillColor: accentColor,

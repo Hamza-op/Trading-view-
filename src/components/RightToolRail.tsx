@@ -87,7 +87,7 @@ export const RightToolRail: React.FC = () => {
       >
         <Bell {...iconProps} />
         {activeAlertsCount > 0 && (
-          <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#F7A600] text-[#0F0F0F] text-[9px] font-semibold tabular-nums flex items-center justify-center leading-none">
+          <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#F7A600] text-[#0F0F0F] text-[10px] font-semibold tabular-nums flex items-center justify-center leading-none">
             {activeAlertsCount}
           </span>
         )}
@@ -135,7 +135,7 @@ export const RightToolRail: React.FC = () => {
       >
         <TrendingUp {...iconProps} />
         {positionsCount > 0 && (
-          <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#2962FF] text-white text-[9px] font-medium tabular-nums flex items-center justify-center leading-none">
+          <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#2962FF] text-white text-[10px] font-medium tabular-nums flex items-center justify-center leading-none">
             {positionsCount}
           </span>
         )}

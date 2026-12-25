@@ -149,7 +149,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold text-[#DBDBDB]">Symbol Search</h2>
-          <span className="hidden sm:inline text-[10px] text-[#787B86]">↑↓ navigate · ↵ select</span>
+          <span className="hidden sm:inline text-[10px] text-[#9598A1]">↑↓ navigate · ↵ select</span>
         </div>
         <button type="button" onClick={onClose} aria-label="Close Symbol Search" className="text-[#9598A1] hover:text-[#DBDBDB]">
           <X className="w-4 h-4" />
@@ -207,7 +207,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
           <div ref={listRef} className="max-h-80 overflow-y-auto divide-y divide-[#2E2E2E]/60">
             {filtered.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[#787B86]">No matching instruments</div>
+              <div className="py-8 text-center text-xs text-[#9598A1]">No matching instruments</div>
             ) : (
               filtered.map((inst, idx) => {
                 const ds = serverDatasets[inst.id];
@@ -784,7 +784,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
               {/* Level Type Cards */}
               <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                   Key Level Types &amp; Colors
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -897,7 +897,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
               {/* Precision & Support Color */}
               <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                   Detection Precision
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -941,7 +941,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <div className="space-y-4">
               {/* Preset Cards */}
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                   <Sparkles className="w-3 h-3 text-[#FBC02D]" />
                   <span>Quick Presets</span>
                 </div>
@@ -989,7 +989,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
               {/* Trading Sessions Grid */}
               <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                   Trading Sessions
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1012,7 +1012,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                         className={`p-2 rounded-lg border text-left transition-colors ${
                           checked
                             ? 'bg-[#2962FF]/15 border-[#2962FF] text-[#F2F2F2]'
-                            : 'bg-[#161920] border-[#2A2E39] text-[#787B86] hover:text-[#DBDBDB]'
+                            : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
@@ -1034,7 +1034,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
               {/* Confluence Pillars */}
               <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                   Confluence Pillars (Toggle OFF for more trades)
                 </div>
                 <div className="divide-y divide-[#252934] rounded-lg border border-[#2A2E39] bg-[#1A1D24] overflow-hidden">
@@ -1110,7 +1110,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
               {/* Risk & Timing Steppers */}
               <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                   Risk &amp; Timing
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1246,7 +1246,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
               {/* Display & Colors */}
               <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                   Display &amp; Colors
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

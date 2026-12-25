@@ -398,13 +398,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               }
             }}
             placeholder="Type a command, symbol, indicator, or timeframe…"
-            className="flex-1 bg-transparent text-[14px] sm:text-xs text-[#F2F2F2] placeholder:text-[#787B86] focus:outline-none"
+            className="flex-1 bg-transparent text-[14px] sm:text-xs text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Command Palette"
-            className="p-1 text-[#787B86] hover:text-[#F2F2F2]"
+            className="p-1 text-[#9598A1] hover:text-[#F2F2F2]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -412,7 +412,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
         <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto py-1">
           {filtered.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#787B86]">No matching commands found</div>
+            <div className="py-8 text-center text-xs text-[#9598A1]">No matching commands found</div>
           ) : (
             filtered.map((item, idx) => (
               <button
@@ -434,7 +434,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     </span>
                   )}
                 </span>
-                <span className="flex items-center gap-2 shrink-0 text-[10px] text-[#787B86]">
+                <span className="flex items-center gap-2 shrink-0 text-[10px] text-[#9598A1]">
                   <span>{item.group}</span>
                   {item.hint && (
                     <kbd className="px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#3D3D3D] font-mono text-[#DBDBDB]">

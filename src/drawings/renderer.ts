@@ -163,7 +163,7 @@ function renderSingleDrawing(
       const lines = (drawing.text || 'Note').split('\n');
       const tw = lines.reduce((m, ln) => Math.max(m, ctx.measureText(ln).width), 0);
       const th = lines.length * lineHeight;
-      ctx.strokeStyle = drawing.locked ? '#787B86' : '#2962FF';
+      ctx.strokeStyle = drawing.locked ? '#9598A1' : '#2962FF';
       ctx.lineWidth = 1.25;
       ctx.strokeRect(p0.x - 5, p0.y - fontSize - 2, tw + 10, th + 6);
     }
@@ -202,7 +202,7 @@ function renderSingleDrawing(
       }
 
       ctx.fillStyle = '#0F0F0F';
-      ctx.strokeStyle = drawing.locked ? '#787B86' : isSelected || isHotAnchor ? '#2962FF' : '#9598A1';
+      ctx.strokeStyle = drawing.locked ? '#9598A1' : isSelected || isHotAnchor ? '#2962FF' : '#9598A1';
       ctx.lineWidth = isSelected || isHotAnchor ? 2 : 1.5;
 
       if (isRectEdgeMid) {

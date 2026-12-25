@@ -339,7 +339,7 @@ export const LeftDrawingToolbar: React.FC = () => {
             if (!grp) return null;
             return (
               <>
-                <div className="px-4 py-1.5 text-[11px] text-[#787B86]">{grp.label}</div>
+                <div className="px-4 py-1.5 text-[11px] text-[#9598A1]">{grp.label}</div>
                 {grp.tools.map((tool, idx) => {
                   const prevSection = idx > 0 ? grp.tools[idx - 1].section : undefined;
                   const showSectionHeader = Boolean(tool.section && tool.section !== prevSection);
@@ -350,7 +350,7 @@ export const LeftDrawingToolbar: React.FC = () => {
                     <React.Fragment key={tool.id}>
                       {showSectionHeader && (
                         <div
-                          className={`text-[10px] uppercase tracking-wider text-[#787B86] px-3.5 pt-2 pb-1 ${
+                          className={`text-[10px] uppercase tracking-wider text-[#9598A1] px-3.5 pt-2 pb-1 ${
                             isFirstSection ? '' : 'border-t border-[#2E2E2E] mt-1'
                           }`}
                         >
@@ -372,7 +372,7 @@ export const LeftDrawingToolbar: React.FC = () => {
                             <span className="truncate">{tool.label}</span>
                           </span>
                           {tool.shortcut && (
-                            <span className="text-[11px] text-[#787B86] shrink-0">{tool.shortcut}</span>
+                            <span className="text-[11px] text-[#9598A1] shrink-0">{tool.shortcut}</span>
                           )}
                         </button>
                         <button
@@ -382,7 +382,7 @@ export const LeftDrawingToolbar: React.FC = () => {
                           className={`p-1 sm:p-0.5 shrink-0 ${
                             isFav
                               ? 'text-[#F7A600]'
-                              : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
+                              : 'text-[#9598A1] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
                           }`}
                         >
                           <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-[#F7A600]' : ''}`} strokeWidth={1.5} />
@@ -409,7 +409,7 @@ export const LeftDrawingToolbar: React.FC = () => {
             className="tv-menu-item justify-between"
           >
             <span>Hide drawings</span>
-            <span className="text-[11px] text-[#787B86]">{hideDrawings ? 'On' : 'Off'}</span>
+            <span className="text-[11px] text-[#9598A1]">{hideDrawings ? 'On' : 'Off'}</span>
           </button>
           <button
             type="button"
@@ -420,7 +420,7 @@ export const LeftDrawingToolbar: React.FC = () => {
             className="tv-menu-item justify-between"
           >
             <span>Hide indicators</span>
-            <span className="text-[11px] text-[#787B86]">{hideIndicators ? 'On' : 'Off'}</span>
+            <span className="text-[11px] text-[#9598A1]">{hideIndicators ? 'On' : 'Off'}</span>
           </button>
           <button
             type="button"
@@ -431,7 +431,7 @@ export const LeftDrawingToolbar: React.FC = () => {
             className="tv-menu-item justify-between"
           >
             <span>Hide positions &amp; orders</span>
-            <span className="text-[11px] text-[#787B86]">{hidePositions ? 'On' : 'Off'}</span>
+            <span className="text-[11px] text-[#9598A1]">{hidePositions ? 'On' : 'Off'}</span>
           </button>
           <div className="h-px bg-[#2E2E2E] my-1" />
           <button

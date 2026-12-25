@@ -43,7 +43,7 @@ import { DEFAULT_CHART_SETTINGS, useTradingStore } from '../store/useTradingStor
 type SettingsTabId = 'themes' | 'symbol' | 'status_line' | 'scales' | 'canvas' | 'trading';
 
 const TV_PALETTE: string[] = [
-  '#FFFFFF', '#D1D4DC', '#B2B5BE', '#9598A1', '#787B86', '#5D606B', '#363A45', '#0D0D0D',
+  '#FFFFFF', '#D1D4DC', '#B2B5BE', '#9598A1', '#9598A1', '#848794', '#363A45', '#0D0D0D',
   '#F23645', '#FF9800', '#FBC02D', '#4CAF50', '#089981', '#00BCD4', '#2962FF', '#9C27B0',
   '#FAA1A4', '#FFCC80', '#FFF59D', '#A5D6A7', '#80CBC4', '#80DEEA', '#90BFF9', '#CE93D8',
   '#B22833', '#E65100', '#F57F17', '#1B5E20', '#00695C', '#006064', '#1848CC', '#6A1B9A',
@@ -171,7 +171,7 @@ const TvCheckbox: React.FC<{
         className={`w-[16px] h-[16px] rounded-[3px] border flex items-center justify-center transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[#2962FF]/50 ${
           checked
             ? 'bg-[#2962FF] border-[#2962FF] text-white'
-            : 'bg-transparent border-[#5D606B] group-hover:border-[#9598A1] text-transparent'
+            : 'bg-transparent border-[#848794] group-hover:border-[#9598A1] text-transparent'
         }`}
       >
         <Check className="w-[11px] h-[11px]" strokeWidth={3} />
@@ -192,7 +192,7 @@ const TvSectionTitle: React.FC<{ children: React.ReactNode; first?: boolean }> =
   <div
     className={`${
       first ? '' : 'pt-3.5 border-t border-[#2E2E2E]'
-    } text-[11px] font-semibold uppercase tracking-[0.06em] text-[#787B86] mb-2 select-none`}
+    } text-[11px] font-semibold uppercase tracking-[0.06em] text-[#9598A1] mb-2 select-none`}
   >
     {children}
   </div>
@@ -290,7 +290,7 @@ const TvSelect: React.FC<{
         className={`w-full h-[30px] rounded-[4px] border pl-2.5 pr-2 flex items-center justify-between gap-2 text-[13px] text-[#DBDBDB] transition-colors ${
           open
             ? 'border-[#2962FF] bg-[#262933] text-[#F2F2F2]'
-            : 'border-[#363A45] bg-[#0F0F0F] hover:border-[#5D606B]'
+            : 'border-[#363A45] bg-[#0F0F0F] hover:border-[#848794]'
         }`}
       >
         <span className="truncate">{selected?.label ?? String(value)}</span>
@@ -421,7 +421,7 @@ const TvColorSwatch: React.FC<TvColorSwatchProps> = ({
             ? 'opacity-35 border-[#2E2E2E] bg-[#0F0F0F] cursor-not-allowed'
             : open
             ? 'border-[#2962FF] bg-[#262933]'
-            : 'border-[#363A45] bg-[#0F0F0F] hover:border-[#5D606B]'
+            : 'border-[#363A45] bg-[#0F0F0F] hover:border-[#848794]'
         }`}
       >
         <span
@@ -566,7 +566,7 @@ const TvLineStyleSelect: React.FC<{
         className={`h-[30px] px-2.5 rounded-[4px] border flex items-center gap-2 text-[#DBDBDB] transition-colors ${
           open
             ? 'border-[#2962FF] bg-[#262933]'
-            : 'border-[#363A45] bg-[#0F0F0F] hover:border-[#5D606B]'
+            : 'border-[#363A45] bg-[#0F0F0F] hover:border-[#848794]'
         }`}
       >
         <LineStylePreview style={value} />
@@ -764,7 +764,7 @@ export const ChartSettingsModal: React.FC<{
   const backgroundColor2 = settings.backgroundColor2 ?? DEFAULT_CHART_SETTINGS.backgroundColor2!;
   const gridMode = settings.gridMode ?? (settings.showGrid ? 'both' : 'none');
   const gridOpacity = settings.gridOpacity ?? 1;
-  const crosshairColor = settings.crosshairColor ?? '#787B86';
+  const crosshairColor = settings.crosshairColor ?? '#9598A1';
   const crosshairStyle = settings.crosshairStyle ?? 'dashed';
   const scaleTextColor = settings.scaleTextColor ?? '#B2B5BE';
   const scaleFontSize = settings.scaleFontSize ?? 12;
@@ -926,14 +926,14 @@ export const ChartSettingsModal: React.FC<{
                   </button>
                 </div>
 
-                <p className="text-[11px] text-[#787B86] leading-snug">
+                <p className="text-[11px] text-[#9598A1] leading-snug">
                   Switch in 1 click between theme-synced markings (changes automatically with your chart theme) and standard blue markings.
                 </p>
               </div>
 
               {/* Filter Pills: All / Dark / Light */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#787B86]">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#9598A1]">
                   Chart themes
                 </span>
                 <div className="inline-flex items-center bg-[#0F0F0F] border border-[#2E2E2E] rounded-[5px] p-0.5 gap-0.5">
@@ -1021,7 +1021,7 @@ export const ChartSettingsModal: React.FC<{
                               {preset.mode === 'light' ? 'Light' : 'Dark'}
                             </span>
                           </div>
-                          <div className="text-[10.5px] text-[#787B86] truncate">
+                          <div className="text-[10.5px] text-[#9598A1] truncate">
                             {preset.subtitle}
                           </div>
                         </div>
@@ -1199,9 +1199,9 @@ export const ChartSettingsModal: React.FC<{
                           renkoBrickSize: Math.max(0, Number(e.target.value) || 0),
                         })
                       }
-                      className="w-[96px] h-[32px] bg-[#0F0F0F] border border-[#363A45] hover:border-[#5D606B] focus:border-[#2962FF] rounded-[4px] px-2.5 text-[13px] tabular-nums text-[#DBDBDB] focus:outline-none"
+                      className="w-[96px] h-[32px] bg-[#0F0F0F] border border-[#363A45] hover:border-[#848794] focus:border-[#2962FF] rounded-[4px] px-2.5 text-[13px] tabular-nums text-[#DBDBDB] focus:outline-none"
                     />
-                    <span className="text-[11px] text-[#787B86]">0 = Auto ATR</span>
+                    <span className="text-[11px] text-[#9598A1]">0 = Auto ATR</span>
                   </div>
                 }
               />
@@ -1650,7 +1650,7 @@ export const ChartSettingsModal: React.FC<{
                   />
                 }
                 right={
-                  <span className="text-[11px] text-[#787B86]">
+                  <span className="text-[11px] text-[#9598A1]">
                     {orderPanelPrefs.oneClickTrading !== false
                       ? 'Instant on 1-Click & Price Scale +'
                       : 'Opens Order Panel to confirm'}
@@ -1720,7 +1720,7 @@ export const ChartSettingsModal: React.FC<{
                           }}
                           className="w-[74px] h-[30px] bg-[#0F0F0F] border border-[#363A45] focus:border-[#2962FF] rounded-[4px] px-2 text-[12.5px] tabular-nums text-[#DBDBDB] focus:outline-none"
                         />
-                        <span className="text-[11px] text-[#787B86]">lots</span>
+                        <span className="text-[11px] text-[#9598A1]">lots</span>
                       </div>
                     ) : (
                       <div className="flex items-center gap-1">
@@ -1736,7 +1736,7 @@ export const ChartSettingsModal: React.FC<{
                           }}
                           className="w-[74px] h-[30px] bg-[#0F0F0F] border border-[#363A45] focus:border-[#2962FF] rounded-[4px] px-2 text-[12.5px] tabular-nums text-[#DBDBDB] focus:outline-none"
                         />
-                        <span className="text-[11px] text-[#787B86]">
+                        <span className="text-[11px] text-[#9598A1]">
                           {orderPanelPrefs.sizeMode === 'risk_pct' ? '%' : 'USD'}
                         </span>
                       </div>
@@ -1767,7 +1767,7 @@ export const ChartSettingsModal: React.FC<{
                       }
                       className="w-[76px] h-[30px] bg-[#0F0F0F] border border-[#363A45] focus:border-[#2962FF] rounded-[4px] px-2 text-[12.5px] tabular-nums text-[#DBDBDB] focus:outline-none disabled:opacity-40"
                     />
-                    <span className="text-[11px] text-[#787B86]">pips</span>
+                    <span className="text-[11px] text-[#9598A1]">pips</span>
                   </div>
                 }
               />
@@ -1794,7 +1794,7 @@ export const ChartSettingsModal: React.FC<{
                       }
                       className="w-[76px] h-[30px] bg-[#0F0F0F] border border-[#363A45] focus:border-[#2962FF] rounded-[4px] px-2 text-[12.5px] tabular-nums text-[#DBDBDB] focus:outline-none disabled:opacity-40"
                     />
-                    <span className="text-[11px] text-[#787B86]">pips</span>
+                    <span className="text-[11px] text-[#9598A1]">pips</span>
                   </div>
                 }
               />
@@ -1880,7 +1880,7 @@ export const ChartSettingsModal: React.FC<{
                       }
                       className="w-[76px] h-[30px] bg-[#0F0F0F] border border-[#363A45] focus:border-[#2962FF] rounded-[4px] px-2 text-[12.5px] tabular-nums text-[#DBDBDB] focus:outline-none disabled:opacity-40"
                     />
-                    <span className="text-[11px] text-[#787B86]">pips trail</span>
+                    <span className="text-[11px] text-[#9598A1]">pips trail</span>
                   </div>
                 }
               />
@@ -1951,7 +1951,7 @@ export const ChartSettingsModal: React.FC<{
             <div className="absolute left-0 bottom-full mb-1.5 z-[70] w-[280px] max-w-[calc(100vw-32px)] rounded-[6px] bg-[#1E1E1E] border border-[#363A45] shadow-[0_12px_36px_rgba(0,0,0,0.75)] py-1.5 text-[13px]">
               {savingTpl ? (
                 <div className="px-3 py-2 space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#787B86]">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9598A1]">
                     Save chart template
                   </div>
                   <input
@@ -1970,7 +1970,7 @@ export const ChartSettingsModal: React.FC<{
                       }
                     }}
                     placeholder="Template name (e.g. Gold Minimal)"
-                    className="w-full h-[30px] bg-[#0F0F0F] border border-[#363A45] focus:border-[#2962FF] rounded-[4px] px-2.5 text-[12px] text-[#F2F2F2] placeholder:text-[#787B86] focus:outline-none"
+                    className="w-full h-[30px] bg-[#0F0F0F] border border-[#363A45] focus:border-[#2962FF] rounded-[4px] px-2.5 text-[12px] text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none"
                   />
                   <div className="flex items-center justify-end gap-1.5">
                     <button
@@ -2008,7 +2008,7 @@ export const ChartSettingsModal: React.FC<{
                     className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB] flex items-center justify-between"
                   >
                     <span>Save as...</span>
-                    <Save className="w-3.5 h-3.5 text-[#787B86]" />
+                    <Save className="w-3.5 h-3.5 text-[#9598A1]" />
                   </button>
 
                   {activeDefaultTpl ? (
@@ -2036,13 +2036,13 @@ export const ChartSettingsModal: React.FC<{
                     className="w-full text-left px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB] flex items-center justify-between"
                   >
                     <span>Apply defaults (Factory)</span>
-                    <RotateCcw className="w-3.5 h-3.5 text-[#787B86]" />
+                    <RotateCcw className="w-3.5 h-3.5 text-[#9598A1]" />
                   </button>
 
                   {chartTemplates.length > 0 && (
                     <>
                       <div className="h-px bg-[#2E2E2E] my-1.5" />
-                      <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                      <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                         Saved templates
                       </div>
                       <div className="max-h-40 overflow-y-auto">
@@ -2096,7 +2096,7 @@ export const ChartSettingsModal: React.FC<{
                                   className={`p-1 rounded transition-colors ${
                                     isDef
                                       ? 'text-[#F59E0B]'
-                                      : 'text-[#787B86] opacity-60 group-hover:opacity-100 hover:text-[#F59E0B]'
+                                      : 'text-[#9598A1] opacity-60 group-hover:opacity-100 hover:text-[#F59E0B]'
                                   }`}
                                 >
                                   <Star
@@ -2108,7 +2108,7 @@ export const ChartSettingsModal: React.FC<{
                                   onClick={() => deleteChartTemplate(tpl.id)}
                                   title={`Delete "${tpl.name}"`}
                                   aria-label={`Delete template ${tpl.name}`}
-                                  className="p-1 rounded text-[#787B86] opacity-60 group-hover:opacity-100 hover:text-[#F23645] transition-colors"
+                                  className="p-1 rounded text-[#9598A1] opacity-60 group-hover:opacity-100 hover:text-[#F23645] transition-colors"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>

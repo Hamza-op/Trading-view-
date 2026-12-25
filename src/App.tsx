@@ -970,7 +970,7 @@ export default function App() {
             type="button"
             onClick={dismissToast}
             aria-label="Dismiss notification"
-            className="p-0.5 -mr-1 text-[#787B86] hover:text-[#F2F2F2] shrink-0"
+            className="p-0.5 -mr-1 text-[#9598A1] hover:text-[#F2F2F2] shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>

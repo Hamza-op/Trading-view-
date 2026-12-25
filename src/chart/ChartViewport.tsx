@@ -1610,7 +1610,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         : chartSettings.crosshairStyle === 'dotted'
         ? LineStyle.Dotted
         : LineStyle.Dashed;
-    const initCrosshairColor = chartSettings.crosshairColor ?? '#787B86';
+    const initCrosshairColor = chartSettings.crosshairColor ?? '#9598A1';
     const initScaleLineColor = chartSettings.scaleLineColor ?? '#2E2E2E';
 
     const chart = createChart(host, {
@@ -3005,7 +3005,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         : chartSettings.crosshairStyle === 'dotted'
         ? LineStyle.Dotted
         : LineStyle.Dashed;
-    const crosshairColor = chartSettings.crosshairColor ?? '#787B86';
+    const crosshairColor = chartSettings.crosshairColor ?? '#9598A1';
     const scaleLineColor = chartSettings.scaleLineColor ?? '#2E2E2E';
 
     chart.applyOptions({
@@ -5617,7 +5617,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const isLightCanvas = isLightHexColor(chartSettings.backgroundColor);
   const legendPrimaryCls = isLightCanvas ? 'text-[#18181B]' : 'text-[#DBDBDB]';
   const legendMutedCls = isLightCanvas ? 'text-[#52525B]' : 'text-[#9598A1]';
-  const legendDotCls = isLightCanvas ? 'text-[#71717A]' : 'text-[#787B86]';
+  const legendDotCls = isLightCanvas ? 'text-[#71717A]' : 'text-[#9598A1]';
   legendMetaRef.current = {
     symbol: pane.symbol,
     invertJpyUsd: pane.invertJpyUsd,
@@ -6146,7 +6146,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                               }
                               className="w-14 h-6 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 text-right text-[11px] tabular-nums text-[#F2F2F2] disabled:opacity-40"
                             />
-                            <span className="text-[10px] text-[#787B86]">pips</span>
+                            <span className="text-[10px] text-[#9598A1]">pips</span>
                           </div>
                         </div>
                         <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -6171,7 +6171,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                               }
                               className="w-14 h-6 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 text-right text-[11px] tabular-nums text-[#F2F2F2] disabled:opacity-40"
                             />
-                            <span className="text-[10px] text-[#787B86]">pips</span>
+                            <span className="text-[10px] text-[#9598A1]">pips</span>
                           </div>
                         </div>
                         <label className="flex items-center justify-between text-[11px] text-[#DBDBDB] pt-0.5 cursor-pointer">
@@ -6702,7 +6702,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                         {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-[#787B86]">
+                    <div className="flex items-center justify-between text-[10px] text-[#9598A1]">
                       <span>Size: {syncedSizeShortLabel}</span>
                       <span>{syncedBracketSummary || 'No auto SL/TP'}</span>
                     </div>
@@ -6842,7 +6842,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           >
             {ctxDrawing ? (
               <>
-                <div className="px-4 py-1.5 text-[11px] text-[#787B86] border-b border-[#2E2E2E] truncate">
+                <div className="px-4 py-1.5 text-[11px] text-[#9598A1] border-b border-[#2E2E2E] truncate">
                   {isMultiCtx ? `${ctxIds.length} Drawings Selected` : ctxDrawing.name}
                 </div>
                 {!isMultiCtx && (
@@ -6854,7 +6854,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                     }}
                     className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#F2F2F2]"
                   >
-                    <Settings className="w-3.5 h-3.5 text-[#787B86]" />
+                    <Settings className="w-3.5 h-3.5 text-[#9598A1]" />
                     <span>Settings…</span>
                   </button>
                 )}
@@ -6868,10 +6868,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                 >
                   <span className="flex items-center gap-2">
-                    <Copy className="w-3.5 h-3.5 text-[#787B86]" />
+                    <Copy className="w-3.5 h-3.5 text-[#9598A1]" />
                     <span>{isMultiCtx ? `Clone (${ctxIds.length})` : 'Clone'}</span>
                   </span>
-                  <span className="text-[10px] font-mono text-[#787B86]">Ctrl+D</span>
+                  <span className="text-[10px] font-mono text-[#9598A1]">Ctrl+D</span>
                 </button>
                 <button
                   type="button"
@@ -6885,7 +6885,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   {ctxDrawing.locked ? (
                     <Unlock className="w-3.5 h-3.5 text-[#2962FF]" />
                   ) : (
-                    <Lock className="w-3.5 h-3.5 text-[#787B86]" />
+                    <Lock className="w-3.5 h-3.5 text-[#9598A1]" />
                   )}
                   <span>
                     {ctxDrawing.locked ? 'Unlock' : 'Lock'}
@@ -6903,7 +6903,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       }}
                       className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                     >
-                      <ArrowUpToLine className="w-3.5 h-3.5 text-[#787B86]" />
+                      <ArrowUpToLine className="w-3.5 h-3.5 text-[#9598A1]" />
                       <span>Bring to Front</span>
                     </button>
                     <button
@@ -6914,7 +6914,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       }}
                       className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                     >
-                      <ArrowDownToLine className="w-3.5 h-3.5 text-[#787B86]" />
+                      <ArrowDownToLine className="w-3.5 h-3.5 text-[#9598A1]" />
                       <span>Send to Back</span>
                     </button>
                   </>
@@ -6929,7 +6929,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                   }}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                 >
-                  <EyeOff className="w-3.5 h-3.5 text-[#787B86]" />
+                  <EyeOff className="w-3.5 h-3.5 text-[#9598A1]" />
                   <span>{isMultiCtx ? `Hide (${ctxIds.length})` : 'Hide'}</span>
                 </button>
                 <div className="border-t border-[#2E2E2E] my-1" />
@@ -6946,7 +6946,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{isMultiCtx ? `Remove (${ctxIds.length})` : 'Remove'}</span>
                   </span>
-                  <span className="text-[10px] font-mono text-[#787B86]">Del</span>
+                  <span className="text-[10px] font-mono text-[#9598A1]">Del</span>
                 </button>
               </>
             ) : (() => {
@@ -7017,7 +7017,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                       <Bell className="w-3.5 h-3.5 text-[#F7A600]" />
                       <span>Add Alert @ {priceLabel}</span>
                     </span>
-                    <span className="text-[10px] text-[#787B86]">Alt+A</span>
+                    <span className="text-[10px] text-[#9598A1]">Alt+A</span>
                   </button>
                   <button
                     type="button"
@@ -7028,7 +7028,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                     }}
                     className="w-full flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                   >
-                    <Copy className="w-3.5 h-3.5 text-[#787B86]" />
+                    <Copy className="w-3.5 h-3.5 text-[#9598A1]" />
                     <span>Copy Price ({priceLabel})</span>
                   </button>
                   <div className="border-t border-[#2E2E2E] my-1" />
@@ -7048,7 +7048,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                     className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#2E2E2E] text-[#DBDBDB]"
                   >
                     <span>Go to Date…</span>
-                    <span className="text-[10px] text-[#787B86]">Alt+G</span>
+                    <span className="text-[10px] text-[#9598A1]">Alt+G</span>
                   </button>
                   <button
                     type="button"
@@ -7063,7 +7063,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                     <span>Buy / Sell Trade Markers</span>
                     <span
                       className={`text-[10px] font-semibold ${
-                        chartSettings.showTradeMarkers ? 'text-[#089981]' : 'text-[#787B86]'
+                        chartSettings.showTradeMarkers ? 'text-[#089981]' : 'text-[#9598A1]'
                       }`}
                     >
                       {chartSettings.showTradeMarkers ? 'ON' : 'OFF'}

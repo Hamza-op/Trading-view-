@@ -8,7 +8,7 @@ import { hexToRgba, normalizeHexColor } from '../drawings/math';
 import { useTradingStore } from '../store/useTradingStore';
 
 const TV_PALETTE: string[] = [
-  '#FFFFFF', '#D1D4DC', '#B2B5BE', '#9598A1', '#787B86', '#5D606B', '#363A45', '#000000',
+  '#FFFFFF', '#D1D4DC', '#B2B5BE', '#9598A1', '#9598A1', '#848794', '#363A45', '#000000',
   '#F23645', '#FF9800', '#FBC02D', '#4CAF50', '#089981', '#00BCD4', '#2962FF', '#9C27B0',
   '#FAA1A4', '#FFCC80', '#FFF59D', '#A5D6A7', '#80CBC4', '#80DEEA', '#90BFF9', '#CE93D8',
   '#B22833', '#E65100', '#F57F17', '#1B5E20', '#00695C', '#006064', '#1848CC', '#6A1B9A',
@@ -289,7 +289,7 @@ const TvWidthDropdown: React.FC<TvWidthDropdownProps> = ({
         ) : (
           <LineStrokePreview width={value} />
         )}
-        <ChevronDown className="w-3 h-3 text-[#787B86]" />
+        <ChevronDown className="w-3 h-3 text-[#9598A1]" />
       </button>
 
       {open && (
@@ -397,7 +397,7 @@ const TvLineStyleDropdown: React.FC<TvLineStyleDropdownProps> = ({
         }`}
       >
         <LineStrokePreview width={1.6} style={value} />
-        <ChevronDown className="w-3 h-3 text-[#787B86]" />
+        <ChevronDown className="w-3 h-3 text-[#9598A1]" />
       </button>
 
       {open && (
@@ -990,7 +990,7 @@ export const DrawingSettingsModal: React.FC = () => {
                             if (next.length > 0) patchStyle({ fibLevels: next });
                           }}
                           aria-label={`Remove fib level ${lv.level}`}
-                          className="text-[#787B86] hover:text-[#F23645] disabled:opacity-30 disabled:pointer-events-none"
+                          className="text-[#9598A1] hover:text-[#F23645] disabled:opacity-30 disabled:pointer-events-none"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -1026,7 +1026,7 @@ export const DrawingSettingsModal: React.FC = () => {
               )}
 
               {/* Subtle TradingView persistence hint */}
-              <div className="pt-2 text-[11px] text-[#787B86]">
+              <div className="pt-2 text-[11px] text-[#9598A1]">
                 Style changes are automatically saved as the default for new {drawing.name} drawings.
               </div>
             </>
@@ -1085,7 +1085,7 @@ export const DrawingSettingsModal: React.FC = () => {
                 value={drawing.text ?? ''}
                 placeholder="Add text..."
                 onChange={(e) => applyLiveUpdate({ text: e.target.value })}
-                className="w-full bg-[#131722] border border-[#363A45] rounded-[4px] px-3 py-2 text-[13px] text-[#F2F2F2] placeholder:text-[#787B86] focus:outline-none focus:border-[#2962FF] resize-none"
+                className="w-full bg-[#131722] border border-[#363A45] rounded-[4px] px-3 py-2 text-[13px] text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none focus:border-[#2962FF] resize-none"
               />
 
               {isRect && (
@@ -1273,7 +1273,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       className={`h-[30px] rounded-[4px] tabular-nums text-[12px] border transition-colors ${
                         active
                           ? 'bg-[#2962FF]/15 border-[#2962FF] text-[#F2F2F2] font-medium'
-                          : 'bg-[#131722] border-[#363A45] text-[#787B86] hover:text-[#DBDBDB]'
+                          : 'bg-[#131722] border-[#363A45] text-[#9598A1] hover:text-[#DBDBDB]'
                       }`}
                     >
                       {tf}
@@ -1282,7 +1282,7 @@ export const DrawingSettingsModal: React.FC = () => {
                 })}
               </div>
 
-              <div className="pt-1 text-[11px] text-[#787B86]">
+              <div className="pt-1 text-[11px] text-[#9598A1]">
                 Visibility settings are also remembered for new {drawing.name} drawings.
               </div>
             </div>
@@ -1382,7 +1382,7 @@ export const DrawingSettingsModal: React.FC = () => {
                                 type="button"
                                 aria-label={`Delete template ${tpl.name}`}
                                 onClick={() => deleteDrawingTemplate(tpl.id)}
-                                className="p-0.5 text-[#787B86] opacity-0 group-hover:opacity-100 hover:text-[#F23645]"
+                                className="p-0.5 text-[#9598A1] opacity-0 group-hover:opacity-100 hover:text-[#F23645]"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>

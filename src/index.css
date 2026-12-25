@@ -32,8 +32,9 @@
   select:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 1px solid #2962FF;
-    outline-offset: 0;
+    outline: 2px solid rgba(41, 98, 255, 0.85);
+    outline-offset: -1px;
+    border-radius: 4px;
   }
 
   html,
@@ -57,6 +58,13 @@
 
   button {
     font-family: inherit;
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  ::selection {
+    background: rgba(41, 98, 255, 0.35);
   }
 }
 
@@ -82,12 +90,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #3D3D3D;
+  background: #4A4A4A;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #4A4A4A;
+  background: #5E5E5E;
 }
 
 /* Prevent unintended text selection while drawing on chart */
@@ -124,12 +132,15 @@
     color: #DBDBDB;
     font-size: 14px;
     white-space: nowrap;
-    transition: background-color 0.06s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
     touch-action: manipulation;
   }
   .tv-btn:hover {
     background-color: #2E2E2E;
     color: #F2F2F2;
+  }
+  .tv-btn:active {
+    background-color: #383838;
   }
   .tv-btn:disabled {
     opacity: 0.3;
@@ -165,13 +176,17 @@
     text-align: left;
     gap: 10px;
   }
+  .tv-menu-item {
+    transition: background-color 0.1s ease;
+  }
   .tv-menu-item:hover {
     background-color: #2E2E2E;
+    color: #F2F2F2;
   }
   .tv-menu-title {
     padding: 8px 16px 4px;
     font-size: 11px;
-    color: #787B86;
+    color: #9598A1;
     letter-spacing: 0.4px;
     text-transform: uppercase;
   }

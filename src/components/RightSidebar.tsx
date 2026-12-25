@@ -450,7 +450,7 @@ export const RightSidebar: React.FC = () => {
                     onChange={(e) => setWatchlistFilter(e.target.value)}
                     placeholder="Filter symbols..."
                     aria-label="Filter watchlist symbols"
-                    className="w-full h-7 bg-[#161616] border border-[#2E2E2E] focus:border-[#2962FF] rounded px-2 text-[11.5px] text-[#DBDBDB] placeholder:text-[#787B86] focus:outline-none"
+                    className="w-full h-7 bg-[#161616] border border-[#2E2E2E] focus:border-[#2962FF] rounded px-2 text-[11.5px] text-[#DBDBDB] placeholder:text-[#9598A1] focus:outline-none"
                   />
                 </div>
 
@@ -553,7 +553,7 @@ export const RightSidebar: React.FC = () => {
                                     —
                                   </span>
                                 ) : datasetsLoading ? (
-                                  <span className="col-span-3 text-right text-[12px] text-[#787B86]">
+                                  <span className="col-span-3 text-right text-[12px] text-[#9598A1]">
                                     —
                                   </span>
                                 ) : (
@@ -861,9 +861,9 @@ export const RightSidebar: React.FC = () => {
           <div className="flex-1 overflow-y-auto divide-y divide-[#2E2E2E]/60">
             {alerts.length === 0 ? (
               <div className="px-4 py-8 text-center text-[12px] text-[#9598A1] space-y-1.5">
-                <Bell className="w-5 h-5 text-[#787B86] mx-auto" />
+                <Bell className="w-5 h-5 text-[#9598A1] mx-auto" />
                 <div>No price alerts yet</div>
-                <div className="text-[11px] text-[#787B86]">
+                <div className="text-[11px] text-[#9598A1]">
                   Click the <strong>+</strong> button on the price scale or right-click the chart to add an alert.
                 </div>
               </div>
@@ -901,7 +901,7 @@ export const RightSidebar: React.FC = () => {
                         </span>
                       </div>
                       <div className="text-[11px] text-[#9598A1] truncate mt-0.5">{alrt.message}</div>
-                      <div className="text-[10px] text-[#787B86] mt-0.5">
+                      <div className="text-[10px] text-[#9598A1] mt-0.5">
                         {alrt.active
                           ? `Active · ${alrt.condition.replace('_', ' ')}`
                           : isBlindHidden

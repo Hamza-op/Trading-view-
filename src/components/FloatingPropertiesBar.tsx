@@ -29,7 +29,7 @@ const SWATCHES = [
   '#AB47BC',
   '#26C6DA',
   '#DBDBDB',
-  '#787B86',
+  '#9598A1',
   '#FFFFFF',
 ];
 
@@ -294,7 +294,7 @@ export const FloatingPropertiesBar: React.FC = () => {
       <div
         onPointerDown={handleDragStart}
         title="Drag toolbar"
-        className="hidden sm:flex items-center justify-center cursor-grab active:cursor-grabbing touch-none px-[2px] text-[#787B86] hover:text-[#DBDBDB] shrink-0"
+        className="hidden sm:flex items-center justify-center cursor-grab active:cursor-grabbing touch-none px-[2px] text-[#9598A1] hover:text-[#DBDBDB] shrink-0"
       >
         <GripVertical className="w-[18px] h-[18px]" strokeWidth={1.75} />
       </div>
@@ -867,7 +867,7 @@ export const FloatingPropertiesBar: React.FC = () => {
                         updateDrawing(drawing.id, { visibleTimeframes: next.length ? next : [tf] });
                       }}
                       className={`px-2 py-1 rounded text-[12px] font-mono ${
-                        checked ? 'bg-[#2962FF] text-white' : 'bg-[#0F0F0F] text-[#787B86]'
+                        checked ? 'bg-[#2962FF] text-white' : 'bg-[#0F0F0F] text-[#9598A1]'
                       }`}
                     >
                       {tf}

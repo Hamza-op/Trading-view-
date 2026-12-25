@@ -64,7 +64,7 @@ export const QuickIntervalModal: React.FC<QuickIntervalModalProps> = ({
           placeholder="15, 60, 4h, D, W, M"
           className="w-full bg-[#0F0F0F] border border-[#2962FF] rounded px-3 py-2 text-center text-2xl font-semibold text-[#F2F2F2] tracking-wide focus:outline-none"
         />
-        <div className={`text-xs min-h-[18px] ${parsed ? 'text-[#089981]' : 'text-[#787B86]'}`}>
+        <div className={`text-xs min-h-[18px] ${parsed ? 'text-[#089981]' : 'text-[#9598A1]'}`}>
           {parsed
             ? `${INTERVAL_DISPLAY_LABEL[parsed]} (${parsed}) — Press Enter`
             : 'Try: 1, 5, 15, 30, 60, 4h, D, W, M'}

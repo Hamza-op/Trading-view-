@@ -153,7 +153,7 @@ export const ShortcutsModal: React.FC = () => {
 
         <div className="px-4 py-2.5 border-b border-[#2E2E2E] bg-[#161616]">
           <div className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 text-[#787B86] absolute left-2.5 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#9598A1] absolute left-2.5 pointer-events-none" />
             <input
               type="text"
               autoFocus
@@ -161,14 +161,14 @@ export const ShortcutsModal: React.FC = () => {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search shortcuts (e.g. invert, copy, magnet, replay, zoom)..."
               data-testid="shortcuts-search-input"
-              className="w-full pl-8 pr-7 py-1.5 rounded bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] outline-none text-xs text-[#F2F2F2] placeholder-[#787B86]"
+              className="w-full pl-8 pr-7 py-1.5 rounded bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] outline-none text-xs text-[#F2F2F2] placeholder-[#9598A1]"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="Clear shortcut search"
-                className="absolute right-2 text-[#787B86] hover:text-[#F2F2F2]"
+                className="absolute right-2 text-[#9598A1] hover:text-[#F2F2F2]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

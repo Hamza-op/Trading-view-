@@ -873,7 +873,7 @@ export const BottomDrawer: React.FC = () => {
                   positions.length === 0 ? (
                     <div className="py-6 text-center text-[#9598A1] border border-[#2E2E2E] rounded bg-[#0F0F0F]/50 space-y-2">
                       <div>No open positions in Paper Trading.</div>
-                      <div className="text-[11px] text-[#787B86]">
+                      <div className="text-[11px] text-[#9598A1]">
                         Use the top-left <strong className="text-[#F23645]">SELL</strong> /{' '}
                         <strong className="text-[#2962FF]">BUY</strong> buttons, click{' '}
                         <strong className="text-[#DBDBDB]">+</strong> on the price scale, or press{' '}
@@ -1245,7 +1245,7 @@ export const BottomDrawer: React.FC = () => {
                                       <span className="text-[#F23645]">
                                         {ev.stopLoss != null ? formatPrice(ev.stopLoss, ev.symbol) : '—'}
                                       </span>
-                                      <span className="text-[#5D606B] mx-1">/</span>
+                                      <span className="text-[#848794] mx-1">/</span>
                                       <span className="text-[#089981]">
                                         {ev.takeProfit != null ? formatPrice(ev.takeProfit, ev.symbol) : '—'}
                                       </span>
@@ -1256,7 +1256,7 @@ export const BottomDrawer: React.FC = () => {
                                     <td
                                       className={`py-1.5 text-right font-semibold whitespace-nowrap ${
                                         ev.pnlUsd == null
-                                          ? 'text-[#787B86]'
+                                          ? 'text-[#9598A1]'
                                           : ev.pnlUsd >= 0
                                           ? 'text-[#089981]'
                                           : 'text-[#F23645]'
@@ -1710,7 +1710,7 @@ export const BottomDrawer: React.FC = () => {
                               {run.tradeCount < 30 && (
                                 <span
                                   title="Sample size < 30 trades"
-                                  className="ml-1 text-[9px] text-[#F59E0B]"
+                                  className="ml-1 text-[10px] text-[#F59E0B]"
                                 >
                                   (&lt;30)
                                 </span>

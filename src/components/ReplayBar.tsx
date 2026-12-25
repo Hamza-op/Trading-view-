@@ -372,7 +372,7 @@ export const ReplayBar: React.FC = () => {
     ? 'bg-white border-[#D1D4DC] text-[#131722] shadow-xl'
     : 'bg-[#1E1E1E] border-[#2E2E2E] text-[#DBDBDB] shadow-2xl';
   const hoverCls = isLight ? 'hover:bg-[#F0F3FA]' : 'hover:bg-[#2E2E2E]';
-  const mutedCls = isLight ? 'text-[#6A6D78]' : 'text-[#9598A1]';
+  const mutedCls = isLight ? 'text-[#8A8D99]' : 'text-[#9598A1]';
   const sepCls = isLight ? 'bg-[#E0E3EB]' : 'bg-[#2E2E2E]';
   const inputCls = isLight
     ? 'bg-[#F0F3FA] border-[#D1D4DC] text-[#131722]'

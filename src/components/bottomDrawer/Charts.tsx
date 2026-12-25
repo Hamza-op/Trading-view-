@@ -181,7 +181,7 @@ export const RHistogramSvg: React.FC<{ buckets: RDistributionBucket[] }> = ({ bu
           const pct = Math.round((b.count / maxCount) * 100);
           return (
             <div key={b.label} className="flex flex-col items-center h-full justify-end gap-1">
-              <span className="text-[9px] font-mono text-[#DBDBDB] tabular-nums">
+              <span className="text-[10px] font-mono text-[#DBDBDB] tabular-nums">
                 {b.count > 0 ? b.count : ''}
               </span>
               <div className="w-full flex-1 flex items-end">
@@ -196,7 +196,7 @@ export const RHistogramSvg: React.FC<{ buckets: RDistributionBucket[] }> = ({ bu
                   }`}
                 />
               </div>
-              <span className="text-[9px] font-mono text-[#9598A1] whitespace-nowrap">{b.label}</span>
+              <span className="text-[10px] font-mono text-[#9598A1] whitespace-nowrap">{b.label}</span>
             </div>
           );
         })}

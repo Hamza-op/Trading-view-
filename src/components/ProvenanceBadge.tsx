@@ -93,7 +93,7 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({
         data-testid="provenance-badge"
         className="inline-flex items-center gap-1.5 text-[12px] text-[#9598A1] cursor-pointer"
       >
-        <span className="w-1.5 h-1.5 rounded-full bg-[#787B86] animate-pulse shrink-0" />
+        <span className="w-1.5 h-1.5 rounded-full bg-[#9598A1] animate-pulse shrink-0" />
         {!compact && <span>Connecting…</span>}
       </button>
     );

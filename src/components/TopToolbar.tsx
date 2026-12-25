@@ -274,7 +274,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
         className={`p-1 sm:p-0.5 ${
           favoriteTimeframes.includes(tf)
             ? 'text-[#F7A600]'
-            : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
+            : 'text-[#9598A1] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
         }`}
       >
         <Star
@@ -503,7 +503,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
                         className={`p-1 sm:p-0.5 shrink-0 transition-opacity ${
                           isFav
                             ? 'text-[#F7A600] opacity-100'
-                            : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
+                            : 'text-[#9598A1] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
                         }`}
                       >
                         <Star

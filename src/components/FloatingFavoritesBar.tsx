@@ -87,7 +87,7 @@ export const FloatingFavoritesBar: React.FC = () => {
       <div
         onPointerDown={onPointerDown}
         title="Drag Favorites Toolbar"
-        className="cursor-grab active:cursor-grabbing touch-none px-0.5 text-[#787B86] hover:text-[#DBDBDB] shrink-0"
+        className="cursor-grab active:cursor-grabbing touch-none px-0.5 text-[#9598A1] hover:text-[#DBDBDB] shrink-0"
       >
         <GripVertical className="w-3.5 h-3.5" />
       </div>
@@ -117,7 +117,7 @@ export const FloatingFavoritesBar: React.FC = () => {
         onClick={() => setShowFavoritesBar(false)}
         aria-label="Hide Favorites Toolbar"
         title="Hide Favorites Toolbar"
-        className="p-1 text-[#787B86] hover:text-[#DBDBDB] shrink-0"
+        className="p-1 text-[#9598A1] hover:text-[#DBDBDB] shrink-0"
       >
         <X className="w-3 h-3" />
       </button>

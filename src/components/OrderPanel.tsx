@@ -851,7 +851,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <div className="flex items-center justify-between text-[10.5px] text-[#787B86] tabular-nums">
+                <div className="flex items-center justify-between text-[10.5px] text-[#9598A1] tabular-nums">
                   <span>{formatOrderVolumeUnits(activePane.symbol, effectiveLots)}</span>
                   <span>Margin: ${estMarginUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
@@ -1010,7 +1010,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                   ) : null}
 
                   <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-[#787B86] mr-0.5">R:R</span>
+                    <span className="text-[10px] text-[#9598A1] mr-0.5">R:R</span>
                     {RR_PRESETS.map((r) => {
                       const active =
                         slEnabled && slCalc.pips > 0 && Math.abs(tpCalc.pips / slCalc.pips - r) < 0.08;
