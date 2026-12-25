@@ -35,6 +35,14 @@ if (bar.close > dcEntry.upper && bar.close > sma) {
   broker.sell({ sl, riskPct: params.riskPct, tag: 'Turtle Short' });
 }`;
 
+export const ALCHEMIST_STRATEGY_ID = 'alchemist_isc_1_0';
+
+export const ALCHEMIST_STRATEGY_DEFAULT_CODE = `// Alchemist ISC 1.0 — All-Session Automated Backtest Engine
+// 1. MSNR Valid & Unused Key Levels (R, S, RBS, SBR, OCL, QM, Strong OB)
+// 2. SMC × LIT (LS -> BO -> Inducement sweep -> first fresh valid POI tap)
+// 3. All-Session Liquidity (Asia, London, NY AM, NY PM + prior-session sweeps + 90m micro-cycle)
+// 4. Quarterly Theory (AMDX / XAMD) + Optional SMT Divergence + HTF→LTF Refinement`;
+
 export const W_STRATEGY_ID = 'w_strategy_cult_traders';
 
 export const W_STRATEGY_DEFAULT_CODE = `// W Strategy PRO / Wick Strategy (Cult Traders)
@@ -46,8 +54,31 @@ export const W_STRATEGY_DEFAULT_CODE = `// W Strategy PRO / Wick Strategy (Cult 
 
 export const BUILT_IN_STRATEGIES: StrategyDefinition[] = [
   {
+    id: ALCHEMIST_STRATEGY_ID,
+    name: '1. ★ Alchemist ISC 1.0 (All-Session MSNR + LIT + QT + SMT)',
+    description:
+      'Runs the exact Alchemist ISC 1.0 indicator engine across all 4 sessions (Asia, London, NY AM, NY PM) on fresh, valid, unused MSNR levels with optional SMT & HTF→LTF refinement.',
+    params: [
+      { key: 'minRR', label: 'Min R:R', value: 2.0, min: 1.0, max: 10.0, step: 0.5 },
+      { key: 'swingLength', label: 'Swing Length', value: 3, min: 2, max: 8, step: 1 },
+      { key: 'slAtrBuffer', label: 'SL ATR Buffer', value: 0.15, min: 0, max: 1.5, step: 0.05 },
+      { key: 'riskPct', label: 'Risk % / Trade', value: 1, min: 0.25, max: 5, step: 0.25 },
+      { key: 'allowAsia', label: 'Asia', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'allowLondon', label: 'London', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'allowNewYorkAm', label: 'NY AM', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'allowNewYorkPm', label: 'NY PM', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requireInducement', label: 'LIT Inducement', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requireSessionSetup', label: 'Session Setup', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requireQuarterlyTheory', label: 'Quarterly Theory', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requireSmt', label: 'SMT Divergence', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'refineFromHtf', label: 'HTF→LTF Refine', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'usePartialBe', label: '50% Partial + BE', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+    ],
+    code: ALCHEMIST_STRATEGY_DEFAULT_CODE,
+  },
+  {
     id: 'ema_atr_trailing',
-    name: '1. EMA Crossover + ATR Trailing Stop',
+    name: '2. EMA Crossover + ATR Trailing Stop',
     description: 'Enters on fast/slow EMA momentum cross with dynamic ATR trailing stop and R-multiple target.',
     params: [
       { key: 'fastLen', label: 'Fast EMA', value: 9, min: 3, max: 50, step: 1 },

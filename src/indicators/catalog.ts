@@ -14,18 +14,18 @@ export interface IndicatorCatalogItem {
 /**
  * Alchemist ISC 1.0 Indicator Library.
  * Contains only the two requested book-faithful indicators:
- *   1. MSNR Key Level Marker (all 7 current-TF body levels)
- *   2. Alchemist Entry Points (strict full-book 4-pillar confluence)
+ *   1. MSNR Key Level Marker (valid & unused 7 body-based levels only)
+ *   2. Alchemist Entry Points (all-session SMC × LIT × MSNR × QT × SMT)
  */
 export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
   {
     type: 'msnr_key_levels',
-    name: 'MSNR Key Level Marker (7 Levels)',
+    name: 'MSNR Key Level Marker (Valid Only)',
     shortName: 'MSNR Key Levels',
     category: 'Smart Money & Sessions',
     pane: 'overlay',
     description:
-      'Marks all 7 MSNR body-based key levels on the active timeframe: Resistance, Support, RBS, SBR, OCL, Quasimodo (QM), and Sweep + Engulfing Strong OB.',
+      'Marks ONLY fresh, valid, unused MSNR body-based key levels on the active timeframe: Resistance, Support, RBS, SBR, OCL, Quasimodo (QM), and Sweep + Engulfing Strong OB.',
     defaultParams: {
       swingLength: 4,
       maxLevels: 18,
@@ -34,7 +34,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
       showOcl: true,
       showQm: true,
       showStrongOb: true,
-      showMitigated: false,
+      showTimeframeTag: true,
     },
     defaultColors: {
       resistance: '#F23645',
@@ -47,23 +47,32 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
   },
   {
     type: 'alchemist_entries',
-    name: 'Alchemist Entry Points (ISC 1.0 Strict)',
+    name: 'Alchemist Entry Points (All-Session ISC 1.0)',
     shortName: 'Alchemist Entries',
     category: 'Smart Money & Sessions',
     pane: 'overlay',
     description:
-      'Strict full-book ISC 1.0 entries: SMC × LIT (LS → BO → Inducement) + MSNR POI + ICT Asia/Killzone + Quarterly Theory (AMDX/XAMD) + SMT Divergence.',
+      'All-session (Asia, London, NY AM, NY PM) ISC 1.0 entries on first fresh valid MSNR taps: SMC × LIT + Session Sweep/Fibo + Quarterly Theory + SMT Divergence + HTF→LTF refinement.',
     defaultParams: {
       swingLength: 3,
       minRR: 2.0,
+      slAtrBuffer: 0.15,
+      cooldownBars: 5,
+      allowAsia: true,
+      allowLondon: true,
+      allowNewYorkAm: true,
+      allowNewYorkPm: true,
       asiaStartUtc: 0,
       asiaEndUtc: 5,
       qtUtcOffset: -4,
       requireInducement: true,
-      requireAsiaKillzone: true,
+      requireSessionSetup: true,
       requireQuarterlyTheory: true,
       requireSmt: true,
       refineFromHtf: true,
+      showSlTp: true,
+      showBadges: true,
+      showSessionTag: true,
     },
     defaultColors: {
       buy: '#089981',

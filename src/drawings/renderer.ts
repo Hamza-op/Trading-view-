@@ -394,11 +394,11 @@ function renderMsnrKeyLevelsOverlay(
   const showOcl = ind.params.showOcl !== false;
   const showQm = ind.params.showQm !== false;
   const showStrongOb = ind.params.showStrongOb !== false;
-  const showMitigated = Boolean(ind.params.showMitigated);
+  const showTimeframeTag = ind.params.showTimeframeTag !== false;
 
   const levels = memoizeCandleCalc(
     mapper.candles,
-    `msnr_kl:${timeframe}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showOcl}:${showQm}:${showStrongOb}:${showMitigated}`,
+    `msnr_kl:${timeframe}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showOcl}:${showQm}:${showStrongOb}`,
     () =>
       calcMsnrKeyLevels(mapper.candles, {
         swingLength,
@@ -408,7 +408,8 @@ function renderMsnrKeyLevelsOverlay(
         showOcl,
         showQm,
         showStrongOb,
-        showMitigated,
+        onlyValid: true,
+        includeHistorical: false,
       })
   );
 
@@ -430,8 +431,7 @@ function renderMsnrKeyLevelsOverlay(
 
     const rawStartX = mapper.timeToX(lv.originTime);
     const startX = Math.max(0, rawStartX ?? 0);
-    const rawEndX = lv.mitigated ? mapper.timeToX(lv.endTime) : plotRight;
-    const endX = Math.min(plotRight, rawEndX ?? plotRight);
+    const endX = plotRight;
     if (endX <= startX + 3 || startX > plotRight - 10) continue;
 
     let color = colRes;
@@ -456,7 +456,7 @@ function renderMsnrKeyLevelsOverlay(
       lineWidth = 1.3;
     }
 
-    const alpha = lv.mitigated ? 0.36 : 0.9;
+    const alpha = 0.92;
 
     // Subtle shaded body zone for Engulfing x Strong OB
     if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
@@ -465,7 +465,7 @@ function renderMsnrKeyLevelsOverlay(
       if (yTop != null && yBot != null) {
         const zTop = Math.min(yTop, yBot);
         const zH = Math.max(2, Math.abs(yBot - yTop));
-        ctx.fillStyle = hexToRgba(color, (lv.mitigated ? 0.05 : 0.14) * fillScale);
+        ctx.fillStyle = hexToRgba(color, 0.14 * fillScale);
         ctx.fillRect(startX, zTop, endX - startX, zH);
       }
     }
@@ -480,7 +480,7 @@ function renderMsnrKeyLevelsOverlay(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Small origin marker dot for QM left shoulder or anchor tick for OCL
+    // Origin marker dot for QM left shoulder or anchor tick for OCL
     if (rawStartX != null && rawStartX >= 2 && rawStartX <= plotRight - 6) {
       if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
         ctx.fillStyle = hexToRgba(color, alpha);
@@ -497,24 +497,8 @@ function renderMsnrKeyLevelsOverlay(
       }
     }
 
-    // Label pill prefixed with active timeframe so HTF -> LTF refinement is immediately clear
-    const tagText = isCompact ? lv.label : `${timeframe} ${lv.label}`;
-    const tagColor = lv.mitigated ? hexToRgba(color, 0.55) : color;
-    if (lv.mitigated) {
-      placer.drawInlineTag(
-        ctx,
-        tagText,
-        tagColor,
-        Math.max(20, Math.min(endX - 18, plotRight - 24)),
-        y - 4,
-        'center',
-        plotRight,
-        plotH,
-        0.22
-      );
-    } else {
-      placer.drawRightTag(ctx, tagText, tagColor, plotRight - 2, y - 3, plotH, 0.34);
-    }
+    const tagText = !showTimeframeTag || isCompact ? lv.label : `${timeframe} ${lv.label}`;
+    placer.drawRightTag(ctx, tagText, color, plotRight - 2, y - 3, plotH, 0.34);
   }
 
   ctx.restore();
@@ -531,14 +515,26 @@ function renderAlchemistEntriesOverlay(
 ) {
   const swingLength = Math.max(1, Math.min(8, Math.round(Number(ind.params.swingLength) || 3)));
   const minRR = Math.max(1.0, Math.min(20.0, Number(ind.params.minRR) || 2.0));
+  const slAtrBuffer = Math.max(0, Math.min(2.0, Number(ind.params.slAtrBuffer ?? 0.15)));
+  const cooldownBars = Math.max(1, Math.min(50, Math.round(Number(ind.params.cooldownBars ?? 5))));
+  const allowAsia = ind.params.allowAsia !== false;
+  const allowLondon = ind.params.allowLondon !== false;
+  const allowNewYorkAm = ind.params.allowNewYorkAm !== false;
+  const allowNewYorkPm = ind.params.allowNewYorkPm !== false;
   const asiaStartUtc = Number(ind.params.asiaStartUtc ?? 0);
   const asiaEndUtc = Number(ind.params.asiaEndUtc ?? 5);
   const qtUtcOffset = Number(ind.params.qtUtcOffset ?? -4);
   const requireInducement = ind.params.requireInducement !== false;
-  const requireAsiaKillzone = ind.params.requireAsiaKillzone !== false;
+  const requireSessionSetup =
+    ind.params.requireSessionSetup !== undefined
+      ? ind.params.requireSessionSetup !== false
+      : ind.params.requireAsiaKillzone !== false;
   const requireQuarterlyTheory = ind.params.requireQuarterlyTheory !== false;
   const requireSmt = ind.params.requireSmt !== false;
   const refineFromHtf = ind.params.refineFromHtf !== false;
+  const showSlTp = ind.params.showSlTp !== false;
+  const showBadges = ind.params.showBadges !== false;
+  const showSessionTag = ind.params.showSessionTag !== false;
 
   const smtSig = smtContext && smtContext.candles.length > 0
     ? `${smtContext.twinSymbol}:${smtContext.inverse ? 1 : 0}:${smtContext.candles.length}:${smtContext.candles[smtContext.candles.length - 1].time}:${smtContext.candles[smtContext.candles.length - 1].close}`
@@ -549,21 +545,28 @@ function renderAlchemistEntriesOverlay(
 
   const result = memoizeCandleCalc(
     mapper.candles,
-    `alch:${mapper.symbol}:${timeframe}:${swingLength}:${minRR}:${asiaStartUtc}:${asiaEndUtc}:${qtUtcOffset}:${requireInducement}:${requireAsiaKillzone}:${requireQuarterlyTheory}:${requireSmt}:${refineFromHtf}:${smtSig}:${htfSig}`,
+    `alch:${mapper.symbol}:${timeframe}:${swingLength}:${minRR}:${slAtrBuffer}:${cooldownBars}:${allowAsia}:${allowLondon}:${allowNewYorkAm}:${allowNewYorkPm}:${asiaStartUtc}:${asiaEndUtc}:${qtUtcOffset}:${requireInducement}:${requireSessionSetup}:${requireQuarterlyTheory}:${requireSmt}:${refineFromHtf}:${showSessionTag}:${smtSig}:${htfSig}`,
     () =>
       calcAlchemistEntries(mapper.candles, {
         symbol: mapper.symbol,
         timeframe,
         swingLength,
         minRR,
+        slAtrBuffer,
+        cooldownBars,
+        allowAsia,
+        allowLondon,
+        allowNewYorkAm,
+        allowNewYorkPm,
         asiaStartUtc,
         asiaEndUtc,
         qtUtcOffset,
         requireInducement,
-        requireAsiaKillzone,
+        requireSessionSetup,
         requireQuarterlyTheory,
         requireSmt,
         refineFromHtf,
+        showSessionTag,
         smtContext,
         htfContext,
       })
@@ -577,8 +580,6 @@ function renderAlchemistEntriesOverlay(
 
   ctx.save();
 
-  // Clean Chart Style: entry arrows + compact confluence badge + short SL/TP ticks & price labels ONLY
-  // (No structure lines, no inducement lines, no QT strip)
   for (const sig of result.signals) {
     const x = mapper.timeToX(sig.time);
     const bar = mapper.candles[sig.idx];
@@ -605,45 +606,49 @@ function renderAlchemistEntriesOverlay(
     ctx.stroke();
 
     // 2. Compact Confluence Badge
-    const badgeY = isBuy ? arrowBaseY + 12 : arrowBaseY - 4;
-    const badgeText = isCompact ? `${isBuy ? 'BUY' : 'SELL'} 1:${sig.rr.toFixed(1)}R` : sig.badge;
-    placer.drawInlineTag(ctx, badgeText, col, x, badgeY, 'center', plotRight, plotH, 0.45);
+    if (showBadges) {
+      const badgeY = isBuy ? arrowBaseY + 12 : arrowBaseY - 4;
+      const badgeText = isCompact ? `${isBuy ? 'BUY' : 'SELL'} 1:${sig.rr.toFixed(1)}R` : sig.badge;
+      placer.drawInlineTag(ctx, badgeText, col, x, badgeY, 'center', plotRight, plotH, 0.45);
+    }
 
     // 3. Short dashed SL and TP price ticks + exact formatted price labels
-    const tickEndX = Math.min(plotRight - 4, x + 48);
-    if (tickEndX > x + 6) {
-      const ySl = mapper.priceToY(sig.slPrice);
-      if (ySl != null && ySl >= 8 && ySl <= plotH - 8) {
-        ctx.strokeStyle = hexToRgba(colSl, 0.88);
-        ctx.lineWidth = 1.1;
-        ctx.setLineDash([3, 2]);
-        ctx.beginPath();
-        ctx.moveTo(x, ySl);
-        ctx.lineTo(tickEndX, ySl);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
-        ctx.fillStyle = colSl;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`SL ${formatPrice(sig.slPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), ySl);
-      }
+    if (showSlTp) {
+      const tickEndX = Math.min(plotRight - 4, x + 48);
+      if (tickEndX > x + 6) {
+        const ySl = mapper.priceToY(sig.slPrice);
+        if (ySl != null && ySl >= 8 && ySl <= plotH - 8) {
+          ctx.strokeStyle = hexToRgba(colSl, 0.88);
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.moveTo(x, ySl);
+          ctx.lineTo(tickEndX, ySl);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+          ctx.fillStyle = colSl;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`SL ${formatPrice(sig.slPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), ySl);
+        }
 
-      const yTp = mapper.priceToY(sig.tpPrice);
-      if (yTp != null && yTp >= 8 && yTp <= plotH - 8) {
-        ctx.strokeStyle = hexToRgba(colTp, 0.88);
-        ctx.lineWidth = 1.1;
-        ctx.setLineDash([3, 2]);
-        ctx.beginPath();
-        ctx.moveTo(x, yTp);
-        ctx.lineTo(tickEndX, yTp);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
-        ctx.fillStyle = colTp;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`TP ${formatPrice(sig.tpPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), yTp);
+        const yTp = mapper.priceToY(sig.tpPrice);
+        if (yTp != null && yTp >= 8 && yTp <= plotH - 8) {
+          ctx.strokeStyle = hexToRgba(colTp, 0.88);
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.moveTo(x, yTp);
+          ctx.lineTo(tickEndX, yTp);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+          ctx.fillStyle = colTp;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`TP ${formatPrice(sig.tpPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), yTp);
+        }
       }
     }
   }

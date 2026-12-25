@@ -25,8 +25,12 @@ export interface MsnrKeyLevel {
   originTime: number;
   confirmIdx: number; // Causal bar index when level becomes known (zero lookahead)
   confirmTime: number;
-  endTime: number; // Mitigation/break time if mitigated, otherwise last candle time
-  mitigated: boolean;
+  endTime: number; // Invalidated/used time if no longer fresh, otherwise last candle time
+  used: boolean; // True if any COMPLETED bar after confirmIdx already tapped/used the level
+  firstTapIdx?: number; // First bar index after confirmIdx that tapped the level (incl. live bar n-1)
+  invalidated: boolean; // True if broken/violated per PDF rules
+  invalidatedIdx?: number;
+  mitigated: boolean; // Convenience alias: used || invalidated
   mitigatedIdx?: number;
   touches: number;
   label: string; // 'R', 'S', 'RBS', 'SBR', 'OCL', 'QM', 'Strong OB'
@@ -40,7 +44,10 @@ export interface MsnrKeyLevelsOptions {
   showOcl?: boolean;
   showQm?: boolean;
   showStrongOb?: boolean;
-  showMitigated?: boolean;
+  /** Default true: only return fresh, valid, unused levels per Alchemist ISC 1.0 PDF rules. */
+  onlyValid?: boolean;
+  /** Internal flag used by Alchemist Entries to evaluate historical causal validity at bar `i`. */
+  includeHistorical?: boolean;
 }
 
 const PRIORITY_BY_KIND: Record<MsnrKeyLevelKind, number> = {
@@ -73,7 +80,7 @@ function candleRange(c: Candle): number {
 }
 
 /**
- * Computes all 7 MSNR Key Levels from Alchemist ISC 1.0 (pp. 3–4) on the active timeframe:
+ * Computes all 7 MSNR Key Levels from Alchemist ISC 1.0 (pp. 3–4, 17–24, 29–33, 40–45):
  *   1. Resistance (R) — A-shape body turn peak
  *   2. Support (S) — V-shape body turn trough
  *   3. RBS — Resistance Become Support (role reversal after close above R)
@@ -82,8 +89,10 @@ function candleRange(c: Candle): number {
  *   6. QM — Quasimodo (left-shoulder body level after Head sweep + structural break)
  *   7. Strong OB — Engulfing Order Block preceded by a liquidity sweep
  *
- * Strictly causal: each level includes `confirmIdx` representing the exact bar
- * index when it becomes known without lookahead.
+ * Strictly causal and **valid/unused-only** by default:
+ *   - Any level already tapped by a completed bar (`confirmIdx < j < n - 1`) is marked `used` and excluded.
+ *   - Any level broken/violated (wick sweep or close through invalidation) is marked `invalidated` and excluded.
+ *   - If the live/latest candle (`n - 1`) is actively tapping an intact level right now, it stays visible.
  */
 export function calcMsnrKeyLevels(
   candles: Candle[],
@@ -99,9 +108,11 @@ export function calcMsnrKeyLevels(
   const showOcl = options.showOcl !== false;
   const showQm = options.showQm !== false;
   const showStrongOb = options.showStrongOb !== false;
-  const showMitigated = Boolean(options.showMitigated);
+  const includeHistorical = Boolean(options.includeHistorical);
+  const onlyValid = includeHistorical ? false : options.onlyValid !== false;
 
-  const lastTime = candles[n - 1].time;
+  const lastBar = candles[n - 1];
+  const lastTime = lastBar.time;
   const atrArr = calcATR(candles, Math.min(14, Math.max(2, n - 2)));
 
   let avgRange = 0;
@@ -112,6 +123,97 @@ export function calcMsnrKeyLevels(
   const getAtr = (idx: number): number => {
     const v = atrArr[idx];
     return v != null && Number.isFinite(v) && v > 0 ? v : avgRange;
+  };
+
+  const evaluateLifecycle = (opts: {
+    startIdx: number;
+    price: number;
+    side: 'bull' | 'bear';
+    invalidationPrice: number;
+    closeInvalidation?: number;
+    wickInvalidates?: boolean;
+    tapPrice: number;
+    requireLatestOnCorrectSide?: boolean;
+  }): {
+    used: boolean;
+    firstTapIdx?: number;
+    invalidated: boolean;
+    invalidatedIdx?: number;
+    mitigated: boolean;
+    mitigatedIdx?: number;
+    endTime: number;
+    touches: number;
+  } => {
+    const {
+      startIdx,
+      price,
+      side,
+      invalidationPrice,
+      closeInvalidation = invalidationPrice,
+      wickInvalidates = true,
+      tapPrice,
+      requireLatestOnCorrectSide = false,
+    } = opts;
+
+    let used = false;
+    let firstTapIdx: number | undefined;
+    let invalidated = false;
+    let invalidatedIdx: number | undefined;
+    let touches = 0;
+
+    for (let j = startIdx + 1; j < n; j++) {
+      const c = candles[j];
+      const isLiveBar = j === n - 1;
+
+      const broken =
+        side === 'bear'
+          ? (wickInvalidates && c.high > invalidationPrice) || c.close > closeInvalidation
+          : (wickInvalidates && c.low < invalidationPrice) || c.close < closeInvalidation;
+
+      if (broken) {
+        invalidated = true;
+        invalidatedIdx = j;
+        break;
+      }
+
+      const tapped = side === 'bear' ? c.high >= tapPrice : c.low <= tapPrice;
+      if (tapped) {
+        touches++;
+        if (firstTapIdx == null) firstTapIdx = j;
+        if (!isLiveBar) used = true;
+      }
+    }
+
+    if (requireLatestOnCorrectSide && !invalidated) {
+      if (side === 'bear' && lastBar.close > price) {
+        invalidated = true;
+        invalidatedIdx = n - 1;
+      } else if (side === 'bull' && lastBar.close < price) {
+        invalidated = true;
+        invalidatedIdx = n - 1;
+      }
+    }
+
+    const mitigated = used || invalidated;
+    let mitigatedIdx: number | undefined;
+    if (invalidatedIdx != null && firstTapIdx != null && used) {
+      mitigatedIdx = Math.min(invalidatedIdx, firstTapIdx);
+    } else if (invalidatedIdx != null) {
+      mitigatedIdx = invalidatedIdx;
+    } else if (used && firstTapIdx != null) {
+      mitigatedIdx = firstTapIdx;
+    }
+
+    return {
+      used,
+      firstTapIdx,
+      invalidated,
+      invalidatedIdx,
+      mitigated,
+      mitigatedIdx,
+      endTime: mitigatedIdx != null ? candles[mitigatedIdx].time : lastTime,
+      touches,
+    };
   };
 
   interface BodyPivot {
@@ -139,7 +241,6 @@ export function calcMsnrKeyLevels(
       let isLocalLow = true;
       for (let k = i - swingLen; k <= i + swingLen; k++) {
         if (k === i) continue;
-        // Left side allows >= to win, right side requires strict > to prevent duplicate ties
         if (k < i ? candles[k].high > curr.high : candles[k].high >= curr.high) {
           isLocalHigh = false;
         }
@@ -162,7 +263,6 @@ export function calcMsnrKeyLevels(
       const confirmTime = candles[confirmIdx].time;
 
       if (isATurn) {
-        // Line-chart A-shape peak uses the body junction (close/open peak), NOT the wick high
         const linePeak = currBull && nextBear ? Math.max(curr.close, next.open) : bodyTop(curr);
         pivots.push({
           idx: i,
@@ -175,7 +275,6 @@ export function calcMsnrKeyLevels(
         });
       }
       if (isVTurn) {
-        // Line-chart V-shape trough uses the body junction (close/open trough), NOT the wick low
         const lineTrough = currBear && nextBull ? Math.min(curr.close, next.open) : bodyBot(curr);
         pivots.push({
           idx: i,
@@ -192,39 +291,28 @@ export function calcMsnrKeyLevels(
 
   const allLevels: MsnrKeyLevel[] = [];
 
-  // Process R/S and Flip (RBS/SBR) levels
   for (const p of pivots) {
-    let touches = 0;
-    let mitigated = false;
-    let mitigatedIdx: number | undefined;
-    let endTime = lastTime;
-
+    // Check exact bar where pivot is broken by close (for RBS/SBR role reversal)
+    let closeBreakIdx: number | undefined;
     for (let j = p.confirmIdx + 1; j < n; j++) {
       const c = candles[j];
-      if (p.isHigh) {
-        if (c.close > p.invalidationPrice) {
-          mitigated = true;
-          mitigatedIdx = j;
-          endTime = c.time;
-          break;
-        }
-        if (c.high >= p.price && c.close <= p.invalidationPrice) {
-          touches++;
-        }
-      } else {
-        if (c.close < p.invalidationPrice) {
-          mitigated = true;
-          mitigatedIdx = j;
-          endTime = c.time;
-          break;
-        }
-        if (c.low <= p.price && c.close >= p.invalidationPrice) {
-          touches++;
-        }
+      if (p.isHigh ? c.close > p.invalidationPrice : c.close < p.invalidationPrice) {
+        closeBreakIdx = j;
+        break;
       }
     }
 
-    if (showSR && (!mitigated || showMitigated)) {
+    const life = evaluateLifecycle({
+      startIdx: p.confirmIdx,
+      price: p.price,
+      side: p.isHigh ? 'bear' : 'bull',
+      invalidationPrice: p.invalidationPrice,
+      wickInvalidates: true, // Peak/trough wick sweep consumes liquidity -> no longer untouched R/S
+      tapPrice: p.price,
+      requireLatestOnCorrectSide: true,
+    });
+
+    if (showSR && (!onlyValid || (!life.used && !life.invalidated))) {
       allLevels.push({
         id: `${p.isHigh ? 'R' : 'S'}_${p.idx}`,
         kind: p.isHigh ? 'R' : 'S',
@@ -237,60 +325,36 @@ export function calcMsnrKeyLevels(
         originTime: p.time,
         confirmIdx: p.confirmIdx,
         confirmTime: p.confirmTime,
-        endTime,
-        mitigated,
-        mitigatedIdx,
-        touches,
         label: p.isHigh ? 'R' : 'S',
+        ...life,
       });
     }
 
     // ------------------------------------------------------------------------
     // 2. Role-Reversal Flip Levels (RBS & SBR)
     // ------------------------------------------------------------------------
-    if (showFlip && mitigated && mitigatedIdx != null) {
-      const breakIdx = mitigatedIdx;
-      const breakBar = candles[breakIdx];
-      const flipAtr = getAtr(breakIdx);
-      let flipTouches = 0;
-      let flipMitigated = false;
-      let flipMitIdx: number | undefined;
-      let flipEndTime = lastTime;
-
+    if (showFlip && closeBreakIdx != null) {
+      const breakBar = candles[closeBreakIdx];
+      const flipAtr = getAtr(closeBreakIdx);
       const flipInv = p.isHigh
         ? Math.min(p.price - flipAtr * 0.25, breakBar.low)
         : Math.max(p.price + flipAtr * 0.25, breakBar.high);
+      const closeInv = p.isHigh ? p.price - flipAtr * 0.1 : p.price + flipAtr * 0.1;
 
-      for (let j = breakIdx + 1; j < n; j++) {
-        const c = candles[j];
-        if (p.isHigh) {
-          // RBS (bullish support) invalidated if a bar closes cleanly below p.price - buffer
-          if (c.close < p.price - flipAtr * 0.15) {
-            flipMitigated = true;
-            flipMitIdx = j;
-            flipEndTime = c.time;
-            break;
-          }
-          if (c.low <= p.price && c.close >= p.price - flipAtr * 0.15) {
-            flipTouches++;
-          }
-        } else {
-          // SBR (bearish resistance) invalidated if a bar closes cleanly above p.price + buffer
-          if (c.close > p.price + flipAtr * 0.15) {
-            flipMitigated = true;
-            flipMitIdx = j;
-            flipEndTime = c.time;
-            break;
-          }
-          if (c.high >= p.price && c.close <= p.price + flipAtr * 0.15) {
-            flipTouches++;
-          }
-        }
-      }
+      const flipLife = evaluateLifecycle({
+        startIdx: closeBreakIdx,
+        price: p.price,
+        side: p.isHigh ? 'bull' : 'bear',
+        invalidationPrice: flipInv,
+        closeInvalidation: closeInv,
+        wickInvalidates: false,
+        tapPrice: p.price,
+        requireLatestOnCorrectSide: true,
+      });
 
-      if (!flipMitigated || showMitigated) {
+      if (!onlyValid || (!flipLife.used && !flipLife.invalidated)) {
         allLevels.push({
-          id: `${p.isHigh ? 'RBS' : 'SBR'}_${p.idx}_${breakIdx}`,
+          id: `${p.isHigh ? 'RBS' : 'SBR'}_${p.idx}_${closeBreakIdx}`,
           kind: p.isHigh ? 'RBS' : 'SBR',
           side: p.isHigh ? 'bull' : 'bear',
           price: p.price,
@@ -299,13 +363,10 @@ export function calcMsnrKeyLevels(
           invalidationPrice: flipInv,
           originIdx: p.idx,
           originTime: p.time,
-          confirmIdx: breakIdx,
+          confirmIdx: closeBreakIdx,
           confirmTime: breakBar.time,
-          endTime: flipEndTime,
-          mitigated: flipMitigated,
-          mitigatedIdx: flipMitIdx,
-          touches: flipTouches,
           label: p.isHigh ? 'RBS' : 'SBR',
+          ...flipLife,
         });
       }
     }
@@ -313,7 +374,6 @@ export function calcMsnrKeyLevels(
 
   // --------------------------------------------------------------------------
   // 3. Open Candle Level (OCL_BULL & OCL_BEAR) — Book p. 4
-  //    Boundary between two consecutive solid momentum candles in same direction
   // --------------------------------------------------------------------------
   if (showOcl) {
     for (let i = 2; i < n; i++) {
@@ -353,25 +413,18 @@ export function calcMsnrKeyLevels(
         const levelPrice = b.open;
         const zTop = Math.max(a.close, b.open);
         const zBot = Math.min(a.close, b.open);
-        let touches = 0;
-        let mitigated = false;
-        let mitigatedIdx: number | undefined;
-        let endTime = lastTime;
+        const life = evaluateLifecycle({
+          startIdx: i,
+          price: levelPrice,
+          side: 'bull',
+          invalidationPrice: a.low,
+          closeInvalidation: a.open,
+          wickInvalidates: true,
+          tapPrice: levelPrice,
+          requireLatestOnCorrectSide: false,
+        });
 
-        for (let j = i + 1; j < n; j++) {
-          const c = candles[j];
-          if (c.close < a.open) {
-            mitigated = true;
-            mitigatedIdx = j;
-            endTime = c.time;
-            break;
-          }
-          if (c.low <= levelPrice && c.close >= a.open) {
-            touches++;
-          }
-        }
-
-        if (!mitigated || showMitigated) {
+        if (!onlyValid || (!life.used && !life.invalidated)) {
           allLevels.push({
             id: `OCL_BULL_${i}`,
             kind: 'OCL_BULL',
@@ -384,36 +437,26 @@ export function calcMsnrKeyLevels(
             originTime: b.time,
             confirmIdx: i,
             confirmTime: b.time,
-            endTime,
-            mitigated,
-            mitigatedIdx,
-            touches,
             label: 'OCL',
+            ...life,
           });
         }
       } else if (isBearOcl) {
         const levelPrice = b.open;
         const zTop = Math.max(a.close, b.open);
         const zBot = Math.min(a.close, b.open);
-        let touches = 0;
-        let mitigated = false;
-        let mitigatedIdx: number | undefined;
-        let endTime = lastTime;
+        const life = evaluateLifecycle({
+          startIdx: i,
+          price: levelPrice,
+          side: 'bear',
+          invalidationPrice: a.high,
+          closeInvalidation: a.open,
+          wickInvalidates: true,
+          tapPrice: levelPrice,
+          requireLatestOnCorrectSide: false,
+        });
 
-        for (let j = i + 1; j < n; j++) {
-          const c = candles[j];
-          if (c.close > a.open) {
-            mitigated = true;
-            mitigatedIdx = j;
-            endTime = c.time;
-            break;
-          }
-          if (c.high >= levelPrice && c.close <= a.open) {
-            touches++;
-          }
-        }
-
-        if (!mitigated || showMitigated) {
+        if (!onlyValid || (!life.used && !life.invalidated)) {
           allLevels.push({
             id: `OCL_BEAR_${i}`,
             kind: 'OCL_BEAR',
@@ -426,11 +469,8 @@ export function calcMsnrKeyLevels(
             originTime: b.time,
             confirmIdx: i,
             confirmTime: b.time,
-            endTime,
-            mitigated,
-            mitigatedIdx,
-            touches,
             label: 'OCL',
+            ...life,
           });
         }
       }
@@ -439,30 +479,25 @@ export function calcMsnrKeyLevels(
 
   // --------------------------------------------------------------------------
   // 4. Quasimodo (QM_BEAR & QM_BULL) — Book p. 4
-  //    Bearish: H1 (left shoulder) -> L1 -> H2 (head > H1) -> close below L1
-  //    Bullish: L1 (left shoulder) -> H1 -> L2 (head < L1) -> close above H1
   // --------------------------------------------------------------------------
   if (showQm && pivots.length >= 3) {
     const highPivots = pivots.filter((p) => p.isHigh);
     const lowPivots = pivots.filter((p) => !p.isHigh);
 
-    // Bearish QM
     for (let h = 1; h < highPivots.length; h++) {
       const h2 = highPivots[h];
       const h1 = highPivots[h - 1];
       if (h2.invalidationPrice <= h1.invalidationPrice) continue;
 
-      // Find mid low L1 strictly between H1 and H2 (lowest low between them)
       const betweenLows = lowPivots.filter((lp) => lp.idx > h1.idx && lp.idx < h2.idx);
       if (betweenLows.length === 0) continue;
       const l1 = betweenLows.reduce((minP, cur) =>
         cur.invalidationPrice < minP.invalidationPrice ? cur : minP
       );
 
-      // Scan after H2 for break below L1.invalidationPrice before closing above H2.invalidationPrice
       let breakIdx = -1;
       for (let j = h2.idx + 1; j < n; j++) {
-        if (candles[j].close > h2.invalidationPrice) break;
+        if (candles[j].close > h2.invalidationPrice || candles[j].high > h2.invalidationPrice) break;
         if (candles[j].close < l1.invalidationPrice) {
           breakIdx = j;
           break;
@@ -471,25 +506,17 @@ export function calcMsnrKeyLevels(
       if (breakIdx < 0) continue;
 
       const confirmIdx = Math.max(breakIdx, h2.confirmIdx);
-      let touches = 0;
-      let mitigated = false;
-      let mitigatedIdx: number | undefined;
-      let endTime = lastTime;
+      const life = evaluateLifecycle({
+        startIdx: confirmIdx,
+        price: h1.price,
+        side: 'bear',
+        invalidationPrice: h2.invalidationPrice,
+        wickInvalidates: true,
+        tapPrice: h1.price,
+        requireLatestOnCorrectSide: false,
+      });
 
-      for (let j = confirmIdx + 1; j < n; j++) {
-        const c = candles[j];
-        if (c.close > h2.invalidationPrice) {
-          mitigated = true;
-          mitigatedIdx = j;
-          endTime = c.time;
-          break;
-        }
-        if (c.high >= h1.price && c.close <= h2.invalidationPrice) {
-          touches++;
-        }
-      }
-
-      if (!mitigated || showMitigated) {
+      if (!onlyValid || (!life.used && !life.invalidated)) {
         allLevels.push({
           id: `QM_BEAR_${h1.idx}_${h2.idx}`,
           kind: 'QM_BEAR',
@@ -502,16 +529,12 @@ export function calcMsnrKeyLevels(
           originTime: h1.time,
           confirmIdx,
           confirmTime: candles[confirmIdx].time,
-          endTime,
-          mitigated,
-          mitigatedIdx,
-          touches,
           label: 'QM',
+          ...life,
         });
       }
     }
 
-    // Bullish QM
     for (let l = 1; l < lowPivots.length; l++) {
       const l2 = lowPivots[l];
       const l1 = lowPivots[l - 1];
@@ -525,7 +548,7 @@ export function calcMsnrKeyLevels(
 
       let breakIdx = -1;
       for (let j = l2.idx + 1; j < n; j++) {
-        if (candles[j].close < l2.invalidationPrice) break;
+        if (candles[j].close < l2.invalidationPrice || candles[j].low < l2.invalidationPrice) break;
         if (candles[j].close > h1.invalidationPrice) {
           breakIdx = j;
           break;
@@ -534,25 +557,17 @@ export function calcMsnrKeyLevels(
       if (breakIdx < 0) continue;
 
       const confirmIdx = Math.max(breakIdx, l2.confirmIdx);
-      let touches = 0;
-      let mitigated = false;
-      let mitigatedIdx: number | undefined;
-      let endTime = lastTime;
+      const life = evaluateLifecycle({
+        startIdx: confirmIdx,
+        price: l1.price,
+        side: 'bull',
+        invalidationPrice: l2.invalidationPrice,
+        wickInvalidates: true,
+        tapPrice: l1.price,
+        requireLatestOnCorrectSide: false,
+      });
 
-      for (let j = confirmIdx + 1; j < n; j++) {
-        const c = candles[j];
-        if (c.close < l2.invalidationPrice) {
-          mitigated = true;
-          mitigatedIdx = j;
-          endTime = c.time;
-          break;
-        }
-        if (c.low <= l1.price && c.close >= l2.invalidationPrice) {
-          touches++;
-        }
-      }
-
-      if (!mitigated || showMitigated) {
+      if (!onlyValid || (!life.used && !life.invalidated)) {
         allLevels.push({
           id: `QM_BULL_${l1.idx}_${l2.idx}`,
           kind: 'QM_BULL',
@@ -565,11 +580,8 @@ export function calcMsnrKeyLevels(
           originTime: l1.time,
           confirmIdx,
           confirmTime: candles[confirmIdx].time,
-          endTime,
-          mitigated,
-          mitigatedIdx,
-          touches,
           label: 'QM',
+          ...life,
         });
       }
     }
@@ -577,7 +589,6 @@ export function calcMsnrKeyLevels(
 
   // --------------------------------------------------------------------------
   // 5. Engulfing × Strong OB (OB_BULL & OB_BEAR) — Book p. 4 bottom row
-  //    MUST first sweep liquidity of prior 1–3 bars, then engulf with displacement
   // --------------------------------------------------------------------------
   if (showStrongOb) {
     for (let k = 3; k < n - 1; k++) {
@@ -592,7 +603,6 @@ export function calcMsnrKeyLevels(
       const sweptHigh = ob.high > prevHigh;
 
       if (sweptLow) {
-        // Check 1-candle (k+1) or 2-candle (k+2) bullish engulfing without breaking ob.low
         let confirmIdx = -1;
         for (const e of [k + 1, k + 2]) {
           if (e >= n) break;
@@ -614,25 +624,17 @@ export function calcMsnrKeyLevels(
         }
 
         if (confirmIdx >= 0) {
-          let touches = 0;
-          let mitigated = false;
-          let mitigatedIdx: number | undefined;
-          let endTime = lastTime;
+          const life = evaluateLifecycle({
+            startIdx: confirmIdx,
+            price: obTop,
+            side: 'bull',
+            invalidationPrice: ob.low,
+            wickInvalidates: true,
+            tapPrice: obTop,
+            requireLatestOnCorrectSide: false,
+          });
 
-          for (let j = confirmIdx + 1; j < n; j++) {
-            const c = candles[j];
-            if (c.close < ob.low) {
-              mitigated = true;
-              mitigatedIdx = j;
-              endTime = c.time;
-              break;
-            }
-            if (c.low <= obTop && c.close >= ob.low) {
-              touches++;
-            }
-          }
-
-          if (!mitigated || showMitigated) {
+          if (!onlyValid || (!life.used && !life.invalidated)) {
             allLevels.push({
               id: `OB_BULL_${k}`,
               kind: 'OB_BULL',
@@ -645,11 +647,8 @@ export function calcMsnrKeyLevels(
               originTime: ob.time,
               confirmIdx,
               confirmTime: candles[confirmIdx].time,
-              endTime,
-              mitigated,
-              mitigatedIdx,
-              touches,
               label: 'Strong OB',
+              ...life,
             });
           }
         }
@@ -677,25 +676,17 @@ export function calcMsnrKeyLevels(
         }
 
         if (confirmIdx >= 0) {
-          let touches = 0;
-          let mitigated = false;
-          let mitigatedIdx: number | undefined;
-          let endTime = lastTime;
+          const life = evaluateLifecycle({
+            startIdx: confirmIdx,
+            price: obBot,
+            side: 'bear',
+            invalidationPrice: ob.high,
+            wickInvalidates: true,
+            tapPrice: obBot,
+            requireLatestOnCorrectSide: false,
+          });
 
-          for (let j = confirmIdx + 1; j < n; j++) {
-            const c = candles[j];
-            if (c.close > ob.high) {
-              mitigated = true;
-              mitigatedIdx = j;
-              endTime = c.time;
-              break;
-            }
-            if (c.high >= obBot && c.close <= ob.high) {
-              touches++;
-            }
-          }
-
-          if (!mitigated || showMitigated) {
+          if (!onlyValid || (!life.used && !life.invalidated)) {
             allLevels.push({
               id: `OB_BEAR_${k}`,
               kind: 'OB_BEAR',
@@ -708,11 +699,8 @@ export function calcMsnrKeyLevels(
               originTime: ob.time,
               confirmIdx,
               confirmTime: candles[confirmIdx].time,
-              endTime,
-              mitigated,
-              mitigatedIdx,
-              touches,
               label: 'Strong OB',
+              ...life,
             });
           }
         }
@@ -724,12 +712,11 @@ export function calcMsnrKeyLevels(
   // 6. Prioritization & Same-Side Deduplication
   // --------------------------------------------------------------------------
   allLevels.sort((a, b) => {
-    // Active levels before mitigated
-    if (a.mitigated !== b.mitigated) return a.mitigated ? 1 : -1;
-    // Higher conviction kind first (QM > OB > RBS/SBR > OCL > R/S)
+    const aValid = !a.used && !a.invalidated;
+    const bValid = !b.used && !b.invalidated;
+    if (aValid !== bValid) return aValid ? -1 : 1;
     const pDiff = PRIORITY_BY_KIND[b.kind] - PRIORITY_BY_KIND[a.kind];
     if (pDiff !== 0) return pDiff;
-    // Most recently confirmed first
     return b.confirmIdx - a.confirmIdx;
   });
 
@@ -737,12 +724,15 @@ export function calcMsnrKeyLevels(
   for (const lv of allLevels) {
     const minSep = Math.max(avgRange * 0.35, Math.abs(lv.price) * 0.0002);
     const tooClose = deduped.some(
-      (d) => d.side === lv.side && d.mitigated === lv.mitigated && Math.abs(d.price - lv.price) < minSep
+      (d) =>
+        d.side === lv.side &&
+        d.used === lv.used &&
+        d.invalidated === lv.invalidated &&
+        Math.abs(d.price - lv.price) < minSep
     );
     if (!tooClose) deduped.push(lv);
     if (deduped.length >= maxLevels) break;
   }
 
-  // Return chronologically by confirmation for clean deterministic rendering
   return deduped.sort((a, b) => a.confirmIdx - b.confirmIdx);
 }

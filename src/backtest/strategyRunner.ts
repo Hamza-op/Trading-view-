@@ -12,7 +12,12 @@ import {
 } from '../data/types';
 import { calculatePositionSize } from '../data/instruments';
 import { calcATR, calcDonchianChannel, calcEMA, calcRSI, calcSMA } from '../indicators/calculations';
-import { calcWStrategyCultTraders } from '../indicators/priceAction';
+import {
+  calcAlchemistEntries,
+  calcWStrategyCultTraders,
+  type HtfPoiContext,
+  type SmtContext,
+} from '../indicators/priceAction';
 import {
   TURTLE_STRATEGY_ID,
   buildTurtleChartOverlays,
@@ -23,6 +28,8 @@ import {
 import { closePositionPartialOrFull, createMarketPosition, processBarForBroker } from './broker';
 import { computePerformanceAnalytics } from './analytics';
 import {
+  ALCHEMIST_STRATEGY_DEFAULT_CODE,
+  ALCHEMIST_STRATEGY_ID,
   BUILT_IN_STRATEGIES,
   TURTLE_STRATEGY_DEFAULT_CODE,
   W_STRATEGY_DEFAULT_CODE,
@@ -30,6 +37,8 @@ import {
 } from './strategyCatalog';
 
 export {
+  ALCHEMIST_STRATEGY_DEFAULT_CODE,
+  ALCHEMIST_STRATEGY_ID,
   BUILT_IN_STRATEGIES,
   TURTLE_STRATEGY_DEFAULT_CODE,
   W_STRATEGY_DEFAULT_CODE,
@@ -44,17 +53,244 @@ export interface RunStrategyOptions {
   startingBalance: number;
   friction: InstrumentFriction;
   paramOverrides?: Record<string, number>;
+  smtContext?: SmtContext | null;
+  htfContext?: HtfPoiContext | null;
 }
 
 export function runAutomatedStrategy(options: RunStrategyOptions): {
   result: StrategyBacktestResult;
   error?: string;
 } {
-  const { strategy, symbol, timeframe, candles, startingBalance, friction, paramOverrides } = options;
+  const {
+    strategy,
+    symbol,
+    timeframe,
+    candles,
+    startingBalance,
+    friction,
+    paramOverrides,
+    smtContext,
+    htfContext,
+  } = options;
+
+  if (!candles || candles.length < 10) {
+    return {
+      result: {
+        strategyId: strategy.id,
+        strategyName: strategy.name,
+        symbol,
+        timeframe,
+        trades: [],
+        markers: [],
+        connectors: [],
+        runAt: Date.now(),
+      },
+      error: `Not enough candle data to backtest (${candles?.length ?? 0} bars loaded; need at least 10).`,
+    };
+  }
 
   const paramsObj: Record<string, number> = {};
   for (const p of strategy.params) {
     paramsObj[p.key] = paramOverrides?.[p.key] ?? p.value;
+  }
+
+  const useDedicatedAlchemistEngine =
+    strategy.id === ALCHEMIST_STRATEGY_ID &&
+    strategy.code.trim() === ALCHEMIST_STRATEGY_DEFAULT_CODE.trim();
+
+  if (useDedicatedAlchemistEngine) {
+    const minRR = Math.max(1.0, Math.min(20.0, paramsObj.minRR ?? 2.0));
+    const swingLength = Math.max(1, Math.min(8, Math.round(paramsObj.swingLength ?? 3)));
+    const slAtrBuffer = Math.max(0, Math.min(2.0, paramsObj.slAtrBuffer ?? 0.15));
+    const riskPct = Math.max(0.1, Math.min(10, paramsObj.riskPct ?? 1.0));
+    const usePartialBe = (paramsObj.usePartialBe ?? 0) >= 0.5;
+
+    const { signals, statusNote } = calcAlchemistEntries(candles, {
+      symbol,
+      timeframe,
+      swingLength,
+      minRR,
+      slAtrBuffer,
+      allowAsia: (paramsObj.allowAsia ?? 1) >= 0.5,
+      allowLondon: (paramsObj.allowLondon ?? 1) >= 0.5,
+      allowNewYorkAm: (paramsObj.allowNewYorkAm ?? 1) >= 0.5,
+      allowNewYorkPm: (paramsObj.allowNewYorkPm ?? 1) >= 0.5,
+      requireInducement: (paramsObj.requireInducement ?? 1) >= 0.5,
+      requireSessionSetup: (paramsObj.requireSessionSetup ?? 1) >= 0.5,
+      requireQuarterlyTheory: (paramsObj.requireQuarterlyTheory ?? 1) >= 0.5,
+      requireSmt: (paramsObj.requireSmt ?? 0) >= 0.5,
+      refineFromHtf: (paramsObj.refineFromHtf ?? 1) >= 0.5,
+      smtContext: smtContext ?? null,
+      htfContext: htfContext ?? null,
+    });
+
+    if (statusNote && signals.length === 0) {
+      return {
+        result: {
+          strategyId: strategy.id,
+          strategyName: strategy.name,
+          symbol,
+          timeframe,
+          trades: [],
+          markers: [],
+          connectors: [],
+          runAt: Date.now(),
+        },
+        error: statusNote,
+      };
+    }
+
+    const signalsByIdx = new Map<number, (typeof signals)[number]>();
+    for (const s of signals) {
+      if (!signalsByIdx.has(s.idx)) signalsByIdx.set(s.idx, s);
+    }
+
+    let balance = startingBalance;
+    let positions: OpenPosition[] = [];
+    const partialTakenIds = new Set<string>();
+    const partialPriceById = new Map<string, number>();
+    const closedTrades: ClosedTrade[] = [];
+    const markers: StrategyTradeMarker[] = [];
+    const connectors: StrategyBacktestResult['connectors'] = [];
+
+    const recordClosed = (t: ClosedTrade) => {
+      closedTrades.push(t);
+      balance += t.pnlUsd;
+      markers.push({
+        time: t.exitTime,
+        price: t.exitPrice,
+        side: t.side === 'buy' ? 'sell' : 'buy',
+        type: t.exitReason === 'tp' ? 'tp' : t.exitReason === 'sl' ? 'sl' : 'exit',
+        label: t.exitReason.toUpperCase(),
+        tradeId: t.id,
+      });
+      connectors.push({
+        entryTime: t.entryTime,
+        entryPrice: t.entryPrice,
+        exitTime: t.exitTime,
+        exitPrice: t.exitPrice,
+        profit: t.pnlUsd >= 0,
+      });
+    };
+
+    for (let i = 0; i < candles.length; i++) {
+      const bar = candles[i];
+      if (positions.length > 0) {
+        if (usePartialBe) {
+          const nextPositions: OpenPosition[] = [];
+          for (const pos of positions) {
+            const tp1 = partialPriceById.get(pos.id);
+            const hitTp1 =
+              tp1 != null &&
+              !partialTakenIds.has(pos.id) &&
+              (pos.side === 'buy' ? bar.high >= tp1 : bar.low <= tp1);
+            const hitSlFirst =
+              pos.stopLoss != null &&
+              (pos.side === 'buy' ? bar.low <= pos.stopLoss : bar.high >= pos.stopLoss);
+
+            if (hitTp1 && !hitSlFirst) {
+              const part = closePositionPartialOrFull({
+                position: pos,
+                exitMidPrice: tp1,
+                exitTime: bar.time,
+                fraction: 0.5,
+                reason: 'partial',
+                friction,
+                exactFillPrice: tp1,
+              });
+              recordClosed(part.closedTrade);
+              partialTakenIds.add(pos.id);
+              if (part.remainingPosition) {
+                nextPositions.push({ ...part.remainingPosition, stopLoss: pos.entryPrice });
+              }
+            } else {
+              nextPositions.push(pos);
+            }
+          }
+          positions = nextPositions;
+        }
+
+        if (positions.length > 0) {
+          const res = processBarForBroker({
+            symbol,
+            bar,
+            pendingOrders: [],
+            positions,
+            friction,
+          });
+          positions = res.positions;
+          for (const t of res.newlyClosed) recordClosed(t);
+        }
+      }
+
+      const sig = signalsByIdx.get(i);
+      if (sig && positions.length === 0) {
+        const lots = calculatePositionSize({
+          symbol,
+          accountBalance: Math.max(100, balance),
+          riskMode: 'percent',
+          riskValue: riskPct,
+          entryPrice: sig.entryPrice,
+          stopLossPrice: sig.slPrice,
+        }).lots;
+        const pos = createMarketPosition({
+          symbol,
+          side: sig.side,
+          midPrice: sig.entryPrice,
+          time: bar.time,
+          lots,
+          stopLoss: sig.slPrice,
+          takeProfit: sig.tpPrice,
+          timeframe,
+          friction,
+          tag: sig.badge,
+        });
+        if (usePartialBe) {
+          const risk = Math.abs(sig.entryPrice - sig.slPrice);
+          partialPriceById.set(
+            pos.id,
+            sig.side === 'buy' ? sig.entryPrice + risk * 1.5 : sig.entryPrice - risk * 1.5
+          );
+        }
+        positions.push(pos);
+        markers.push({
+          time: bar.time,
+          price: pos.entryPrice,
+          side: sig.side,
+          type: 'entry',
+          label: sig.badge,
+          tradeId: pos.id,
+        });
+      }
+    }
+
+    if (positions.length > 0) {
+      const lastBar = candles[candles.length - 1];
+      for (const p of positions) {
+        const { closedTrade } = closePositionPartialOrFull({
+          position: p,
+          exitMidPrice: lastBar.close,
+          exitTime: lastBar.time,
+          fraction: 1,
+          reason: 'strategy',
+          friction,
+        });
+        recordClosed(closedTrade);
+      }
+    }
+
+    return {
+      result: {
+        strategyId: strategy.id,
+        strategyName: strategy.name,
+        symbol,
+        timeframe,
+        trades: closedTrades,
+        markers,
+        connectors,
+        runAt: Date.now(),
+      },
+    };
   }
 
   const useDedicatedWStrategyEngine =
@@ -210,6 +446,21 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
           label: setup.label,
           tradeId: pos.id,
         });
+      }
+    }
+
+    if (positions.length > 0) {
+      const lastBar = candles[candles.length - 1];
+      for (const p of positions) {
+        const { closedTrade } = closePositionPartialOrFull({
+          position: p,
+          exitMidPrice: lastBar.close,
+          exitTime: lastBar.time,
+          fraction: 1,
+          reason: 'strategy',
+          friction,
+        });
+        recordClosed(closedTrade);
       }
     }
 

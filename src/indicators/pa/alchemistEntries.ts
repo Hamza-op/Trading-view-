@@ -2,6 +2,36 @@ import { Candle, SymbolId, Timeframe } from '../../data/types';
 import { calcATR } from '../calculations';
 import { calcMsnrKeyLevels, MsnrKeyLevel, MsnrKeyLevelKind } from './msnrKeyLevels';
 
+export type AlchemistSession = 'ASIA' | 'LONDON' | 'NY_AM' | 'NY_PM';
+
+export type AlchemistSessionPlay =
+  | 'asia_sweep'
+  | 'asia_fibo'
+  | 'session_sweep'
+  | 'micro_cycle'
+  | 'all_session';
+
+export function getSessionForUtcHour(utcHour: number): AlchemistSession {
+  const h = ((utcHour % 24) + 24) % 24;
+  if (h < 6) return 'ASIA';
+  if (h < 12) return 'LONDON';
+  if (h < 18) return 'NY_AM';
+  return 'NY_PM';
+}
+
+function shortSessionLabel(session: AlchemistSession): string {
+  switch (session) {
+    case 'ASIA':
+      return 'ASIA';
+    case 'LONDON':
+      return 'LDN';
+    case 'NY_AM':
+      return 'NY AM';
+    case 'NY_PM':
+      return 'NY PM';
+  }
+}
+
 /**
  * Parent Higher-Timeframe mapping per Alchemist ISC 1.0 p. 16 ("Entry time frime"):
  *   D1 POI -> H4 / H1
@@ -107,12 +137,14 @@ export interface AlchemistEntrySignal {
   poiPrice: number;
   htfRefinedFrom?: Timeframe;
   hasInducement: boolean;
+  session: AlchemistSession;
+  sessionPlay: AlchemistSessionPlay;
   asiaPlay: 'asia_sweep' | 'asia_fibo' | 'killzone' | null;
   qtQuarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
   qtModel: 'AMDX' | 'XAMD_REV' | 'AMDX_REV';
   hasSmt: boolean;
   smtTwinSymbol?: SymbolId;
-  badge: string; // e.g. 'BUY · 4H→15m QM · Q3 · SMT · 1:4.2R'
+  badge: string; // e.g. 'BUY · NY AM · 4H→15m OCL · Q3 · SMT · 1:4.2R'
 }
 
 export interface AlchemistEntriesResult {
@@ -125,14 +157,24 @@ export interface AlchemistEntriesOptions {
   timeframe?: Timeframe;
   swingLength?: number;
   minRR?: number;
+  slAtrBuffer?: number;
+  cooldownBars?: number;
+  allowAsia?: boolean;
+  allowLondon?: boolean;
+  allowNewYorkAm?: boolean;
+  allowNewYorkPm?: boolean;
   asiaStartUtc?: number;
   asiaEndUtc?: number;
   qtUtcOffset?: number;
   requireInducement?: boolean;
+  /** Enforces session liquidity sweep / Asia Fibo / micro-cycle alignment (replaces legacy requireAsiaKillzone). */
+  requireSessionSetup?: boolean;
+  /** Legacy alias for requireSessionSetup. */
   requireAsiaKillzone?: boolean;
   requireQuarterlyTheory?: boolean;
   requireSmt?: boolean;
   refineFromHtf?: boolean;
+  showSessionTag?: boolean;
   smtContext?: SmtContext | null;
   htfContext?: HtfPoiContext | null;
 }
@@ -233,11 +275,11 @@ function getTwinExtreme(
 }
 
 /**
- * Strictly causal Alchemist ISC 1.0 Entry Points engine.
- * Evaluates all 4 book pillars at each bar index `i` using only data `<= i`:
- *   1. SMC × LIT × MSNR (LS -> BO -> Inducement sweep -> active MSNR POI tap)
- *   2. ICT Asia Range / Killzone (Asia Liquidity Sweep or Asia 0.33–0.50 Fibo Retrace)
- *   3. Quarterly Theory (AMDX Q2/Q3 or 3-quarter XAMD/AMDX exhaustion reversal)
+ * Strictly causal, **All-Session** Alchemist ISC 1.0 Entry Points engine.
+ * Evaluates across ASIA, LONDON, NY_AM, and NY_PM (each toggleable):
+ *   1. SMC × LIT × MSNR (LS -> BO -> Inducement sweep -> FIRST fresh valid MSNR POI tap)
+ *   2. Session Liquidity Setup (Asia sweep/Fibo, prior-session High/Low sweep, or 90m micro-cycle)
+ *   3. Quarterly Theory (Daily Q2/Q3 AMDX, 3-quarter XAMD/AMDX reversals, or 90m micro q2/q3 in Asia/NY PM)
  *   4. SMT Divergence against correlated twin asset
  */
 export function calcAlchemistEntries(
@@ -249,17 +291,40 @@ export function calcAlchemistEntries(
 
   const swingLen = Math.max(1, Math.min(8, Math.round(options.swingLength ?? 3)));
   const minRR = Math.max(1.0, Math.min(20.0, Number(options.minRR ?? 2.0)));
+  const slAtrBuffer = Math.max(0, Math.min(2.0, Number(options.slAtrBuffer ?? 0.15)));
+  const cooldownBars = Math.max(1, Math.min(50, Math.round(options.cooldownBars ?? 5)));
+  const allowAsia = options.allowAsia !== false;
+  const allowLondon = options.allowLondon !== false;
+  const allowNewYorkAm = options.allowNewYorkAm !== false;
+  const allowNewYorkPm = options.allowNewYorkPm !== false;
   const asiaStartUtc = Number(options.asiaStartUtc ?? 0);
   const asiaEndUtc = Number(options.asiaEndUtc ?? 5);
   const qtUtcOffset = Number(options.qtUtcOffset ?? -4);
   const requireInducement = options.requireInducement !== false;
-  const requireAsiaKillzone = options.requireAsiaKillzone !== false;
+  const requireSessionSetup =
+    options.requireSessionSetup !== undefined
+      ? Boolean(options.requireSessionSetup)
+      : options.requireAsiaKillzone !== false;
   const requireQuarterlyTheory = options.requireQuarterlyTheory !== false;
   const requireSmt = options.requireSmt !== false;
   const refineFromHtf = options.refineFromHtf !== false;
+  const showSessionTag = options.showSessionTag !== false;
   const smtContext = options.smtContext ?? null;
   const htfContext = options.htfContext ?? null;
   const activeTimeframe = options.timeframe;
+
+  const isSessionAllowed = (session: AlchemistSession): boolean => {
+    switch (session) {
+      case 'ASIA':
+        return allowAsia;
+      case 'LONDON':
+        return allowLondon;
+      case 'NY_AM':
+        return allowNewYorkAm;
+      case 'NY_PM':
+        return allowNewYorkPm;
+    }
+  };
 
   if (requireSmt) {
     const twinCfg = getSmtTwinConfig(options.symbol);
@@ -277,7 +342,6 @@ export function calcAlchemistEntries(
     }
   }
 
-  // Detect bar spacing for SMT timestamp matching tolerance
   let barStepSec = 900;
   if (n >= 2) {
     const diffs: number[] = [];
@@ -302,19 +366,19 @@ export function calcAlchemistEntries(
     return v != null && Number.isFinite(v) && v > 0 ? v : avgRange;
   };
 
-  // Precompute all MSNR levels including mitigated so historical bars evaluate causally
+  // Precompute all MSNR levels including historical lifecycle so bar `i` evaluates fresh causal taps only
   const msnrLevels: MsnrKeyLevel[] = calcMsnrKeyLevels(candles, {
     swingLength: Math.max(2, swingLen),
-    maxLevels: 60,
+    maxLevels: 80,
     showSR: true,
     showFlip: true,
     showOcl: true,
     showQm: true,
     showStrongOb: true,
-    showMitigated: true,
+    includeHistorical: true,
   });
 
-  // Precompute parent HTF MSNR levels for HTF -> LTF refinement (book p. 16)
+  // Parent HTF MSNR levels for HTF -> LTF refinement (book p. 16)
   const hasHtfContext = Boolean(htfContext && htfContext.candles.length >= 10);
   const htfLevels: MsnrKeyLevel[] = hasHtfContext
     ? calcMsnrKeyLevels(htfContext!.candles, {
@@ -325,7 +389,7 @@ export function calcAlchemistEntries(
         showOcl: true,
         showQm: true,
         showStrongOb: true,
-        showMitigated: true,
+        includeHistorical: true,
       })
     : [];
   let htfAvgAtr = 0;
@@ -353,16 +417,15 @@ export function calcAlchemistEntries(
     const matched = htfLevels.some((lv) => {
       if (lv.side !== sideDir) return false;
       if (lv.confirmTime > curTime) return false;
-      if (lv.mitigated && lv.mitigatedIdx != null) {
-        const mitTime = hCandles[lv.mitigatedIdx]?.time;
-        if (mitTime != null && mitTime < curTime) return false;
+      if (lv.invalidated && lv.invalidatedIdx != null) {
+        const invTime = hCandles[lv.invalidatedIdx]?.time;
+        if (invTime != null && invTime < curTime) return false;
       }
       return Math.abs(lv.price - poiPrice) <= tol;
     });
     return matched ? htfContext.timeframe : undefined;
   };
 
-  // Precompute daily Asia Ranges (grouped by UTC day)
   interface AsiaRangeState {
     high: number;
     low: number;
@@ -374,10 +437,17 @@ export function calcAlchemistEntries(
   }
   const asiaByDay = new Map<number, AsiaRangeState>();
 
-  // Track Quarterly Theory quarter open/close direction per (localDay, quarterNum)
+  // Track rolling session highs/lows so EVERY session (ASIA, LONDON, NY_AM, NY_PM) tracks prior-session liquidity sweeps
+  let curSessionKey = '';
+  let curSessHigh = -Infinity;
+  let curSessLow = Infinity;
+  let prevSessHigh: number | null = null;
+  let prevSessLow: number | null = null;
+  let sweptPrevSessHigh = false;
+  let sweptPrevSessLow = false;
+
   const quarterStats = new Map<string, { open: number; close: number; dir: 'bull' | 'bear' }>();
 
-  // Track confirmed structural swings causally (only added when i === pivotIdx + swingLen)
   interface Swing {
     idx: number;
     confirmIdx: number;
@@ -388,7 +458,6 @@ export function calcAlchemistEntries(
   const swingHighs: Swing[] = [];
   const swingLows: Swing[] = [];
 
-  // LIT structural leg state
   let bullBoIdx = -1;
   let bullLegLow: number | null = null;
   let bullLegHigh: number | null = null;
@@ -402,7 +471,7 @@ export function calcAlchemistEntries(
   let bearIdmSweptIdx = -1;
 
   const usedPoiIds = new Set<string>();
-  let lastSignalIdxBySide: { buy: number; sell: number } = { buy: -999, sell: -999 };
+  const lastSignalIdxBySide = { buy: -999, sell: -999 };
   const signals: AlchemistEntrySignal[] = [];
 
   const checkSmt = (side: 'buy' | 'sell', curIdx: number, curTime: number): boolean => {
@@ -410,7 +479,6 @@ export function calcAlchemistEntries(
     const twins = smtContext.candles;
     const list = side === 'buy' ? swingLows : swingHighs;
 
-    // Pick the tap extreme over the recent 4-bar tap window so sweeps 1-3 bars before rejection close still catch SMT
     let p2Idx = curIdx;
     let p2Price = side === 'buy' ? candles[curIdx].low : candles[curIdx].high;
     const winStart = Math.max(0, curIdx - 3);
@@ -428,7 +496,6 @@ export function calcAlchemistEntries(
     const candidates = list.filter((s) => p2Idx - s.idx <= 80 && s.idx < p2Idx);
     if (candidates.length === 0) return false;
 
-    // Compare current tap extreme against recent prior swing(s) (Q1/Q2 vs Q2/Q3)
     for (let s = candidates.length - 1; s >= Math.max(0, candidates.length - 4); s--) {
       const sw = candidates[s];
       if (p2Idx - sw.idx < 2) continue;
@@ -476,7 +543,8 @@ export function calcAlchemistEntries(
 
   const getQtApproval = (
     ts: number,
-    side: 'buy' | 'sell'
+    side: 'buy' | 'sell',
+    session: AlchemistSession
   ): { ok: boolean; quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4'; model: 'AMDX' | 'XAMD_REV' | 'AMDX_REV' } => {
     const qt = getQtInfo(ts, qtUtcOffset);
     const oppositeDir = side === 'buy' ? 'bear' : 'bull';
@@ -501,15 +569,43 @@ export function calcAlchemistEntries(
       }
     }
 
-    // Classic AMDX: Daily Q2 (Manipulation) or Q3 (Distribution) — strictly blocks Daily Q1 Accumulation
-    const ok = qt.quarterNum === 2 || qt.quarterNum === 3;
-    return { ok, quarter: qt.quarter, model: 'AMDX' };
+    // Classic AMDX: Daily Q2 (Manipulation) or Q3 (Distribution)
+    if (qt.quarterNum === 2 || qt.quarterNum === 3) {
+      return { ok: true, quarter: qt.quarter, model: 'AMDX' };
+    }
+
+    // All-session micro-cycle support (book p. 35): in ASIA / NY_PM allow 90-min q2/q3 windows
+    if ((session === 'ASIA' || session === 'NY_PM') && (qt.microNum === 2 || qt.microNum === 3)) {
+      return { ok: true, quarter: qt.quarter, model: 'AMDX' };
+    }
+
+    return { ok: false, quarter: qt.quarter, model: 'AMDX' };
   };
 
   for (let i = 0; i < n; i++) {
     const c = candles[i];
     const utcDay = Math.floor(c.time / 86400);
-    const utcHour = ((c.time % 86400) + 86400) % 86400 / 3600;
+    const utcHour = (((c.time % 86400) + 86400) % 86400) / 3600;
+    const session = getSessionForUtcHour(utcHour);
+
+    // 0. Roll over previous completed session High/Low
+    const sessKey = `${utcDay}:${session}`;
+    if (sessKey !== curSessionKey) {
+      if (curSessionKey !== '' && curSessHigh > -Infinity && curSessLow < Infinity) {
+        prevSessHigh = curSessHigh;
+        prevSessLow = curSessLow;
+      }
+      curSessionKey = sessKey;
+      curSessHigh = c.high;
+      curSessLow = c.low;
+      sweptPrevSessHigh = false;
+      sweptPrevSessLow = false;
+    } else {
+      if (c.high > curSessHigh) curSessHigh = c.high;
+      if (c.low < curSessLow) curSessLow = c.low;
+    }
+    if (prevSessHigh != null && c.high > prevSessHigh) sweptPrevSessHigh = true;
+    if (prevSessLow != null && c.low < prevSessLow) sweptPrevSessLow = true;
 
     // 1. Update Quarterly Theory running stats (strictly causal)
     const qtCur = getQtInfo(c.time, qtUtcOffset);
@@ -571,7 +667,6 @@ export function calcAlchemistEntries(
           isHigh: true,
         };
         swingHighs.push(sw);
-        // Update bearish inducement candidate if formed after bearish BO
         if (bearBoIdx >= 0 && pIdx > bearBoIdx && (bearLegHigh == null || sw.price < bearLegHigh)) {
           bearIdm = sw;
         }
@@ -585,7 +680,6 @@ export function calcAlchemistEntries(
           isHigh: false,
         };
         swingLows.push(sw);
-        // Update bullish inducement candidate if formed after bullish BO
         if (bullBoIdx >= 0 && pIdx > bullBoIdx && (bullLegLow == null || sw.price > bullLegLow)) {
           bullIdm = sw;
         }
@@ -624,7 +718,6 @@ export function calcAlchemistEntries(
       bearLegLow = c.low;
     }
 
-    // Track inducement sweep bars
     if (bullIdm && c.low < bullIdm.price && bullIdmSweptIdx < bullIdm.confirmIdx) {
       bullIdmSweptIdx = i;
     }
@@ -632,51 +725,83 @@ export function calcAlchemistEntries(
       bearIdmSweptIdx = i;
     }
 
-    // Skip very early bars before swings/ATR mature
     if (i < swingLen * 2 + 4) continue;
+    if (!isSessionAllowed(session)) continue;
+
     const atrVal = getAtr(i);
 
-    // Helper to evaluate Pillar 2: ICT Asia Range / Killzone
-    const evalAsiaPlay = (
+    // Helper: All-session liquidity play check
+    const evalSessionPlay = (
       side: 'buy' | 'sell',
-      poiPrice: number
-    ): 'asia_sweep' | 'asia_fibo' | 'killzone' | null => {
-      if (!requireAsiaKillzone) return 'killzone';
-      if (!asia || !asia.hasBars || !(asia.high > asia.low)) return null;
-      // Must be after Asia range closes and within London/NY Killzone window
-      if (isUtcHourInRange(utcHour, asiaStartUtc, asiaEndUtc)) return null;
-      if (utcHour < asiaEndUtc || utcHour >= 22) return null;
+      poiPrice: number,
+      qtModel: 'AMDX' | 'XAMD_REV' | 'AMDX_REV'
+    ): AlchemistSessionPlay | null => {
+      if (!requireSessionSetup) return 'all_session';
 
-      if (side === 'buy' && asia.sweptLow) return 'asia_sweep';
-      if (side === 'sell' && asia.sweptHigh) return 'asia_sweep';
+      // Asia sweep / Asia 0.33-0.50 Fibo (available after Asia range forms)
+      if (asia && asia.hasBars && asia.high > asia.low && !isUtcHourInRange(utcHour, asiaStartUtc, asiaEndUtc)) {
+        if (side === 'buy' && asia.sweptLow) return 'asia_sweep';
+        if (side === 'sell' && asia.sweptHigh) return 'asia_sweep';
+        const range = asia.high - asia.low;
+        if (side === 'buy' && asia.brokeHigh) {
+          const retrace = (poiPrice - asia.low) / range;
+          if (retrace >= 0.3 && retrace <= 0.55) return 'asia_fibo';
+        }
+        if (side === 'sell' && asia.brokeLow) {
+          const retrace = (asia.high - poiPrice) / range;
+          if (retrace >= 0.3 && retrace <= 0.55) return 'asia_fibo';
+        }
+      }
 
-      const range = asia.high - asia.low;
-      if (side === 'buy' && asia.brokeHigh) {
-        // Fibo measured from Asia High (0) down to Asia Low (1), or Asia Low (0) up to Asia High (1)
-        const retraceFromLow = (poiPrice - asia.low) / range;
-        if (retraceFromLow >= 0.3 && retraceFromLow <= 0.55) return 'asia_fibo';
+      // Prior-session High/Low sweep (works across ASIA, LONDON, NY_AM, and NY_PM)
+      if (side === 'buy' && sweptPrevSessLow) return 'session_sweep';
+      if (side === 'sell' && sweptPrevSessHigh) return 'session_sweep';
+
+      // In ASIA or NY_PM, allow valid 90-min micro-cycle q2/q3 or AMDX exhaustion reversal
+      if (session === 'ASIA' || session === 'NY_PM') {
+        if (qtModel === 'AMDX_REV' || qtCur.microNum === 2 || qtCur.microNum === 3) {
+          return 'micro_cycle';
+        }
       }
-      if (side === 'sell' && asia.brokeLow) {
-        const retraceFromHigh = (asia.high - poiPrice) / range;
-        if (retraceFromHigh >= 0.3 && retraceFromHigh <= 0.55) return 'asia_fibo';
-      }
+
       return null;
     };
 
+    const formatBadge = (
+      sideLabel: 'BUY' | 'SELL',
+      poi: MsnrKeyLevel,
+      htfRefinedFrom: Timeframe | undefined,
+      qtQuarter: 'Q1' | 'Q2' | 'Q3' | 'Q4',
+      hasSmt: boolean,
+      rr: number
+    ): string => {
+      const poiTag = htfRefinedFrom
+        ? `${htfRefinedFrom}→${activeTimeframe ?? ''} ${shortPoiLabel(poi.kind)}`.replace('→ ', ' ')
+        : shortPoiLabel(poi.kind);
+      const parts: string[] = [sideLabel];
+      if (showSessionTag) parts.push(shortSessionLabel(session));
+      parts.push(poiTag);
+      if (requireQuarterlyTheory) parts.push(qtQuarter);
+      if (hasSmt) parts.push('SMT');
+      parts.push(`1:${rr.toFixed(1)}R`);
+      return parts.join(' · ');
+    };
+
     // ------------------------------------------------------------------------
-    // Evaluate BUY Entry
+    // Evaluate BUY Entry (first fresh valid tap of unused MSNR POI only!)
     // ------------------------------------------------------------------------
     if (
       bullBoIdx >= 0 &&
       bullLegLow != null &&
       bullLegHigh != null &&
-      i - lastSignalIdxBySide.buy >= 5
+      i - lastSignalIdxBySide.buy >= cooldownBars
     ) {
       const activeBullPois = msnrLevels.filter(
         (lv) =>
           lv.side === 'bull' &&
           lv.confirmIdx <= i &&
-          (lv.mitigatedIdx == null || lv.mitigatedIdx > i) &&
+          (lv.invalidatedIdx == null || lv.invalidatedIdx > i) &&
+          (lv.firstTapIdx == null || lv.firstTapIdx === i) &&
           !usedPoiIds.has(lv.id) &&
           lv.price >= bullLegLow! - atrVal * 0.2 &&
           lv.price < bullLegHigh! &&
@@ -692,15 +817,14 @@ export function calcAlchemistEntries(
           i - bullIdmSweptIdx <= 6;
         if (requireInducement && !hasIdm) continue;
 
-        // Rejection confirmation: bullish close or strong rejection staying above invalidation
         const rejected = c.close > c.open || c.close >= poi.price;
         if (!rejected) continue;
 
-        const asiaPlay = evalAsiaPlay('buy', poi.price);
-        if (requireAsiaKillzone && !asiaPlay) continue;
-
-        const qtRes = getQtApproval(c.time, 'buy');
+        const qtRes = getQtApproval(c.time, 'buy', session);
         if (requireQuarterlyTheory && !qtRes.ok) continue;
+
+        const sessionPlay = evalSessionPlay('buy', poi.price, qtRes.model);
+        if (requireSessionSetup && !sessionPlay) continue;
 
         const hasSmt = checkSmt('buy', i, c.time);
         if (requireSmt && !hasSmt) continue;
@@ -709,9 +833,9 @@ export function calcAlchemistEntries(
         if (refineFromHtf && hasHtfContext && !htfRefinedFrom) continue;
 
         const entryPrice = c.close;
-        const slPrice = Math.min(poi.invalidationPrice, c.low) - atrVal * 0.15;
+        const slPrice = Math.min(poi.invalidationPrice, c.low) - atrVal * slAtrBuffer;
         const tpPrice =
-          asia && asia.hasBars && asiaPlay === 'asia_sweep' && asia.high > entryPrice
+          asia && asia.hasBars && sessionPlay === 'asia_sweep' && asia.high > entryPrice
             ? Math.max(bullLegHigh, asia.high)
             : bullLegHigh;
         const risk = entryPrice - slPrice;
@@ -720,13 +844,12 @@ export function calcAlchemistEntries(
         const rr = reward / risk;
         if (rr < minRR) continue;
 
-        const poiTag = htfRefinedFrom
-          ? `${htfRefinedFrom}→${activeTimeframe ?? ''} ${shortPoiLabel(poi.kind)}`.replace('→ ', ' ')
-          : shortPoiLabel(poi.kind);
-        const parts = ['BUY', poiTag];
-        if (requireQuarterlyTheory || qtRes.ok) parts.push(qtRes.quarter);
-        if (hasSmt) parts.push('SMT');
-        parts.push(`1:${rr.toFixed(1)}R`);
+        const asiaPlay: 'asia_sweep' | 'asia_fibo' | 'killzone' | null =
+          sessionPlay === 'asia_sweep'
+            ? 'asia_sweep'
+            : sessionPlay === 'asia_fibo'
+            ? 'asia_fibo'
+            : 'killzone';
 
         signals.push({
           id: `ALCH_BUY_${i}_${poi.id}`,
@@ -741,12 +864,14 @@ export function calcAlchemistEntries(
           poiPrice: poi.price,
           htfRefinedFrom,
           hasInducement: hasIdm,
+          session,
+          sessionPlay: sessionPlay ?? 'all_session',
           asiaPlay,
           qtQuarter: qtRes.quarter,
           qtModel: qtRes.model,
           hasSmt,
           smtTwinSymbol: hasSmt ? smtContext?.twinSymbol : undefined,
-          badge: parts.join(' · '),
+          badge: formatBadge('BUY', poi, htfRefinedFrom, qtRes.quarter, hasSmt, rr),
         });
         usedPoiIds.add(poi.id);
         lastSignalIdxBySide.buy = i;
@@ -755,19 +880,20 @@ export function calcAlchemistEntries(
     }
 
     // ------------------------------------------------------------------------
-    // Evaluate SELL Entry
+    // Evaluate SELL Entry (first fresh valid tap of unused MSNR POI only!)
     // ------------------------------------------------------------------------
     if (
       bearBoIdx >= 0 &&
       bearLegHigh != null &&
       bearLegLow != null &&
-      i - lastSignalIdxBySide.sell >= 5
+      i - lastSignalIdxBySide.sell >= cooldownBars
     ) {
       const activeBearPois = msnrLevels.filter(
         (lv) =>
           lv.side === 'bear' &&
           lv.confirmIdx <= i &&
-          (lv.mitigatedIdx == null || lv.mitigatedIdx > i) &&
+          (lv.invalidatedIdx == null || lv.invalidatedIdx > i) &&
+          (lv.firstTapIdx == null || lv.firstTapIdx === i) &&
           !usedPoiIds.has(lv.id) &&
           lv.price <= bearLegHigh! + atrVal * 0.2 &&
           lv.price > bearLegLow! &&
@@ -786,11 +912,11 @@ export function calcAlchemistEntries(
         const rejected = c.close < c.open || c.close <= poi.price;
         if (!rejected) continue;
 
-        const asiaPlay = evalAsiaPlay('sell', poi.price);
-        if (requireAsiaKillzone && !asiaPlay) continue;
-
-        const qtRes = getQtApproval(c.time, 'sell');
+        const qtRes = getQtApproval(c.time, 'sell', session);
         if (requireQuarterlyTheory && !qtRes.ok) continue;
+
+        const sessionPlay = evalSessionPlay('sell', poi.price, qtRes.model);
+        if (requireSessionSetup && !sessionPlay) continue;
 
         const hasSmt = checkSmt('sell', i, c.time);
         if (requireSmt && !hasSmt) continue;
@@ -799,9 +925,9 @@ export function calcAlchemistEntries(
         if (refineFromHtf && hasHtfContext && !htfRefinedFrom) continue;
 
         const entryPrice = c.close;
-        const slPrice = Math.max(poi.invalidationPrice, c.high) + atrVal * 0.15;
+        const slPrice = Math.max(poi.invalidationPrice, c.high) + atrVal * slAtrBuffer;
         const tpPrice =
-          asia && asia.hasBars && asiaPlay === 'asia_sweep' && asia.low < entryPrice
+          asia && asia.hasBars && sessionPlay === 'asia_sweep' && asia.low < entryPrice
             ? Math.min(bearLegLow, asia.low)
             : bearLegLow;
         const risk = slPrice - entryPrice;
@@ -810,13 +936,12 @@ export function calcAlchemistEntries(
         const rr = reward / risk;
         if (rr < minRR) continue;
 
-        const poiTag = htfRefinedFrom
-          ? `${htfRefinedFrom}→${activeTimeframe ?? ''} ${shortPoiLabel(poi.kind)}`.replace('→ ', ' ')
-          : shortPoiLabel(poi.kind);
-        const parts = ['SELL', poiTag];
-        if (requireQuarterlyTheory || qtRes.ok) parts.push(qtRes.quarter);
-        if (hasSmt) parts.push('SMT');
-        parts.push(`1:${rr.toFixed(1)}R`);
+        const asiaPlay: 'asia_sweep' | 'asia_fibo' | 'killzone' | null =
+          sessionPlay === 'asia_sweep'
+            ? 'asia_sweep'
+            : sessionPlay === 'asia_fibo'
+            ? 'asia_fibo'
+            : 'killzone';
 
         signals.push({
           id: `ALCH_SELL_${i}_${poi.id}`,
@@ -831,12 +956,14 @@ export function calcAlchemistEntries(
           poiPrice: poi.price,
           htfRefinedFrom,
           hasInducement: hasIdm,
+          session,
+          sessionPlay: sessionPlay ?? 'all_session',
           asiaPlay,
           qtQuarter: qtRes.quarter,
           qtModel: qtRes.model,
           hasSmt,
           smtTwinSymbol: hasSmt ? smtContext?.twinSymbol : undefined,
-          badge: parts.join(' · '),
+          badge: formatBadge('SELL', poi, htfRefinedFrom, qtRes.quarter, hasSmt, rr),
         });
         usedPoiIds.add(poi.id);
         lastSignalIdxBySide.sell = i;

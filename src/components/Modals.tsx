@@ -3,9 +3,13 @@ import {
   Check,
   Database,
   Download,
+  Eye,
+  EyeOff,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
@@ -265,6 +269,55 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   );
 };
 
+const ToggleChip: React.FC<{
+  label: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}> = ({ label, checked, onChange }) => (
+  <button
+    type="button"
+    aria-pressed={checked}
+    onClick={() => onChange(!checked)}
+    className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
+      checked
+        ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+        : 'bg-[#141414] border-[#2E2E2E] text-[#787B86] hover:text-[#DBDBDB] hover:border-[#4A4E59]'
+    }`}
+  >
+    {checked ? '✓ ' : ''}
+    {label}
+  </button>
+);
+
+const NumberControl: React.FC<{
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onChange: (next: number) => void;
+}> = ({ label, value, min, max, step = 1, onChange }) => (
+  <label className="flex items-center justify-between gap-2 bg-[#141414] border border-[#2E2E2E] rounded px-2 py-1 text-[11px]">
+    <span className="text-[#9598A1] whitespace-nowrap">{label}</span>
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => {
+        const v = Number(e.target.value);
+        if (Number.isFinite(v)) {
+          const clamped =
+            min != null && max != null ? Math.min(max, Math.max(min, v)) : v;
+          onChange(clamped);
+        }
+      }}
+      className="w-14 bg-transparent text-right font-mono text-[#DBDBDB] focus:outline-none"
+    />
+  </label>
+);
+
 const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'library' | 'active'>('library');
@@ -272,6 +325,8 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const addIndicator = useTradingStore((s) => s.addIndicator);
   const removeIndicator = useTradingStore((s) => s.removeIndicator);
   const updateIndicator = useTradingStore((s) => s.updateIndicator);
+  const toggleIndicatorVisibility = useTradingStore((s) => s.toggleIndicatorVisibility);
+  const showToast = useTradingStore((s) => s.showToast);
 
   const filtered = INDICATOR_CATALOG.filter(
     (item) =>
@@ -281,6 +336,65 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       item.category.toLowerCase().includes(query.toLowerCase()) ||
       item.description.toLowerCase().includes(query.toLowerCase())
   );
+
+  const applyAlchemistPreset = (
+    indId: string,
+    curParams: Record<string, number | string | boolean>,
+    preset: 'strict' | 'balanced' | 'pure_pa'
+  ) => {
+    if (preset === 'strict') {
+      updateIndicator(indId, {
+        params: {
+          ...curParams,
+          allowAsia: false,
+          allowLondon: true,
+          allowNewYorkAm: true,
+          allowNewYorkPm: false,
+          requireInducement: true,
+          requireSessionSetup: true,
+          requireQuarterlyTheory: true,
+          requireSmt: true,
+          refineFromHtf: true,
+          minRR: 2.0,
+        },
+      });
+      showToast('Applied Strict Full-Book preset (London + NY AM, all 4 pillars + HTF)');
+    } else if (preset === 'balanced') {
+      updateIndicator(indId, {
+        params: {
+          ...curParams,
+          allowAsia: true,
+          allowLondon: true,
+          allowNewYorkAm: true,
+          allowNewYorkPm: true,
+          requireInducement: true,
+          requireSessionSetup: true,
+          requireQuarterlyTheory: true,
+          requireSmt: false,
+          refineFromHtf: true,
+          minRR: 2.0,
+        },
+      });
+      showToast('Applied Balanced All-Session preset (all 4 sessions, SMT optional)');
+    } else {
+      updateIndicator(indId, {
+        params: {
+          ...curParams,
+          allowAsia: true,
+          allowLondon: true,
+          allowNewYorkAm: true,
+          allowNewYorkPm: true,
+          requireInducement: true,
+          requireSessionSetup: false,
+          requireQuarterlyTheory: false,
+          requireSmt: false,
+          refineFromHtf: false,
+          minRR: 1.5,
+        },
+      });
+      showToast('Applied Pure PA preset (MSNR + LIT Inducement across all sessions)');
+    }
+  };
 
   return (
     <div
@@ -344,7 +458,6 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               />
             </div>
 
-            {/* Alchemist ISC 1.0 Quick Stack */}
             {(() => {
               const stackTypes = ['msnr_key_levels', 'alchemist_entries'] as const;
               const allActive = stackTypes.every((t) => indicators.some((i) => i.type === t));
@@ -380,8 +493,8 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
-                        { type: 'msnr_key_levels', label: '1. MSNR Key Levels' },
-                        { type: 'alchemist_entries', label: '2. Alchemist Entries (Strict)' },
+                        { type: 'msnr_key_levels', label: '1. MSNR Key Levels (Valid Only)' },
+                        { type: 'alchemist_entries', label: '2. Alchemist Entries (All-Session)' },
                       ] as const
                     ).map((item) => {
                       const existing = indicators.find((i) => i.type === item.type);
@@ -410,32 +523,66 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#2E2E2E]/60 pb-[env(safe-area-inset-bottom)]">
             {filtered.length === 0 ? (
               <div className="py-8 text-center text-xs text-[#787B86]">No matching indicators</div>
-            ) : filtered.map((item) => (
-              <div
-                key={item.type}
-                className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 hover:bg-[#2E2E2E]/50 gap-2"
-              >
-                <div className="min-w-0 pr-2">
-                  <div className="flex items-center flex-wrap gap-1.5 text-xs font-semibold text-[#DBDBDB]">
-                    <span>{item.name}</span>
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#2962FF]/15 text-[#669DF6] border border-[#2962FF]/35">
-                      ISC 1.0 · Overlay
-                    </span>
+            ) : (
+              filtered.map((item) => {
+                const existing = indicators.find((i) => i.type === item.type);
+                return (
+                  <div
+                    key={item.type}
+                    className="flex items-center justify-between px-3.5 sm:px-4 py-3 hover:bg-[#2E2E2E]/50 gap-2"
+                  >
+                    <div className="min-w-0 pr-2">
+                      <div className="flex items-center flex-wrap gap-1.5 text-xs font-semibold text-[#DBDBDB]">
+                        <span>{item.name}</span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#2962FF]/15 text-[#669DF6] border border-[#2962FF]/35">
+                          ISC 1.0 · Overlay
+                        </span>
+                        {existing && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#089981]/20 text-[#26A69A] border border-[#089981]/40">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[#787B86] mt-0.5 leading-relaxed">
+                        {item.description}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {existing ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setTab('active')}
+                            title="Configure indicator settings"
+                            className="flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-xs font-medium"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Settings</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeIndicator(existing.id)}
+                            aria-label={`Remove ${item.shortName}`}
+                            className="p-1.5 sm:p-1 rounded bg-[#F23645]/12 hover:bg-[#F23645] text-[#F23645] hover:text-white transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => addIndicator(item.type)}
+                          className="flex items-center gap-1 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-medium"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[#787B86] mt-0.5">
-                    {item.category} · {item.description}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => addIndicator(item.type)}
-                  className="flex items-center gap-1 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-medium shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add</span>
-                </button>
-              </div>
-            ))}
+                );
+              })
+            )}
           </div>
         </>
       ) : (
@@ -445,89 +592,376 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               No indicators active. Switch to Library to add MSNR Key Levels or Alchemist Entry Points.
             </div>
           ) : (
-            indicators.map((ind) => (
-              <div
-                key={ind.id}
-                className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-3 space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#DBDBDB]">
-                    {ind.name} ({ind.pane})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => removeIndicator(ind.id)}
-                    aria-label={`Delete ${ind.name}`}
-                    className="p-1 text-[#787B86] hover:text-[#F23645]"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+            indicators.map((ind) => {
+              const cat = INDICATOR_CATALOG.find((c) => c.type === ind.type);
+              const resetDefaults = () => {
+                if (!cat) return;
+                updateIndicator(ind.id, {
+                  params: { ...cat.defaultParams },
+                  colors: { ...cat.defaultColors },
+                });
+                showToast(`Reset ${ind.name} to defaults`);
+              };
 
-                <div className="flex flex-wrap gap-3">
-                  {Object.entries(ind.params).map(([key, val]) => (
-                    <label key={key} className="flex items-center gap-1.5 text-[11px] text-[#787B86]">
-                      <span>{key}</span>
-                      {typeof val === 'boolean' ? (
-                        <input
-                          type="checkbox"
-                          checked={val}
-                          onChange={(e) =>
-                            updateIndicator(ind.id, {
-                              params: { ...ind.params, [key]: e.target.checked },
-                            })
-                          }
-                          className="accent-[#2962FF]"
-                        />
-                      ) : typeof val === 'string' ? (
-                        <select
-                          value={val}
-                          onChange={(e) =>
-                            updateIndicator(ind.id, {
-                              params: { ...ind.params, [key]: e.target.value },
-                            })
-                          }
-                          className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-1 sm:py-0.5 text-[#DBDBDB]"
-                        >
-                          <option value={val}>{val}</option>
-                        </select>
-                      ) : (
-                        <input
-                          type="number"
-                          step={key === 'minRR' ? 0.5 : 1}
-                          value={val}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (Number.isFinite(v)) {
-                              updateIndicator(ind.id, {
-                                params: { ...ind.params, [key]: v },
-                              });
+              return (
+                <div
+                  key={ind.id}
+                  className="bg-[#0F0F0F] border border-[#2E2E2E] rounded-md p-3 space-y-3"
+                >
+                  {/* Card Header */}
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#2E2E2E]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-semibold text-[#F2F2F2] truncate">
+                        {ind.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#787B86] px-1.5 py-0.5 rounded bg-[#1E1E1E]">
+                        {ind.visible ? 'Visible' : 'Hidden'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleIndicatorVisibility(ind.id)}
+                        title={ind.visible ? 'Hide indicator' : 'Show indicator'}
+                        aria-label={ind.visible ? `Hide ${ind.name}` : `Show ${ind.name}`}
+                        className="p-1 rounded text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E]"
+                      >
+                        {ind.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetDefaults}
+                        title="Reset to default settings"
+                        aria-label={`Reset ${ind.name}`}
+                        className="p-1 rounded text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E]"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeIndicator(ind.id)}
+                        aria-label={`Delete ${ind.name}`}
+                        className="p-1 rounded text-[#787B86] hover:text-[#F23645] hover:bg-[#2E2E2E]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {ind.type === 'msnr_key_levels' ? (
+                    <div className="space-y-3">
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                          Structure
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          <NumberControl
+                            label="Swing Length"
+                            value={Number(ind.params.swingLength ?? 4)}
+                            min={1}
+                            max={12}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, swingLength: v } })
                             }
-                          }}
-                          className="w-16 bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-0.5 font-mono text-[#DBDBDB]"
-                        />
-                      )}
-                    </label>
-                  ))}
+                          />
+                          <NumberControl
+                            label="Max Levels"
+                            value={Number(ind.params.maxLevels ?? 18)}
+                            min={4}
+                            max={50}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, maxLevels: v } })
+                            }
+                          />
+                        </div>
+                      </div>
 
-                  {Object.entries(ind.colors).map(([ckey, cval]) => (
-                    <label key={ckey} className="flex items-center gap-1 text-[11px] text-[#787B86]">
-                      <span>{ckey}</span>
-                      <input
-                        type="color"
-                        value={/^#[0-9a-fA-F]{6}$/.test(cval) ? cval : '#2962FF'}
-                        onChange={(e) =>
-                          updateIndicator(ind.id, {
-                            colors: { ...ind.colors, [ckey]: e.target.value },
-                          })
-                        }
-                        className="w-5 h-5 bg-transparent border border-[#2E2E2E] rounded cursor-pointer"
-                      />
-                    </label>
-                  ))}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                          Valid &amp; Unused Levels (PDF Rules)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <ToggleChip
+                            label="R / S"
+                            checked={ind.params.showSR !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, showSR: v } })}
+                          />
+                          <ToggleChip
+                            label="RBS / SBR"
+                            checked={ind.params.showFlip !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, showFlip: v } })}
+                          />
+                          <ToggleChip
+                            label="OCL"
+                            checked={ind.params.showOcl !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, showOcl: v } })}
+                          />
+                          <ToggleChip
+                            label="Quasimodo (QM)"
+                            checked={ind.params.showQm !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, showQm: v } })}
+                          />
+                          <ToggleChip
+                            label="Strong OB (Sweep+Engulf)"
+                            checked={ind.params.showStrongOb !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, showStrongOb: v } })
+                            }
+                          />
+                          <ToggleChip
+                            label="Timeframe Prefix"
+                            checked={ind.params.showTimeframeTag !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, showTimeframeTag: v } })
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {/* One-Click Presets */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                          Quick Presets
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => applyAlchemistPreset(ind.id, ind.params, 'strict')}
+                            className="px-2 py-1 rounded text-[11px] font-medium bg-[#141414] hover:bg-[#2962FF]/20 border border-[#2E2E2E] hover:border-[#2962FF] text-[#DBDBDB] transition-colors"
+                          >
+                            Strict Full-Book
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyAlchemistPreset(ind.id, ind.params, 'balanced')}
+                            className="px-2 py-1 rounded text-[11px] font-medium bg-[#141414] hover:bg-[#089981]/20 border border-[#2E2E2E] hover:border-[#089981] text-[#DBDBDB] transition-colors"
+                          >
+                            Balanced All-Session
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyAlchemistPreset(ind.id, ind.params, 'pure_pa')}
+                            className="px-2 py-1 rounded text-[11px] font-medium bg-[#141414] hover:bg-[#FBC02D]/20 border border-[#2E2E2E] hover:border-[#FBC02D] text-[#DBDBDB] transition-colors"
+                          >
+                            Pure PA
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Sessions */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                          Sessions (All-Session Entry Filter)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <ToggleChip
+                            label="Asia"
+                            checked={ind.params.allowAsia !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, allowAsia: v } })}
+                          />
+                          <ToggleChip
+                            label="London"
+                            checked={ind.params.allowLondon !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, allowLondon: v } })}
+                          />
+                          <ToggleChip
+                            label="NY AM"
+                            checked={ind.params.allowNewYorkAm !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, allowNewYorkAm: v } })
+                            }
+                          />
+                          <ToggleChip
+                            label="NY PM"
+                            checked={ind.params.allowNewYorkPm !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, allowNewYorkPm: v } })
+                            }
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                          <NumberControl
+                            label="Asia Start UTC"
+                            value={Number(ind.params.asiaStartUtc ?? 0)}
+                            min={0}
+                            max={23}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, asiaStartUtc: v } })
+                            }
+                          />
+                          <NumberControl
+                            label="Asia End UTC"
+                            value={Number(ind.params.asiaEndUtc ?? 5)}
+                            min={0}
+                            max={23}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, asiaEndUtc: v } })
+                            }
+                          />
+                          <NumberControl
+                            label="QT UTC Offset"
+                            value={Number(ind.params.qtUtcOffset ?? -4)}
+                            min={-12}
+                            max={14}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, qtUtcOffset: v } })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {/* Confluence Pillars */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                          Confluence Pillars
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <ToggleChip
+                            label="LIT Inducement"
+                            checked={ind.params.requireInducement !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, requireInducement: v } })
+                            }
+                          />
+                          <ToggleChip
+                            label="Session Sweep / Fibo"
+                            checked={
+                              ind.params.requireSessionSetup !== undefined
+                                ? ind.params.requireSessionSetup !== false
+                                : ind.params.requireAsiaKillzone !== false
+                            }
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, requireSessionSetup: v } })
+                            }
+                          />
+                          <ToggleChip
+                            label="Quarterly Theory"
+                            checked={ind.params.requireQuarterlyTheory !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, {
+                                params: { ...ind.params, requireQuarterlyTheory: v },
+                              })
+                            }
+                          />
+                          <ToggleChip
+                            label="SMT Divergence"
+                            checked={ind.params.requireSmt !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, requireSmt: v } })}
+                          />
+                          <ToggleChip
+                            label="HTF → LTF Refinement"
+                            checked={ind.params.refineFromHtf !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, refineFromHtf: v } })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {/* Risk & Execution */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                          Risk &amp; Execution
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <NumberControl
+                            label="Min R:R"
+                            value={Number(ind.params.minRR ?? 2.0)}
+                            min={1}
+                            max={20}
+                            step={0.5}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, minRR: v } })}
+                          />
+                          <NumberControl
+                            label="Swing Len"
+                            value={Number(ind.params.swingLength ?? 3)}
+                            min={1}
+                            max={8}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, swingLength: v } })
+                            }
+                          />
+                          <NumberControl
+                            label="SL ATR Buf"
+                            value={Number(ind.params.slAtrBuffer ?? 0.15)}
+                            min={0}
+                            max={2}
+                            step={0.05}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, slAtrBuffer: v } })
+                            }
+                          />
+                          <NumberControl
+                            label="Cooldown"
+                            value={Number(ind.params.cooldownBars ?? 5)}
+                            min={1}
+                            max={50}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, cooldownBars: v } })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {/* Display */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                          Display
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <ToggleChip
+                            label="Show SL / TP"
+                            checked={ind.params.showSlTp !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, showSlTp: v } })}
+                          />
+                          <ToggleChip
+                            label="Show Badges"
+                            checked={ind.params.showBadges !== false}
+                            onChange={(v) => updateIndicator(ind.id, { params: { ...ind.params, showBadges: v } })}
+                          />
+                          <ToggleChip
+                            label="Show Session Tag"
+                            checked={ind.params.showSessionTag !== false}
+                            onChange={(v) =>
+                              updateIndicator(ind.id, { params: { ...ind.params, showSessionTag: v } })
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Colors */}
+                  <div className="space-y-1.5 pt-2 border-t border-[#2E2E2E]/70">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
+                      Colors
+                    </div>
+                    <div className="flex flex-wrap gap-3">
+                      {Object.entries(ind.colors).map(([ckey, cval]) => (
+                        <label
+                          key={ckey}
+                          className="flex items-center gap-1.5 text-[11px] text-[#9598A1] capitalize"
+                        >
+                          <span>{ckey}</span>
+                          <input
+                            type="color"
+                            value={/^#[0-9a-fA-F]{6}$/.test(cval) ? cval : '#2962FF'}
+                            onChange={(e) =>
+                              updateIndicator(ind.id, {
+                                colors: { ...ind.colors, [ckey]: e.target.value },
+                              })
+                            }
+                            className="w-5 h-5 bg-transparent border border-[#2E2E2E] rounded cursor-pointer"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

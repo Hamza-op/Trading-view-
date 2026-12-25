@@ -158,9 +158,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const chartApiRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
-  const indicatorSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
   const strategyOverlaySeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
-  const indicatorStructKeyRef = useRef<string>('');
   const bidAskLinesRef = useRef<IPriceLine[]>([]);
   const isUpdatingRangeRef = useRef(false);
   const overlayRafRef = useRef<number | null>(null);
@@ -234,12 +232,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const lastFreehandScreenRef = useRef<{ x: number; y: number } | null>(null);
   const lastMarkersSigRef = useRef<string>('');
-  const lastIndMetaRef = useRef<{
-    len: number;
-    firstTime: number;
-    lastTime: number;
-    paramsKey: string;
-  }>({ len: 0, firstTime: 0, lastTime: 0, paramsKey: '' });
+
 
   // Drawing interaction refs (avoiding React re-renders during 60fps pointer drags)
   const draftDrawingRef = useRef<DrawingObject | null>(null);
@@ -2542,9 +2535,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       chartApiRef.current = null;
       mainSeriesRef.current = null;
       markersPluginRef.current = null;
-      indicatorSeriesRef.current = [];
       strategyOverlaySeriesRef.current = [];
-      indicatorStructKeyRef.current = '';
     };
   }, [pane.id]);
 
@@ -3287,26 +3278,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     startLiveOverlaySync,
   ]);
 
-  // 9. Overlay Indicators (Alchemist ISC 1.0) render on the 60 FPS synced canvas layer;
-  // clear any legacy Lightweight Charts indicator series if present and schedule redraw.
+  // 9. Overlay Indicators (Alchemist ISC 1.0) render on the 60 FPS synced canvas layer.
   useEffect(() => {
-    const chart = chartApiRef.current;
-    if (!chart) return;
-
-    if (indicatorSeriesRef.current.length > 0) {
-      for (const s of indicatorSeriesRef.current) {
-        try {
-          chart.removeSeries(s);
-        } catch {
-          // ignore
-        }
-      }
-      indicatorSeriesRef.current = [];
-      indicatorStructKeyRef.current = 'canvas_only';
-      lastIndMetaRef.current = { len: 0, firstTime: 0, lastTime: 0, paramsKey: 'canvas_only' };
-      requestAnimationFrame(() => syncPaneLayoutRef.current());
-    }
-
     scheduleOverlayRedrawRef.current();
   }, [pane.symbol, pane.invertJpyUsd, indicators, hideIndicators, displayCandles]);
 

@@ -2,17 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeTestCandles } from '../data/testFixtures';
 import { getTradingSession } from '../data/instruments';
-import { calcMarketStructure, calcRSI } from '../indicators/calculations';
+import { calcRSI } from '../indicators/calculations';
 import {
-  calcCRTRanges,
-  calcICTConcepts,
-  calcLITInducement,
-  calcLiquidityAbsorption,
-  calcMSNR,
-  calcMTFLiquidity,
-  calcSMCZones,
+  calcMsnrKeyLevels,
   calcWStrategyCultTraders,
-  calcWickStrategy,
 } from '../indicators/priceAction';
 import { INDICATOR_CATALOG, createIndicatorInstance } from '../indicators/catalog';
 import { Candle } from '../data/types';
@@ -199,10 +192,10 @@ test('Acceptance Test 12: DST-aware getTradingSession shifts London & NY accurat
   assert.equal(getTradingSession(jul15_1230z), 'New York');
 });
 
-test('all 12 built-in automated strategies (incl. Turtle Trend, W Strategy, MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
+test('all 13 built-in automated strategies (incl. Alchemist ISC 1.0, Turtle Trend, W Strategy, MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
   const candles = makeTestCandles('OANDA:XAUUSD', '15m', 800);
   assert.ok(candles.length >= 200);
-  assert.equal(BUILT_IN_STRATEGIES.length, 12);
+  assert.equal(BUILT_IN_STRATEGIES.length, 13);
 
   for (const strat of BUILT_IN_STRATEGIES) {
     const { result, error } = runAutomatedStrategy({
@@ -230,9 +223,6 @@ test('indicators, FRVP, Anchored VWAP, Heikin Ashi, and Renko produce valid fini
   assert.ok(rsi.length > 50);
   assert.ok(rsi.every((r) => r.value >= 0 && r.value <= 100));
 
-  const ms = calcMarketStructure(candles, 5);
-  assert.ok(ms.swings.length > 0);
-
   const frvp = computeFRVP(candles, candles[10].time, candles[120].time, 24);
   assert.ok(frvp != null);
   assert.ok(frvp!.vahPrice >= frvp!.pocPrice && frvp!.pocPrice >= frvp!.valPrice);
@@ -246,22 +236,8 @@ test('indicators, FRVP, Anchored VWAP, Heikin Ashi, and Renko produce valid fini
   const renko = toRenko(candles, 0);
   assert.ok(renko.length > 5);
 
-  const msnr = calcMSNR(candles, 4, 10);
-  assert.ok(msnr.length > 0, 'MSNR should detect fresh A/V body levels or QML');
-
-  const smc = calcSMCZones(candles, 80);
-  assert.ok(smc.dealingRange != null, 'SMC should compute 50% Premium/Discount dealing range');
-  assert.ok(smc.orderBlocks.length + smc.fvgs.length > 0, 'SMC should detect OB or FVG zones');
-
-  const ict = calcICTConcepts(candles);
-  assert.ok(ict.midnightOpens.length > 0, 'ICT should compute Daily Midnight Open (PO3)');
-  assert.ok(ict.oteZone != null, 'ICT should compute 0.618-0.79 OTE golden pocket');
-
-  const crt = calcCRTRanges(candles, 1.35);
-  assert.ok(crt.length > 0, 'CRT should identify significant reference candle ranges');
-
-  const lit = calcLITInducement(candles, 3);
-  assert.ok(lit.length > 0, 'LIT should detect internal inducement (IDM) and Extreme POI');
+  const msnr = calcMsnrKeyLevels(candles, { swingLength: 4, maxLevels: 12 });
+  assert.ok(msnr.every((l) => !l.used && !l.invalidated), 'Default MSNR output must be strictly valid & unused');
 });
 
 test('splitTradingViewPrice formats FX, JPY, and Gold/Crypto prices into TradingView quote segments', async () => {
@@ -342,150 +318,44 @@ test('useTradingStore live applyLiveTicks fills pending orders, executes TP/SL, 
   assert.ok(useTradingStore.getState().balance > 10000, 'Balance must increase after live TP hit');
 });
 
-test('Wick Strategy detects bullish/bearish rejection wicks, computes 50% CE, and tracks mitigation', () => {
-  const baseTs = 1760000000;
-  const bars: Candle[] = [];
-  // 20 calm baseline bars (range = 2)
-  for (let i = 0; i < 20; i++) {
-    bars.push({
-      time: baseTs + i * 3600,
-      open: 100,
-      high: 101,
-      low: 99,
-      close: 100.5,
-      volume: 100,
-    });
-  }
-  // Bar 20: huge bullish rejection wick sweeping below 99 down to 94, closing at 100.5
-  bars.push({
-    time: baseTs + 20 * 3600,
-    open: 100,
-    high: 101,
-    low: 94,
-    close: 100.5,
-    volume: 250,
+test('Alchemist ISC 1.0 Backtester runs cleanly, guards empty candles, and optimizes params', async () => {
+  const { ALCHEMIST_STRATEGY_ID, BUILT_IN_STRATEGIES, runAutomatedStrategy, optimizeStrategyParams } = await import('./strategyRunner');
+  const alchStrat = BUILT_IN_STRATEGIES.find((s) => s.id === ALCHEMIST_STRATEGY_ID);
+  assert.ok(alchStrat, 'BUILT_IN_STRATEGIES must include Alchemist ISC 1.0 strategy at #1');
+  assert.equal(BUILT_IN_STRATEGIES[0].id, ALCHEMIST_STRATEGY_ID);
+
+  const emptyRes = runAutomatedStrategy({
+    strategy: alchStrat!,
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    candles: [],
+    startingBalance: 10000,
+    friction: getDefaultFriction('OANDA:XAUUSD'),
   });
-  // Bar 21: bounces up without mitigating the wick
-  bars.push({
-    time: baseTs + 21 * 3600,
-    open: 100.5,
-    high: 103,
-    low: 100,
-    close: 102.5,
-    volume: 140,
+  assert.ok(emptyRes.error?.includes('Not enough candle data'));
+  assert.equal(emptyRes.result.trades.length, 0);
+
+  const candles = makeTestCandles('OANDA:XAUUSD', '15m', 400);
+  const runRes = runAutomatedStrategy({
+    strategy: alchStrat!,
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    candles,
+    startingBalance: 10000,
+    friction: getDefaultFriction('OANDA:XAUUSD'),
   });
-  // Bar 22: huge bearish rejection wick shooting to 109, closing at 102
-  bars.push({
-    time: baseTs + 22 * 3600,
-    open: 102.5,
-    high: 109,
-    low: 101.5,
-    close: 102,
-    volume: 260,
+  assert.equal(runRes.error, undefined);
+  assert.ok(Array.isArray(runRes.result.trades));
+
+  const optRows = optimizeStrategyParams({
+    strategy: alchStrat!,
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    candles,
+    startingBalance: 10000,
+    friction: getDefaultFriction('OANDA:XAUUSD'),
   });
-
-  const res = calcWickStrategy(bars, { minWickRatio: 0.45, minWickAtr: 0.85, showMitigated: false });
-  const bull = res.zones.find((z) => z.side === 'bull');
-  const bear = res.zones.find((z) => z.side === 'bear');
-  assert.ok(bull, 'Should detect unmitigated bullish rejection wick');
-  assert.ok(bear, 'Should detect unmitigated bearish rejection wick');
-  assert.equal(bull!.bottom, 94);
-  assert.equal(bull!.top, 100);
-  assert.equal(bull!.ce, 97, 'Bullish wick 50% CE should equal (100 + 94) / 2');
-  assert.equal(bull!.sweptPrior, true, 'Bullish wick should flag prior swing sweep');
-  assert.equal(bear!.top, 109);
-  assert.equal(bear!.bottom, 102.5);
-  assert.equal(bear!.ce, 105.75, 'Bearish wick 50% CE should equal (109 + 102.5) / 2');
-
-  // Verify mitigation hides the bullish wick when price breaks below 94
-  const barsMit = [
-    ...bars,
-    { time: baseTs + 23 * 3600, open: 102, high: 102.5, low: 93, close: 93.5, volume: 200 },
-  ];
-  const resAfter = calcWickStrategy(barsMit, { showMitigated: false });
-  assert.equal(
-    resAfter.zones.some((z) => z.time === bars[20].time),
-    false,
-    'Mitigated bullish wick should be hidden when showMitigated=false'
-  );
-});
-
-test('MTF Liquidity extracts all-timeframe BSL/SSL without look-ahead and tracks sweeps', () => {
-  const chartCandles = makeTestCandles('OANDA:XAUUSD', '15m', 600);
-  const lastTs = chartCandles[chartCandles.length - 1].time;
-  const h1 = makeTestCandles('OANDA:XAUUSD', '1H', 200, lastTs - 200 * 3600);
-  const h4 = makeTestCandles('OANDA:XAUUSD', '4H', 100, lastTs - 100 * 14400);
-  const d1 = makeTestCandles('OANDA:XAUUSD', '1D', 60, lastTs - 60 * 86400);
-  const w1 = makeTestCandles('OANDA:XAUUSD', '1W', 30, lastTs - 30 * 604800);
-
-  // Inject a future candle beyond lastTs to prove zero look-ahead clamping
-  const futureDaily: Candle[] = [
-    ...d1,
-    { time: lastTs + 86400 * 3, open: 9999, high: 9999, low: 1, close: 9999, volume: 100 },
-  ];
-
-  const levels = calcMTFLiquidity(
-    chartCandles,
-    '15m',
-    'OANDA:XAUUSD',
-    { '1H': h1, '4H': h4, '1D': futureDaily, '1W': w1 },
-    { enabledTimeframes: ['15m', '1H', '4H', '1D', '1W'], showSwept: true }
-  );
-
-  assert.ok(levels.length >= 6, 'Should detect liquidity levels across multiple timeframes');
-  assert.equal(
-    levels.some((l) => l.price === 9999 || l.originTime > lastTs),
-    false,
-    'MTF Liquidity must never leak future candles past replay/current timestamp'
-  );
-  const tfsPresent = new Set(levels.map((l) => l.timeframe));
-  assert.ok(tfsPresent.has('1D') || tfsPresent.has('1W'), 'Should include higher-timeframe (1D/1W) liquidity');
-  assert.ok(tfsPresent.has('15m') || tfsPresent.has('1H') || tfsPresent.has('4H'), 'Should include intraday liquidity');
-});
-
-test('Liquidity Absorption detects stop-hunt sweep absorption with volume spike', () => {
-  const baseTs = 1760000000;
-  const bars: Candle[] = [];
-  // Build 30 bars with a clear confirmed swing low at bar 12 (low = 95)
-  for (let i = 0; i < 30; i++) {
-    const isSwingLow = i === 12;
-    const dist = Math.abs(i - 12);
-    const low = isSwingLow ? 95 : 97 + Math.min(3, dist * 0.4);
-    bars.push({
-      time: baseTs + i * 900,
-      open: low + 1.2,
-      high: low + 2.4,
-      low,
-      close: low + 1.5,
-      volume: 100,
-    });
-  }
-  // Bar 30: sweeps below the 95 swing low down to 93.2 on 2.8x volume, rejects and closes back at 96.4
-  bars.push({
-    time: baseTs + 30 * 900,
-    open: 96.2,
-    high: 96.6,
-    low: 93.2,
-    close: 96.4,
-    volume: 280,
-  });
-  // Bar 31: bullish follow-through
-  bars.push({
-    time: baseTs + 31 * 900,
-    open: 96.4,
-    high: 98.5,
-    low: 96.1,
-    close: 98.2,
-    volume: 130,
-  });
-
-  const events = calcLiquidityAbsorption(bars, { swingLength: 4, volMult: 1.35, minWickRatio: 0.35 });
-  const bullAbs = events.find((e) => e.side === 'bull' && e.time === bars[30].time);
-  assert.ok(bullAbs, 'Should detect bullish SSL stop-hunt absorption on bar 30');
-  assert.equal(bullAbs!.kind, 'sweep');
-  assert.equal(bullAbs!.sweptLevelPrice, 95);
-  assert.ok(bullAbs!.volRatio >= 2.0, 'Should record elevated volume ratio');
-  assert.equal(bullAbs!.mitigated, false);
+  assert.ok(optRows.length > 0, 'Optimizer should evaluate parameter grid cleanly');
 });
 
 test('Indicator catalog contains only Alchemist ISC 1.0 indicators and starts empty by default', async () => {
@@ -551,7 +421,7 @@ test('Indicator catalog contains only Alchemist ISC 1.0 indicators and starts em
 
 test('regression: broker, analytics, indicators, csvParser, and store handle edge cases cleanly', async () => {
   const { parseHistoricalData } = await import('../data/csvParser');
-  const { calcATR, calcRSI, calcADX, calcStochastic, calcMarketStructure } = await import('../indicators/calculations');
+  const { calcATR, calcRSI } = await import('../indicators/calculations');
   const { computePerformanceAnalytics } = await import('./analytics');
   const { getPositionUnrealized } = await import('./broker');
   const { useTradingStore } = await import('../store/useTradingStore');
@@ -615,9 +485,6 @@ test('regression: broker, analytics, indicators, csvParser, and store handle edg
   const sampleBars = makeTestCandles('BTCUSD', '15m', 40);
   assert.ok(calcATR(sampleBars, 0).every((v) => v === null));
   assert.deepEqual(calcRSI(sampleBars, 0).rsi, []);
-  assert.deepEqual(calcADX(sampleBars, 0).adx, []);
-  assert.deepEqual(calcStochastic(sampleBars, 0).kLine, []);
-  assert.deepEqual(calcMarketStructure(sampleBars, 0).swings, []);
 
   // 4. CSV parser handles quoted fields, ignores empty OHLC cells, and preserves explicit timezone offsets
   const csv = [

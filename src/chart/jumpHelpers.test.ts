@@ -7,8 +7,7 @@ import {
   computeJumpVisibleRange,
   parseUtcDateAndTime,
 } from './jumpHelpers';
-import { calcICTConcepts, calcMSNR } from '../indicators/priceAction';
-import { calcVWAP } from '../indicators/calculations';
+import { calcMsnrKeyLevels } from '../indicators/priceAction';
 
 function makeSeries(count: number, stepSec: number, basePrice: number, amp: number, zeroVol = false): Candle[] {
   const start = Date.UTC(2025, 5, 1, 0, 0, 0) / 1000;
@@ -73,20 +72,12 @@ test('buildCalendarMonthGrid and parseUtcDateAndTime generate accurate UTC calen
   assert.equal(parseUtcDateAndTime('invalid', '13:30'), null);
 });
 
-test('matured indicators scale accurately across Forex (EUR/USD 5-dec), Gold (XAU/USD), and Crypto (BTC/USDT)', () => {
+test('MSNR Key Levels scale accurately across Forex (EUR/USD 5-dec) and Crypto (BTC/USDT)', () => {
   const fx = makeSeries(160, 300, 1.085, 0.0012, true); // EUR/USD with 0 feed volume
   const btc = makeSeries(160, 300, 60000, 350, false);
 
-  const fxVwap = calcVWAP(fx, true);
-  assert.equal(fxVwap.length, fx.length);
-  assert.ok(fxVwap.every((p) => Number.isFinite(p.value) && p.value > 1.0 && p.value < 1.2));
-
-  const fxMsnr = calcMSNR(fx, 4, 8);
-  const btcMsnr = calcMSNR(btc, 4, 8);
-  assert.ok(fxMsnr.length > 0, 'FX MSNR should detect levels at 5-decimal scale');
-  assert.ok(btcMsnr.length > 0, 'BTC MSNR should detect levels at crypto scale');
-
-  const fxIct = calcICTConcepts(fx);
-  assert.ok(fxIct.midnightOpens.length > 0);
-  assert.ok(fxIct.oteZone != null);
+  const fxMsnr = calcMsnrKeyLevels(fx, { swingLength: 4, maxLevels: 8 });
+  const btcMsnr = calcMsnrKeyLevels(btc, { swingLength: 4, maxLevels: 8 });
+  assert.ok(fxMsnr.every((l) => Number.isFinite(l.price) && l.price > 1.0 && l.price < 1.2 && !l.used && !l.invalidated));
+  assert.ok(btcMsnr.every((l) => Number.isFinite(l.price) && l.price > 50000 && l.price < 70000 && !l.used && !l.invalidated));
 });

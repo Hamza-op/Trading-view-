@@ -13,12 +13,13 @@ import {
   Download,
   Loader2,
   Play,
+  RotateCcw,
   Sliders,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
 import { Candle, ClosedTrade, DataProvenance, SavedRun } from '../data/types';
-import { INSTRUMENTS, formatPrice } from '../data/instruments';
+import { INSTRUMENTS, formatPrice, invertCandles } from '../data/instruments';
 import { getImportedChartCandles } from '../data/realDatasetHelpers';
 import { fetchChartCandlesWindow, getSymbolProvenance } from '../data/marketClient';
 import { persistence } from '../data/db';
@@ -28,8 +29,14 @@ import {
   computePerformanceAnalytics,
 } from '../backtest/analytics';
 import { AnalyticsTab } from './bottomDrawer/AnalyticsTab';
-import { OptimizationRow } from '../backtest/strategyRunner';
+import { ALCHEMIST_STRATEGY_ID, OptimizationRow } from '../backtest/strategyRunner';
 import { optimizeStrategyInWorker, runStrategyInWorker } from '../backtest/strategyWorkerClient';
+import {
+  getParentHtf,
+  getSmtTwinConfig,
+  type HtfPoiContext,
+  type SmtContext,
+} from '../indicators/priceAction';
 import {
   TURTLE_STRATEGY_ID,
   getTurtleMarketPreset,
@@ -1643,6 +1650,24 @@ export const BottomDrawer: React.FC = () => {
                       <Sliders className="w-3.5 h-3.5" />
                       <span>Optimize</span>
                     </button>
+                    {activeStrategy && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const map: Record<string, number> = {};
+                          for (const p of activeStrategy.params) map[p.key] = p.value;
+                          setParamValues(map);
+                          setCodeDraft(activeStrategy.code);
+                          setStrategyError(null);
+                          showToast('Reset strategy parameters to defaults');
+                        }}
+                        title="Reset Strategy Parameters"
+                        aria-label="Reset Strategy Parameters"
+                        className="p-1.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#9598A1] hover:text-[#DBDBDB]"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     {activeStrategyResult && (
                       <button
                         type="button"
@@ -1811,7 +1836,7 @@ export const BottomDrawer: React.FC = () => {
                         <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-1.5">
                           <div className="text-[10px] text-[#9598A1] font-sans">Profit Factor</div>
                           <div className="font-semibold text-[#DBDBDB]">
-                            {strategyAnalytics.profitFactor}
+                            {fmtPf(strategyAnalytics.profitFactor)}
                           </div>
                         </div>
                         <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded p-1.5">
@@ -1847,7 +1872,12 @@ export const BottomDrawer: React.FC = () => {
                           </thead>
                           <tbody className="divide-y divide-[#2E2E2E]/50">
                             {activeStrategyResult.trades.map((tr, i) => (
-                              <tr key={tr.id}>
+                              <tr
+                                key={tr.id}
+                                onClick={() => jumpToTrade(tr)}
+                                title="Click to jump chart to this trade"
+                                className="cursor-pointer hover:bg-[#1E1E1E] transition-colors"
+                              >
                                 <td className="px-2 py-1 text-[#9598A1]">{i + 1}</td>
                                 <td
                                   className={`px-2 py-1 uppercase font-semibold ${

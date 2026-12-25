@@ -72,21 +72,15 @@ export function runStrategyInWorker(
       settled = true;
       clearTimeout(timer);
       cleanup();
-      resolve({
-        result: emptyResult(),
-        error: 'Strategy worker failed to deserialize result.',
-      });
+      setTimeout(() => resolve(runAutomatedStrategy(options)), 0);
     };
 
-    worker.onerror = (err) => {
+    worker.onerror = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       cleanup();
-      resolve({
-        result: emptyResult(),
-        error: err.message || 'Strategy worker crashed.',
-      });
+      setTimeout(() => resolve(runAutomatedStrategy(options)), 0);
     };
 
     try {
@@ -156,15 +150,15 @@ export function optimizeStrategyInWorker(
       settled = true;
       clearTimeout(timer);
       cleanup();
-      resolve({ rows: [], error: 'Optimization worker failed to deserialize result.' });
+      setTimeout(() => resolve({ rows: optimizeStrategyParams(options) }), 0);
     };
 
-    worker.onerror = (err) => {
+    worker.onerror = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       cleanup();
-      resolve({ rows: [], error: err.message || 'Optimization worker crashed.' });
+      setTimeout(() => resolve({ rows: optimizeStrategyParams(options) }), 0);
     };
 
     try {

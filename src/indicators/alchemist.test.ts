@@ -307,7 +307,7 @@ test('Alchemist Strict 4-Pillar Entry Points honors all gates, HTF refinement, a
       else if (i === 42) { o = 2665; h = 2665.2; l = 2660; c = 2660.5; }
       else if (i === 43) { o = 2660.5; h = 2664.0; l = 2660.2; c = 2663.5; } // OCL candle 1
       else if (i === 44) { o = 2663.5; h = 2669.0; l = 2663.2; c = 2668.5; } // OCL candle 2 -> OCL at 2663.5
-      else if (i === 48) { o = 2667; h = 2667.5; l = 2664.8; c = 2666.5; } // Minor IDM low at 2664.8 (> 2663.5)
+      else if (i === 48) { o = 2667.5; h = 2668.5; l = 2666.8; c = 2668.0; } // Stay above OB_BULL (2665) & bar 47 low (2666.5) so OCL_BULL (2663.5) stays fresh until bar 65
       else if (i === 49) { o = 2666.5; h = 2670; l = 2666.0; c = 2669.5; }
       else if (i === 50) { o = 2669.5; h = 2674; l = 2669.0; c = 2673.5; }
       else if (i === 47) { o = 2669; h = 2670; l = 2666.5; c = 2667; }
@@ -450,4 +450,104 @@ test('Alchemist Strict 4-Pillar Entry Points honors all gates, HTF refinement, a
     0,
     'Unaligned HTF POI must suppress LTF entry when refineFromHtf is true'
   );
+});
+
+test('MSNR Key Levels excludes used and invalidated levels, keeping live bar taps valid', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+  // Fresh R at idx 3 (body 108, wick 110) confirmed at idx 5
+  const base: Candle[] = [
+    mkBar(t0 + 0 * step, 100, 102, 99, 101),
+    mkBar(t0 + 1 * step, 101, 104, 100, 103),
+    mkBar(t0 + 2 * step, 103, 107, 102, 106),
+    mkBar(t0 + 3 * step, 106, 110, 105, 108), // R peak body=108, wick=110
+    mkBar(t0 + 4 * step, 108, 109, 103, 104),
+    mkBar(t0 + 5 * step, 104, 105, 101, 102),
+    mkBar(t0 + 6 * step, 102, 104, 100, 103),
+  ];
+
+  // 1. Fresh untouched R is returned
+  const fresh = calcMsnrKeyLevels(base, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  assert.ok(fresh.some((l) => l.kind === 'R' && l.price === 108 && !l.used && !l.invalidated));
+
+  // 2. Live bar (n - 1) actively tapping 108 without breaking wick 110 stays visible (used=false)
+  const liveTap = [...base, mkBar(t0 + 7 * step, 103, 108.6, 102.5, 104)];
+  const onLiveTap = calcMsnrKeyLevels(liveTap, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  assert.ok(onLiveTap.some((l) => l.kind === 'R' && l.price === 108 && !l.used && !l.invalidated));
+
+  // 3. Once a COMPLETED bar tapped it (another bar follows), R is now USED and excluded
+  const usedBars = [...liveTap, mkBar(t0 + 8 * step, 104, 105, 102, 103)];
+  const afterUsed = calcMsnrKeyLevels(usedBars, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  assert.equal(
+    afterUsed.some((l) => l.kind === 'R' && l.price === 108),
+    false,
+    'Already-used R must be excluded under PDF valid-only rules'
+  );
+
+  // 4. Wick sweep above invalidationPrice (110) invalidates R immediately
+  const sweptBars = [...base, mkBar(t0 + 7 * step, 103, 111.5, 102.5, 104)];
+  const afterSweep = calcMsnrKeyLevels(sweptBars, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  assert.equal(
+    afterSweep.some((l) => l.kind === 'R' && l.price === 108),
+    false,
+    'Wick-swept (invalidated) R must be excluded under PDF valid-only rules'
+  );
+});
+
+test('Alchemist Entries honors all-session toggles (allowAsia/allowLondon/allowNewYorkAm/allowNewYorkPm)', async () => {
+  const { getSessionForUtcHour } = await import('./priceAction');
+  assert.equal(getSessionForUtcHour(2), 'ASIA');
+  assert.equal(getSessionForUtcHour(9), 'LONDON');
+  assert.equal(getSessionForUtcHour(15), 'NY_AM');
+  assert.equal(getSessionForUtcHour(21), 'NY_PM');
+
+  // Verify disabling all 4 sessions yields 0 entries
+  const day0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const bars: Candle[] = [];
+  for (let i = 0; i < 96; i++) {
+    const wave = Math.sin(i * 0.4) * 5;
+    bars.push(mkBar(day0 + i * 900, 2650 + wave, 2653 + wave, 2647 + wave, 2651 + wave));
+  }
+  const blocked = calcAlchemistEntries(bars, {
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    allowAsia: false,
+    allowLondon: false,
+    allowNewYorkAm: false,
+    allowNewYorkPm: false,
+    requireInducement: false,
+    requireSessionSetup: false,
+    requireQuarterlyTheory: false,
+    requireSmt: false,
+    refineFromHtf: false,
+  });
+  assert.equal(blocked.signals.length, 0, 'Disabling all sessions must block all entries');
 });
