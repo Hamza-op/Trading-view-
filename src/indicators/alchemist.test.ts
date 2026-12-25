@@ -452,17 +452,17 @@ test('Alchemist Strict 4-Pillar Entry Points honors all gates, HTF refinement, a
   );
 });
 
-test('MSNR Key Levels excludes used and invalidated levels, keeping live bar taps valid', () => {
+test('MSNR Key Levels excludes used and invalidated levels immediately (incl. live bar & pre-confirm taps)', () => {
   const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
   const step = 900;
-  // Fresh R at idx 3 (body 108, wick 110) confirmed at idx 5
+  // Fresh R at idx 3 (body 108, wick 110), turnEndIdx 4, confirmIdx 5
   const base: Candle[] = [
     mkBar(t0 + 0 * step, 100, 102, 99, 101),
     mkBar(t0 + 1 * step, 101, 104, 100, 103),
     mkBar(t0 + 2 * step, 103, 107, 102, 106),
     mkBar(t0 + 3 * step, 106, 110, 105, 108), // R peak body=108, wick=110
-    mkBar(t0 + 4 * step, 108, 109, 103, 104),
-    mkBar(t0 + 5 * step, 104, 105, 101, 102),
+    mkBar(t0 + 4 * step, 108, 109, 103, 104), // turnEndIdx=4
+    mkBar(t0 + 5 * step, 104, 105, 101, 102), // confirmIdx=5
     mkBar(t0 + 6 * step, 102, 104, 100, 103),
   ];
 
@@ -477,7 +477,7 @@ test('MSNR Key Levels excludes used and invalidated levels, keeping live bar tap
   });
   assert.ok(fresh.some((l) => l.kind === 'R' && l.price === 108 && !l.used && !l.invalidated));
 
-  // 2. Live bar (n - 1) actively tapping 108 without breaking wick 110 stays visible (used=false)
+  // 2. IMMEDIATELY on the bar that taps 108 (even if it is live bar n-1), R is USED and excluded
   const liveTap = [...base, mkBar(t0 + 7 * step, 103, 108.6, 102.5, 104)];
   const onLiveTap = calcMsnrKeyLevels(liveTap, {
     swingLength: 2,
@@ -487,11 +487,23 @@ test('MSNR Key Levels excludes used and invalidated levels, keeping live bar tap
     showQm: false,
     showStrongOb: false,
   });
-  assert.ok(onLiveTap.some((l) => l.kind === 'R' && l.price === 108 && !l.used && !l.invalidated));
+  assert.equal(
+    onLiveTap.some((l) => l.kind === 'R' && l.price === 108),
+    false,
+    'Tapped R must be hidden immediately on the tapping bar (used=true)'
+  );
 
-  // 3. Once a COMPLETED bar tapped it (another bar follows), R is now USED and excluded
-  const usedBars = [...liveTap, mkBar(t0 + 8 * step, 104, 105, 102, 103)];
-  const afterUsed = calcMsnrKeyLevels(usedBars, {
+  // 3. Pre-confirm tap between turnEndIdx (4) and confirmIdx (5) also marks R as used immediately
+  const preConfirmTap: Candle[] = [
+    mkBar(t0 + 0 * step, 100, 102, 99, 101),
+    mkBar(t0 + 1 * step, 101, 104, 100, 103),
+    mkBar(t0 + 2 * step, 103, 107, 102, 106),
+    mkBar(t0 + 3 * step, 106, 110, 105, 108), // R peak body=108, wick=110
+    mkBar(t0 + 4 * step, 108, 109, 103, 104), // turnEndIdx=4
+    mkBar(t0 + 5 * step, 104, 108.4, 101, 102), // confirmIdx=5 taps 108!
+    mkBar(t0 + 6 * step, 102, 104, 100, 103),
+  ];
+  const afterPreConfirmTap = calcMsnrKeyLevels(preConfirmTap, {
     swingLength: 2,
     showSR: true,
     showFlip: false,
@@ -500,9 +512,9 @@ test('MSNR Key Levels excludes used and invalidated levels, keeping live bar tap
     showStrongOb: false,
   });
   assert.equal(
-    afterUsed.some((l) => l.kind === 'R' && l.price === 108),
+    afterPreConfirmTap.some((l) => l.kind === 'R' && l.price === 108),
     false,
-    'Already-used R must be excluded under PDF valid-only rules'
+    'R tapped before confirmIdx must be excluded'
   );
 
   // 4. Wick sweep above invalidationPrice (110) invalidates R immediately
@@ -519,6 +531,27 @@ test('MSNR Key Levels excludes used and invalidated levels, keeping live bar tap
     afterSweep.some((l) => l.kind === 'R' && l.price === 108),
     false,
     'Wick-swept (invalidated) R must be excluded under PDF valid-only rules'
+  );
+
+  // 5. Tapped OCL_BULL is hidden immediately
+  const oclFresh: Candle[] = [
+    mkBar(t0 + 0 * step, 100, 101, 99, 100.2),
+    mkBar(t0 + 1 * step, 100.2, 101, 99.5, 100.4),
+    mkBar(t0 + 2 * step, 100.4, 101, 99.8, 100.5),
+    mkBar(t0 + 3 * step, 100.5, 103.5, 100.2, 103.0), // OCL candle 1
+    mkBar(t0 + 4 * step, 103.0, 106.5, 102.8, 106.0), // OCL candle 2 -> OCL_BULL at 103.0
+    mkBar(t0 + 5 * step, 106.0, 107.0, 105.0, 106.5),
+  ];
+  assert.ok(
+    calcMsnrKeyLevels(oclFresh, { showSR: false, showFlip: false, showOcl: true, showQm: false, showStrongOb: false })
+      .some((l) => l.kind === 'OCL_BULL' && l.price === 103.0)
+  );
+  const oclTapped = [...oclFresh, mkBar(t0 + 6 * step, 106.5, 106.8, 102.7, 105.5)];
+  assert.equal(
+    calcMsnrKeyLevels(oclTapped, { showSR: false, showFlip: false, showOcl: true, showQm: false, showStrongOb: false })
+      .some((l) => l.kind === 'OCL_BULL' && l.price === 103.0),
+    false,
+    'Tapped OCL_BULL must be excluded immediately'
   );
 });
 

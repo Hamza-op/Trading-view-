@@ -59,20 +59,24 @@ export const BUILT_IN_STRATEGIES: StrategyDefinition[] = [
     description:
       'Runs the exact Alchemist ISC 1.0 indicator engine across all 4 sessions (Asia, London, NY AM, NY PM) on fresh, valid, unused MSNR levels with optional SMT & HTF→LTF refinement.',
     params: [
-      { key: 'minRR', label: 'Min R:R', value: 2.0, min: 1.0, max: 10.0, step: 0.5 },
-      { key: 'swingLength', label: 'Swing Length', value: 3, min: 2, max: 8, step: 1 },
-      { key: 'slAtrBuffer', label: 'SL ATR Buffer', value: 0.15, min: 0, max: 1.5, step: 0.05 },
+      { key: 'minRR', label: 'Min R:R', value: 1.8, min: 1.0, max: 10.0, step: 0.5 },
+      { key: 'swingLength', label: 'Swing Length', value: 2, min: 1, max: 8, step: 1 },
+      { key: 'slAtrBuffer', label: 'SL ATR Buffer', value: 0.3, min: 0, max: 2.0, step: 0.05 },
+      { key: 'cooldownBars', label: 'Cooldown Bars', value: 4, min: 1, max: 50, step: 1 },
+      { key: 'asiaStartUtc', label: 'Asia Start UTC', value: 0, min: 0, max: 23, step: 1 },
+      { key: 'asiaEndUtc', label: 'Asia End UTC', value: 5, min: 0, max: 23, step: 1 },
+      { key: 'qtUtcOffset', label: 'QT UTC Offset', value: -4, min: -12, max: 14, step: 1 },
       { key: 'riskPct', label: 'Risk % / Trade', value: 1, min: 0.25, max: 5, step: 0.25 },
       { key: 'allowAsia', label: 'Asia', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'allowLondon', label: 'London', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'allowNewYorkAm', label: 'NY AM', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'allowNewYorkPm', label: 'NY PM', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'requireInducement', label: 'LIT Inducement', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
-      { key: 'requireSessionSetup', label: 'Session Setup', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
-      { key: 'requireQuarterlyTheory', label: 'Quarterly Theory', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requireSessionSetup', label: 'Session Setup', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'requireQuarterlyTheory', label: 'Quarterly Theory', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'requireSmt', label: 'SMT Divergence', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
-      { key: 'refineFromHtf', label: 'HTF→LTF Refine', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
-      { key: 'usePartialBe', label: '50% Partial + BE', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'refineFromHtf', label: 'HTF→LTF Refine', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'usePartialBe', label: '50% Partial + BE', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
     ],
     code: ALCHEMIST_STRATEGY_DEFAULT_CODE,
   },
@@ -129,7 +133,7 @@ if (bullCross) {
   },
   {
     id: 'rsi_htf_reversion',
-    name: '2. RSI Mean Reversion + HTF Trend Filter',
+    name: '3. RSI Mean Reversion + HTF Trend Filter',
     description: 'Buys oversold RSI pullbacks above macro EMA trend filter, shorts overbought bounces below trend.',
     params: [
       { key: 'rsiLen', label: 'RSI Length', value: 14, min: 5, max: 30, step: 1 },
@@ -162,7 +166,7 @@ if (!broker.position) {
   },
   {
     id: 'london_ny_orb',
-    name: '3. London / NY Opening Range Breakout (ORB)',
+    name: '4. London / NY Opening Range Breakout (ORB)',
     description: 'Captures session open volatility breakout above/below the prior 4-bar Asian/pre-session range.',
     params: [
       { key: 'lookback', label: 'Range Lookback', value: 6, min: 3, max: 20, step: 1 },
@@ -200,7 +204,7 @@ if (bar.close > rangeHi) {
   },
   {
     id: 'fvg_mss_smc',
-    name: '4. Fair Value Gap (FVG) + Market Structure Shift',
+    name: '5. Fair Value Gap (FVG) + Market Structure Shift',
     description: 'Detects 3-candle institutional Fair Value Gaps aligned with recent swing structure displacement.',
     params: [
       { key: 'swingLookback', label: 'Structure Lookback', value: 10, min: 4, max: 30, step: 1 },
@@ -242,7 +246,7 @@ if (bearGap > atr * params.minGapAtr && c2.close < recentLow) {
   },
   {
     id: 'msnr_av_qml',
-    name: '5. MSNR — Malaysian SNR (A/V Body Levels & QML)',
+    name: '6. MSNR — Malaysian SNR (A/V Body Levels & QML)',
     description: 'Trades crisp candle-body A/V Support & Resistance turning levels and Quasimodo (QML) shoulder retests.',
     params: [
       { key: 'swingLen', label: 'A/V Pivot Len', value: 4, min: 2, max: 10, step: 1 },
@@ -302,7 +306,7 @@ if (freshResistance && bar.high >= freshResistance.level && bar.close < freshRes
   },
   {
     id: 'smc_ob_fvg_discount',
-    name: '6. SMC — Order Block + FVG in Discount/Premium',
+    name: '7. SMC — Order Block + FVG in Discount/Premium',
     description: 'Enters on retest of recent Order Blocks / Fair Value Gaps strictly aligned with 50% Premium/Discount dealing range.',
     params: [
       { key: 'rangeLen', label: 'Dealing Range', value: 50, min: 20, max: 120, step: 10 },
@@ -346,7 +350,7 @@ for (let i = n - 2; i >= Math.max(3, n - params.fvgLookback); i--) {
   },
   {
     id: 'ict_kz_sweep_ote',
-    name: '7. ICT — Killzone + PO3 Midnight Open + OTE',
+    name: '8. ICT — Killzone + PO3 Midnight Open + OTE',
     description: 'Trades London & NY Killzones using Power of 3 Midnight Open filter, liquidity sweep, and 62–79% OTE pocket.',
     params: [
       { key: 'impulseLen', label: 'OTE Impulse Bars', value: 24, min: 10, max: 60, step: 2 },
@@ -407,7 +411,7 @@ if (hiIdx < loIdx && bar.high >= midnightOpen) {
   },
   {
     id: 'crt_turtle_soup',
-    name: '8. CRT — Candle Range Theory (Sweep & Close Inside)',
+    name: '9. CRT — Candle Range Theory (Sweep & Close Inside)',
     description: 'Identifies significant CRT reference candles (CRH/50%/CRL) and trades manipulation sweeps that close back inside.',
     params: [
       { key: 'minRangeAtr', label: 'Min CRT / ATR', value: 1.35, min: 0.8, max: 3, step: 0.15 },
@@ -456,7 +460,7 @@ if (bar.high > ref.high && bar.close < ref.high && bar.close > ref.low) {
   },
   {
     id: 'lit_idm_extreme_poi',
-    name: '9. LIT — Inducement (IDM) Sweep into Extreme POI',
+    name: '10. LIT — Inducement (IDM) Sweep into Extreme POI',
     description: 'Waits for price to sweep internal minor swing Inducement (IDM) liquidity before rejecting from Extreme POI.',
     params: [
       { key: 'idmLen', label: 'IDM Swing Len', value: 3, min: 2, max: 7, step: 1 },
@@ -503,7 +507,7 @@ if (idmHigh != null && bar.close < ema + atr * 1.2 && bar.high > idmHigh && bar.
   },
   {
     id: 'hybrid_msnr_smc_ict_crt_lit',
-    name: '10. ★ Hybrid Mix: MSNR + SMC + ICT + CRT + LIT Confluence',
+    name: '11. ★ Hybrid Mix: MSNR + SMC + ICT + CRT + LIT Confluence',
     description: 'Scores all 5 frameworks per bar (MSNR body level, SMC Discount/FVG, ICT Killzone/PO3, CRT Sweep, LIT IDM) and trades high-confluence A+ alignments.',
     params: [
       { key: 'minConfluence', label: 'Min Confluence (2-5)', value: 3, min: 2, max: 5, step: 1 },
@@ -590,7 +594,7 @@ if (bullScore >= params.minConfluence && bullScore > bearScore && bar.close > ba
   },
   {
     id: TURTLE_STRATEGY_ID,
-    name: '11. Volatility-Adjusted Donchian Breakout (Turtle Trend)',
+    name: '12. Volatility-Adjusted Donchian Breakout (Turtle Trend)',
     description:
       'Non-repainting shifted Donchian breakout filtered by 200 SMA, sized by 14-period Wilder ATR, with Long-Only Mode and adaptive ATR/Donchian trailing exits.',
     params: [
@@ -607,7 +611,7 @@ if (bullScore >= params.minConfluence && bullScore > bearScore && bar.close > ba
   },
   {
     id: W_STRATEGY_ID,
-    name: '12. W Strategy PRO (Cult Traders — 63.6% WR, PF 2.56)',
+    name: '13. W Strategy PRO (Cult Traders — 63.6% WR, PF 2.56)',
     description:
       'Cult Traders 4-step sequence + London/NY Killzone + EMA50 trend + 50% partial @ 1.5R/BE with 1:4R runner (63.6% WR, H1 62% / H2 67%, PF 2.56).',
     params: [

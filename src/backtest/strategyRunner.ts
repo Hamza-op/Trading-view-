@@ -102,6 +102,10 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
     const minRR = Math.max(1.0, Math.min(20.0, paramsObj.minRR ?? 2.0));
     const swingLength = Math.max(1, Math.min(8, Math.round(paramsObj.swingLength ?? 3)));
     const slAtrBuffer = Math.max(0, Math.min(2.0, paramsObj.slAtrBuffer ?? 0.15));
+    const cooldownBars = Math.max(1, Math.min(50, Math.round(paramsObj.cooldownBars ?? 5)));
+    const asiaStartUtc = Math.max(0, Math.min(23, Math.round(paramsObj.asiaStartUtc ?? 0)));
+    const asiaEndUtc = Math.max(0, Math.min(23, Math.round(paramsObj.asiaEndUtc ?? 5)));
+    const qtUtcOffset = Math.max(-12, Math.min(14, Math.round(paramsObj.qtUtcOffset ?? -4)));
     const riskPct = Math.max(0.1, Math.min(10, paramsObj.riskPct ?? 1.0));
     const usePartialBe = (paramsObj.usePartialBe ?? 0) >= 0.5;
 
@@ -111,6 +115,10 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
       swingLength,
       minRR,
       slAtrBuffer,
+      cooldownBars,
+      asiaStartUtc,
+      asiaEndUtc,
+      qtUtcOffset,
       allowAsia: (paramsObj.allowAsia ?? 1) >= 0.5,
       allowLondon: (paramsObj.allowLondon ?? 1) >= 0.5,
       allowNewYorkAm: (paramsObj.allowNewYorkAm ?? 1) >= 0.5,

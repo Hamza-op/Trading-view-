@@ -5,7 +5,6 @@ import {
   ArrowLeftRight,
   ArrowUpToLine,
   Bell,
-  Calendar,
   ChevronDown,
   ChevronUp,
   ChevronsRight,
@@ -18,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  SlidersHorizontal,
   Trash2,
   Unlock,
   X,
@@ -30,7 +30,6 @@ import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
-  HistogramSeries,
   IChartApi,
   IPriceLine,
   ISeriesApi,
@@ -326,13 +325,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const chartSettings = useTradingStore((s) => s.chartSettings);
   const indicators = useTradingStore((s) => s.indicators);
   const drawings = useTradingStore((s) => s.drawings);
-  const activeSessionId = useTradingStore((s) => s.activeSessionId);
-  const savedRuns = useTradingStore((s) => s.savedRuns);
   const viewingRunId = useTradingStore((s) => s.viewingRunId);
   const selectedDrawingId = useTradingStore((s) => s.selectedDrawingId);
   const selectedDrawingIds = useTradingStore((s) => s.selectedDrawingIds);
   const activeTool = useTradingStore((s) => s.activeTool);
-  const magnetMode = useTradingStore((s) => s.magnetMode);
   const hideDrawings = useTradingStore((s) => s.hideDrawings);
   const hideIndicators = useTradingStore((s) => s.hideIndicators);
   const hidePositions = useTradingStore((s) => s.hidePositions);
@@ -410,7 +406,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const closePosition = useTradingStore((s) => s.closePosition);
   const reversePosition = useTradingStore((s) => s.reversePosition);
   const setQuickOrderLots = useTradingStore((s) => s.setQuickOrderLots);
-  const setQuickOrderMode = useTradingStore((s) => s.setQuickOrderMode);
   const updateOrderPanelPrefs = useTradingStore((s) => s.updateOrderPanelPrefs);
   const openChartSettingsTab = useTradingStore((s) => s.openChartSettingsTab);
   const openOrderTicketWithDraft = useTradingStore((s) => s.openOrderTicketWithDraft);
@@ -423,6 +418,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const placeOrder = useTradingStore((s) => s.placeOrder);
   const toggleIndicatorVisibility = useTradingStore((s) => s.toggleIndicatorVisibility);
   const removeIndicator = useTradingStore((s) => s.removeIndicator);
+  const openIndicatorSettings = useTradingStore((s) => s.openIndicatorSettings);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
   const setPaneTimeframe = useTradingStore((s) => s.setPaneTimeframe);
   const updateActivePrice = useTradingStore((s) => s.updateActivePrice);
@@ -5082,7 +5078,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   // Compute y-coordinates for on-chart position management lines
   const seriesApi = mainSeriesRef.current;
   const currentPrice = lastCandle?.close ?? spec.basePrice;
-  const maxOverlayY = Math.max(1000, overlaySizeRef.current.height || 1000);
   void overlayVersion; // subscribe to pan/zoom coordinate updates when positions exist
 
   const halfSpreadPx = pipsToPrice(frictions[pane.symbol].spreadPips / 2, pane.symbol);
@@ -5709,6 +5704,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                             style={{ backgroundColor: ind.visible ? primaryColor : '#4A4A4A' }}
                           />
                           <div className="flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover/ind:opacity-100 transition-opacity ml-0.5">
+                            <button
+                              type="button"
+                              onClick={() => openIndicatorSettings(ind.type)}
+                              title={`Settings for ${ind.name}`}
+                              aria-label={`Settings for ${ind.name}`}
+                              className="p-0.5 rounded hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#F2F2F2]"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            </button>
                             <button
                               type="button"
                               onClick={() => toggleIndicatorVisibility(ind.id)}

@@ -58,7 +58,6 @@ function drawFilledArrowHead(
   const dy = to.y - from.y;
   const len = Math.hypot(dx, dy);
   if (len < 1) return to;
-  const angle = Math.atan2(dy, dx);
   const headLen = Math.min(size, Math.max(8, len * 0.9));
   const halfW = headLen * 0.42;
   const ux = dx / len;

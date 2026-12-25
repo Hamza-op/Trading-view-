@@ -133,7 +133,7 @@ import {
   processBarForBroker,
 } from '../backtest/broker';
 import { computePerformanceAnalytics } from '../backtest/analytics';
-import { BUILT_IN_STRATEGIES } from '../backtest/strategyCatalog';
+import { ALCHEMIST_STRATEGY_ID, BUILT_IN_STRATEGIES } from '../backtest/strategyCatalog';
 
 export interface CrosshairData {
   time: number | null;
@@ -765,6 +765,7 @@ export interface TradingState {
     | 'shortcuts'
     | 'profile';
   settingsInitialTab: 'themes' | 'symbol' | 'status_line' | 'scales' | 'canvas' | 'trading' | null;
+  indicatorModalInitialType: IndicatorType | null;
   confirmDialog: ConfirmDialogRequest | null;
   toastMessage: string | null;
   toastTone: ToastTone;
@@ -920,6 +921,7 @@ export interface TradingState {
   openChartSettingsTab: (
     tab: 'themes' | 'symbol' | 'status_line' | 'scales' | 'canvas' | 'trading'
   ) => void;
+  openIndicatorSettings: (type: IndicatorType) => void;
   modifyPositionLevels: (
     positionId: string,
     patch: { stopLoss?: number | null; takeProfit?: number | null }
@@ -1224,6 +1226,29 @@ function buildUserProfileSnapshot(
   };
 }
 
+function mergeStrategiesWithBuiltIns(saved?: StrategyDefinition[]): StrategyDefinition[] {
+  if (!saved || saved.length === 0) return BUILT_IN_STRATEGIES;
+  const savedById = new Map(saved.map((s) => [s.id, s]));
+  const builtInIds = new Set(BUILT_IN_STRATEGIES.map((bs) => bs.id));
+
+  const mergedBuiltIns = BUILT_IN_STRATEGIES.map((bs) => {
+    const existing = savedById.get(bs.id);
+    if (!existing) return bs;
+    const savedParamValues = new Map(existing.params.map((p) => [p.key, p.value]));
+    return {
+      ...bs,
+      params: bs.params.map((bp) => ({
+        ...bp,
+        value: savedParamValues.has(bp.key) ? savedParamValues.get(bp.key)! : bp.value,
+      })),
+      code: bs.id === ALCHEMIST_STRATEGY_ID ? bs.code : (existing.code || bs.code),
+    };
+  });
+
+  const customUserStrategies = saved.filter((s) => !builtInIds.has(s.id));
+  return [...mergedBuiltIns, ...customUserStrategies];
+}
+
 function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
   const sessionId = profile.activeSessionId || makeSessionId();
   const mergedTemplates =
@@ -1235,13 +1260,7 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
           ),
         ]
       : DEFAULT_DRAWING_TEMPLATES;
-  const mergedStrategies =
-    profile.strategies && profile.strategies.length > 0
-      ? [
-          ...profile.strategies,
-          ...BUILT_IN_STRATEGIES.filter((bs) => !profile.strategies!.some((s) => s.id === bs.id)),
-        ]
-      : BUILT_IN_STRATEGIES;
+  const mergedStrategies = mergeStrategiesWithBuiltIns(profile.strategies);
 
   return {
     activeProfileUsername: profile.username,
@@ -1551,15 +1570,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   knownProfiles: INITIAL_KNOWN_PROFILES,
   githubSyncConfig: INITIAL_GH_CONFIG,
 
-  strategies:
-    INITIAL_BOOT_PROFILE?.strategies && INITIAL_BOOT_PROFILE.strategies.length > 0
-      ? [
-          ...INITIAL_BOOT_PROFILE.strategies,
-          ...BUILT_IN_STRATEGIES.filter(
-            (bs) => !INITIAL_BOOT_PROFILE.strategies!.some((s) => s.id === bs.id)
-          ),
-        ]
-      : BUILT_IN_STRATEGIES,
+  strategies: mergeStrategiesWithBuiltIns(INITIAL_BOOT_PROFILE?.strategies),
   activeStrategyResult: null,
 
   rightSidebarOpen:
@@ -1576,6 +1587,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     INITIAL_BOOT_PROFILE?.bottomDrawerHeight ?? INITIAL_LOCAL_WORKSPACE?.bottomDrawerHeight ?? 290,
   activeModal: null,
   settingsInitialTab: null,
+  indicatorModalInitialType: null,
   confirmDialog: null,
   toastMessage: null,
   toastTone: 'info',
@@ -1638,10 +1650,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
         const mergedStrategies =
           strategies && strategies.length > 0
-            ? [
-                ...strategies,
-                ...BUILT_IN_STRATEGIES.filter((bs) => !strategies.some((s) => s.id === bs.id)),
-              ]
+            ? mergeStrategiesWithBuiltIns(strategies)
             : state.strategies;
 
         const hasBootProfile = Boolean(INITIAL_BOOT_PROFILE && state.activeProfileUsername);
@@ -4121,6 +4130,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   openChartSettingsTab: (tab) => set({ activeModal: 'settings', settingsInitialTab: tab }),
+  openIndicatorSettings: (type) =>
+    set({ activeModal: 'indicators', indicatorModalInitialType: type }),
 
   modifyPositionLevels: (positionId, patch) => {
     const prevPos = get().positions.find((p) => p.id === positionId);
@@ -4891,7 +4902,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set({ bottomDrawerHeight: Math.max(180, Math.min(560, bottomDrawerHeight)) }),
   setOrderPanelOpen: (orderPanelOpen) => set({ orderPanelOpen }),
   setActiveModal: (activeModal) =>
-    set({ activeModal, ...(activeModal !== 'settings' ? { settingsInitialTab: null } : {}) }),
+    set({
+      activeModal,
+      ...(activeModal !== 'settings' ? { settingsInitialTab: null } : {}),
+      ...(activeModal !== 'indicators' ? { indicatorModalInitialType: null } : {}),
+    }),
 
   requestConfirm: (confirmDialog) => set({ confirmDialog }),
   closeConfirm: () => set({ confirmDialog: null }),

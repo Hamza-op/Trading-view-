@@ -2,23 +2,21 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
-  Archive,
-  BarChart3,
-  BookOpen,
   ChevronDown,
   ChevronUp,
-  Code2,
   Crosshair,
   Database,
   Download,
+  Link2,
   Loader2,
   Play,
+  RefreshCw,
   RotateCcw,
   Sliders,
+  Sparkles,
   Trash2,
-  TrendingUp,
 } from 'lucide-react';
-import { Candle, ClosedTrade, DataProvenance, SavedRun } from '../data/types';
+import { Candle, ClosedTrade, DataProvenance, SavedRun, SymbolId, Timeframe } from '../data/types';
 import { INSTRUMENTS, formatPrice, invertCandles } from '../data/instruments';
 import { getImportedChartCandles } from '../data/realDatasetHelpers';
 import { fetchChartCandlesWindow, getSymbolProvenance } from '../data/marketClient';
@@ -59,6 +57,82 @@ const fmtPf = (pf: number): string =>
 const safeTicker = (sym: string): string =>
   (INSTRUMENTS as Record<string, { ticker: string } | undefined>)[sym]?.ticker ?? sym;
 
+const ALCHEMIST_NUM_KEYS = [
+  'minRR',
+  'swingLength',
+  'slAtrBuffer',
+  'cooldownBars',
+  'asiaStartUtc',
+  'asiaEndUtc',
+  'qtUtcOffset',
+] as const;
+
+const ALCHEMIST_BOOL_KEYS = [
+  'allowAsia',
+  'allowLondon',
+  'allowNewYorkAm',
+  'allowNewYorkPm',
+  'requireInducement',
+  'requireSessionSetup',
+  'requireQuarterlyTheory',
+  'requireSmt',
+  'refineFromHtf',
+] as const;
+
+const ALCHEMIST_OPTIMIZED_MAP: Record<string, number> = {
+  minRR: 1.8,
+  swingLength: 2,
+  slAtrBuffer: 0.3,
+  cooldownBars: 4,
+  asiaStartUtc: 0,
+  asiaEndUtc: 5,
+  qtUtcOffset: -4,
+  riskPct: 1,
+  allowAsia: 1,
+  allowLondon: 1,
+  allowNewYorkAm: 1,
+  allowNewYorkPm: 1,
+  requireInducement: 1,
+  requireSessionSetup: 0,
+  requireQuarterlyTheory: 0,
+  requireSmt: 0,
+  refineFromHtf: 0,
+  usePartialBe: 1,
+};
+
+function indicatorParamsToStrategyMap(
+  indParams: Record<string, number | string | boolean>,
+  baseMap: Record<string, number>
+): Record<string, number> {
+  const next: Record<string, number> = { ...baseMap };
+  for (const k of ALCHEMIST_NUM_KEYS) {
+    const raw = indParams[k];
+    if (raw != null && Number.isFinite(Number(raw))) next[k] = Number(raw);
+  }
+  for (const k of ALCHEMIST_BOOL_KEYS) {
+    const raw =
+      k === 'requireSessionSetup' && indParams.requireSessionSetup === undefined
+        ? indParams.requireAsiaKillzone
+        : indParams[k];
+    if (raw !== undefined) next[k] = raw === false || raw === 0 ? 0 : 1;
+  }
+  return next;
+}
+
+function strategyMapToIndicatorParams(
+  stratMap: Record<string, number>,
+  baseIndParams: Record<string, number | string | boolean>
+): Record<string, number | string | boolean> {
+  const next: Record<string, number | string | boolean> = { ...baseIndParams };
+  for (const k of ALCHEMIST_NUM_KEYS) {
+    if (stratMap[k] != null && Number.isFinite(stratMap[k])) next[k] = stratMap[k];
+  }
+  for (const k of ALCHEMIST_BOOL_KEYS) {
+    if (stratMap[k] != null) next[k] = stratMap[k] >= 0.5;
+  }
+  return next;
+}
+
 export const BottomDrawer: React.FC = () => {
   const open = useTradingStore((s) => s.bottomDrawerOpen);
   const tab = useTradingStore((s) => s.bottomDrawerTab);
@@ -74,6 +148,7 @@ export const BottomDrawer: React.FC = () => {
   const viewingRunId = useTradingStore((s) => s.viewingRunId);
   const strategies = useTradingStore((s) => s.strategies);
   const activeStrategyResult = useTradingStore((s) => s.activeStrategyResult);
+  const indicators = useTradingStore((s) => s.indicators);
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
   const replayActive = useTradingStore((s) => s.replayActive);
@@ -89,6 +164,8 @@ export const BottomDrawer: React.FC = () => {
   const setBottomDrawerOpen = useTradingStore((s) => s.setBottomDrawerOpen);
   const setBottomDrawerTab = useTradingStore((s) => s.setBottomDrawerTab);
   const setBottomDrawerHeight = useTradingStore((s) => s.setBottomDrawerHeight);
+  const addIndicator = useTradingStore((s) => s.addIndicator);
+  const updateIndicator = useTradingStore((s) => s.updateIndicator);
   const movePositionToBreakeven = useTradingStore((s) => s.movePositionToBreakeven);
   const closePosition = useTradingStore((s) => s.closePosition);
   const reversePosition = useTradingStore((s) => s.reversePosition);
@@ -176,12 +253,25 @@ export const BottomDrawer: React.FC = () => {
   };
 
   // Strategy Tester Local Editor State
-  const [selectedStratId, setSelectedStratId] = useState(strategies[0]?.id || 'ema_atr_trailing');
+  const [selectedStratId, setSelectedStratId] = useState(
+    () =>
+      strategies.find((s) => s.id === ALCHEMIST_STRATEGY_ID)?.id ??
+      strategies[0]?.id ??
+      ALCHEMIST_STRATEGY_ID
+  );
+  const [syncWithAlchemistIndicator, setSyncWithAlchemistIndicator] = useState(true);
+  const alchemistInd = useMemo(
+    () => indicators.find((i) => i.type === 'alchemist_entries') ?? null,
+    [indicators]
+  );
   const activeStrategy = strategies.find((s) => s.id === selectedStratId) ?? strategies[0];
   const [codeDraft, setCodeDraft] = useState(activeStrategy?.code || '');
   const [paramValues, setParamValues] = useState<Record<string, number>>(() => {
     const map: Record<string, number> = {};
     for (const p of activeStrategy?.params || []) map[p.key] = p.value;
+    if (activeStrategy?.id === ALCHEMIST_STRATEGY_ID && alchemistInd) {
+      return indicatorParamsToStrategyMap(alchemistInd.params, map);
+    }
     return map;
   });
   const [strategyRunning, setStrategyRunning] = useState(false);
@@ -191,14 +281,28 @@ export const BottomDrawer: React.FC = () => {
   useEffect(() => {
     if (!strategies.length) return;
     if (!strategies.some((s) => s.id === selectedStratId)) {
-      const fallback = strategies[0];
+      const fallback = strategies.find((s) => s.id === ALCHEMIST_STRATEGY_ID) ?? strategies[0];
       setSelectedStratId(fallback.id);
       setCodeDraft(fallback.code);
       const map: Record<string, number> = {};
       for (const p of fallback.params) map[p.key] = p.value;
-      setParamValues(map);
+      setParamValues(
+        fallback.id === ALCHEMIST_STRATEGY_ID && alchemistInd
+          ? indicatorParamsToStrategyMap(alchemistInd.params, map)
+          : map
+      );
     }
-  }, [strategies, selectedStratId]);
+  }, [strategies, selectedStratId, alchemistInd]);
+
+  useEffect(() => {
+    if (
+      selectedStratId === ALCHEMIST_STRATEGY_ID &&
+      syncWithAlchemistIndicator &&
+      alchemistInd
+    ) {
+      setParamValues((prev) => indicatorParamsToStrategyMap(alchemistInd.params, prev));
+    }
+  }, [selectedStratId, syncWithAlchemistIndicator, alchemistInd?.params]);
 
   const handleSelectStrategy = (id: string) => {
     setSelectedStratId(id);
@@ -210,7 +314,11 @@ export const BottomDrawer: React.FC = () => {
       } else {
         const map: Record<string, number> = {};
         for (const p of s.params) map[p.key] = p.value;
-        setParamValues(map);
+        setParamValues(
+          id === ALCHEMIST_STRATEGY_ID && syncWithAlchemistIndicator && alchemistInd
+            ? indicatorParamsToStrategyMap(alchemistInd.params, map)
+            : map
+        );
       }
       setStrategyError(null);
       setOptRows([]);
@@ -282,12 +390,70 @@ export const BottomDrawer: React.FC = () => {
     [open, tab, activeStrategyResult, startingBalance]
   );
 
+  const loadSeriesForBacktest = async (
+    symbol: SymbolId,
+    timeframe: Timeframe,
+    limit: number
+  ): Promise<Candle[]> => {
+    const prov = getSymbolProvenance(symbol, customDatasets, demoModeEnabled);
+    if (prov === 'none') return [];
+    if (prov === 'real') {
+      const res = await fetchChartCandlesWindow({
+        symbol,
+        tf: timeframe,
+        asOf: replayActive ? replayTimestamp : null,
+        limit,
+      });
+      return res.candles;
+    }
+    return getImportedChartCandles(
+      symbol,
+      timeframe,
+      replayActive ? replayTimestamp : null,
+      customDatasets[symbol]
+    );
+  };
+
+  const loadAlchemistContexts = async (
+    symbol: SymbolId,
+    timeframe: Timeframe
+  ): Promise<{ smtContext: SmtContext | null; htfContext: HtfPoiContext | null }> => {
+    let smtContext: SmtContext | null = null;
+    const twinCfg = getSmtTwinConfig(symbol);
+    if (twinCfg) {
+      let twinCandles = await loadSeriesForBacktest(twinCfg.twin, timeframe, 2000);
+      if (twinCandles.length >= 20) {
+        smtContext = { twinSymbol: twinCfg.twin, inverse: twinCfg.inverse, candles: twinCandles };
+      } else if (twinCfg.fallbackTwin) {
+        twinCandles = await loadSeriesForBacktest(twinCfg.fallbackTwin, timeframe, 2000);
+        if (twinCandles.length >= 20) {
+          smtContext = {
+            twinSymbol: twinCfg.fallbackTwin,
+            inverse: Boolean(twinCfg.fallbackInverse),
+            candles: twinCandles,
+          };
+        }
+      }
+    }
+
+    let htfContext: HtfPoiContext | null = null;
+    const htf = getParentHtf(timeframe);
+    if (htf) {
+      const htfCandles = await loadSeriesForBacktest(symbol, htf, 600);
+      if (htfCandles.length >= 10) {
+        htfContext = { timeframe: htf, candles: htfCandles };
+      }
+    }
+
+    return { smtContext, htfContext };
+  };
+
   const loadCandlesForStrategy = async (): Promise<{
     candles: Candle[];
     provenance: DataProvenance;
   } | null> => {
     if (!activePane) return null;
-    const prov = getSymbolProvenance(activePane.symbol, customDatasets);
+    const prov = getSymbolProvenance(activePane.symbol, customDatasets, demoModeEnabled);
     if (prov === 'none') {
       setStrategyError(
         isBlindHidden
@@ -296,6 +462,7 @@ export const BottomDrawer: React.FC = () => {
       );
       return null;
     }
+    let candles: Candle[];
     if (prov === 'real') {
       const res = await fetchChartCandlesWindow({
         symbol: activePane.symbol,
@@ -303,14 +470,24 @@ export const BottomDrawer: React.FC = () => {
         asOf: replayActive ? replayTimestamp : null,
         limit: 2000,
       });
-      return { candles: res.candles, provenance: 'real' };
+      candles = res.candles;
+    } else {
+      candles = getImportedChartCandles(
+        activePane.symbol,
+        activePane.timeframe,
+        replayActive ? replayTimestamp : null,
+        customDatasets[activePane.symbol]
+      );
     }
-    const candles = getImportedChartCandles(
-      activePane.symbol,
-      activePane.timeframe,
-      replayActive ? replayTimestamp : null,
-      customDatasets[activePane.symbol]
-    );
+    if (activePane.symbol === 'USDJPY' && activePane.invertJpyUsd) {
+      candles = invertCandles(candles);
+    }
+    if (candles.length < 20) {
+      setStrategyError(
+        `Not enough candle data to backtest (${candles.length} bars loaded; need at least 20).`
+      );
+      return null;
+    }
     return { candles, provenance: prov };
   };
 
@@ -333,6 +510,11 @@ export const BottomDrawer: React.FC = () => {
       };
       saveStrategy(updatedStrat);
 
+      const extraCtx =
+        updatedStrat.id === ALCHEMIST_STRATEGY_ID
+          ? await loadAlchemistContexts(activePane.symbol, activePane.timeframe)
+          : { smtContext: null, htfContext: null };
+
       const { result, error } = await runStrategyInWorker({
         strategy: updatedStrat,
         symbol: activePane.symbol,
@@ -340,6 +522,8 @@ export const BottomDrawer: React.FC = () => {
         candles: loaded.candles,
         startingBalance,
         friction: frictions[activePane.symbol],
+        smtContext: extraCtx.smtContext,
+        htfContext: extraCtx.htfContext,
       });
 
       if (error) {
@@ -377,6 +561,11 @@ export const BottomDrawer: React.FC = () => {
         })),
       };
 
+      const extraCtx =
+        updatedStrat.id === ALCHEMIST_STRATEGY_ID
+          ? await loadAlchemistContexts(activePane.symbol, activePane.timeframe)
+          : { smtContext: null, htfContext: null };
+
       const { rows, error } = await optimizeStrategyInWorker({
         strategy: updatedStrat,
         symbol: activePane.symbol,
@@ -384,6 +573,8 @@ export const BottomDrawer: React.FC = () => {
         candles: loaded.candles,
         startingBalance,
         friction: frictions[activePane.symbol],
+        smtContext: extraCtx.smtContext,
+        htfContext: extraCtx.htfContext,
       });
       if (error) {
         setStrategyError(error);
@@ -1681,6 +1872,122 @@ export const BottomDrawer: React.FC = () => {
                     )}
                   </div>
 
+                  {/* Two-Way Sync Banner for Alchemist ISC 1.0 */}
+                  {activeStrategy && selectedStratId === ALCHEMIST_STRATEGY_ID && (
+                    <div
+                      data-testid="alchemist-sync-banner"
+                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded bg-[#089981]/10 border border-[#089981]/30 text-[11px]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Link2 className={`w-3.5 h-3.5 shrink-0 ${alchemistInd && syncWithAlchemistIndicator ? 'text-[#26A69A]' : 'text-[#9598A1]'}`} />
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[#F2F2F2]">
+                            {alchemistInd
+                              ? syncWithAlchemistIndicator
+                                ? 'Synced with Chart Indicator'
+                                : 'Manual Override'
+                              : 'Indicator Not on Chart'}
+                          </span>
+                          <span className="ml-1.5 text-[10px] text-[#9598A1]">
+                            {alchemistInd
+                              ? '16 shared params linked'
+                              : 'Click Apply to Chart to sync live'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !syncWithAlchemistIndicator;
+                            setSyncWithAlchemistIndicator(next);
+                            if (next && alchemistInd) {
+                              setParamValues((prev) =>
+                                indicatorParamsToStrategyMap(alchemistInd.params, prev)
+                              );
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors ${
+                            syncWithAlchemistIndicator
+                              ? 'bg-[#089981]/25 border-[#089981]/60 text-[#E6F7F4]'
+                              : 'bg-[#1A1D24] border-[#2E2E2E] text-[#9598A1] hover:text-[#DBDBDB]'
+                          }`}
+                        >
+                          Auto-Sync {syncWithAlchemistIndicator ? 'ON' : 'OFF'}
+                        </button>
+                        {alchemistInd && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setParamValues((prev) =>
+                                indicatorParamsToStrategyMap(alchemistInd.params, prev)
+                              );
+                              setSyncWithAlchemistIndicator(true);
+                              showToast('Pulled settings from Alchemist chart indicator');
+                            }}
+                            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1E1E1E] hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[#DBDBDB] text-[10px] font-medium"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Pull from Chart</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (alchemistInd) {
+                              updateIndicator(alchemistInd.id, {
+                                params: strategyMapToIndicatorParams(
+                                  paramValues,
+                                  alchemistInd.params
+                                ),
+                              });
+                              setSyncWithAlchemistIndicator(true);
+                              showToast('Applied Strategy Tester settings to Alchemist chart indicator');
+                            } else {
+                              addIndicator('alchemist_entries');
+                              const created = useTradingStore
+                                .getState()
+                                .indicators.find((i) => i.type === 'alchemist_entries');
+                              if (created) {
+                                updateIndicator(created.id, {
+                                  params: strategyMapToIndicatorParams(
+                                    paramValues,
+                                    created.params
+                                  ),
+                                });
+                              }
+                              setSyncWithAlchemistIndicator(true);
+                              showToast('Added Alchemist Entries indicator synced with Strategy Tester');
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#2962FF]/20 hover:bg-[#2962FF]/35 border border-[#2962FF]/50 text-[#93C5FD] text-[10px] font-medium"
+                        >
+                          Apply to Chart
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setParamValues((prev) => ({ ...prev, ...ALCHEMIST_OPTIMIZED_MAP }));
+                            if (alchemistInd) {
+                              updateIndicator(alchemistInd.id, {
+                                params: strategyMapToIndicatorParams(
+                                  ALCHEMIST_OPTIMIZED_MAP,
+                                  alchemistInd.params
+                                ),
+                              });
+                            }
+                            setSyncWithAlchemistIndicator(true);
+                            showToast('Applied optimized Alchemist defaults (all sessions, LIT IDM, 1.8R, Swing 2)');
+                          }}
+                          className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#FBC02D]/15 hover:bg-[#FBC02D]/25 border border-[#FBC02D]/45 text-[#FDE047] text-[10px] font-medium"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Optimized Defaults</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Market Preset Banner for Turtle Trend */}
                   {activeStrategy && selectedStratId === TURTLE_STRATEGY_ID && (() => {
                     const preset = getTurtleMarketPreset(activePane.symbol);
@@ -1796,10 +2103,26 @@ export const BottomDrawer: React.FC = () => {
                 <div className="space-y-2">
                   {strategyAnalytics && activeStrategyResult ? (
                     <>
-                      <div className="flex items-center justify-between text-[11px] px-1">
-                        <span className="text-[#DBDBDB] font-semibold">
-                          Result: {INSTRUMENTS[activeStrategyResult.symbol].ticker} ({activeStrategyResult.timeframe})
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] px-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[#DBDBDB] font-semibold">
+                            Result: {INSTRUMENTS[activeStrategyResult.symbol].ticker} ({activeStrategyResult.timeframe})
+                          </span>
+                          {(activeStrategyResult.symbol !== activePane.symbol ||
+                            activeStrategyResult.timeframe !== activePane.timeframe) && (
+                            <button
+                              type="button"
+                              disabled={strategyRunning || activeProvenance === 'none'}
+                              onClick={() => void handleRunStrategy()}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/45 text-[#FBBF24] text-[10px] font-medium disabled:opacity-40"
+                            >
+                              <RefreshCw className="w-2.5 h-2.5" />
+                              <span>
+                                Re-run on {isBlindHidden ? 'active' : safeTicker(activePane.symbol)} {activePane.timeframe}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                         <span
                           className={`font-mono text-[10px] px-1.5 py-0.5 rounded uppercase ${
                             activeStrategyResult.provenance === 'synthetic'

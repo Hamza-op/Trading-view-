@@ -8,7 +8,6 @@ import {
   calcWStrategyCultTraders,
 } from '../indicators/priceAction';
 import { INDICATOR_CATALOG, createIndicatorInstance } from '../indicators/catalog';
-import { Candle } from '../data/types';
 import { computeFRVP, computeAnchoredVWAP } from '../drawings/math';
 import { toHeikinAshi, toRenko } from '../chart/transforms';
 import {

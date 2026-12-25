@@ -787,6 +787,8 @@ export function calcAlchemistEntries(
       return parts.join(' · ');
     };
 
+    const tapTol = atrVal * 0.15;
+
     // ------------------------------------------------------------------------
     // Evaluate BUY Entry (first fresh valid tap of unused MSNR POI only!)
     // ------------------------------------------------------------------------
@@ -801,11 +803,11 @@ export function calcAlchemistEntries(
           lv.side === 'bull' &&
           lv.confirmIdx <= i &&
           (lv.invalidatedIdx == null || lv.invalidatedIdx > i) &&
-          (lv.firstTapIdx == null || lv.firstTapIdx === i) &&
+          (lv.firstTapIdx == null || lv.firstTapIdx >= i) &&
           !usedPoiIds.has(lv.id) &&
-          lv.price >= bullLegLow! - atrVal * 0.2 &&
+          lv.price >= bullLegLow! - atrVal * 0.5 &&
           lv.price < bullLegHigh! &&
-          c.low <= lv.zoneTop &&
+          c.low <= lv.zoneTop + tapTol &&
           c.close >= lv.invalidationPrice
       );
 
@@ -814,7 +816,7 @@ export function calcAlchemistEntries(
           bullIdm != null &&
           bullIdm.price > poi.price &&
           bullIdmSweptIdx >= 0 &&
-          i - bullIdmSweptIdx <= 6;
+          i - bullIdmSweptIdx <= 20;
         if (requireInducement && !hasIdm) continue;
 
         const rejected = c.close > c.open || c.close >= poi.price;
@@ -893,11 +895,11 @@ export function calcAlchemistEntries(
           lv.side === 'bear' &&
           lv.confirmIdx <= i &&
           (lv.invalidatedIdx == null || lv.invalidatedIdx > i) &&
-          (lv.firstTapIdx == null || lv.firstTapIdx === i) &&
+          (lv.firstTapIdx == null || lv.firstTapIdx >= i) &&
           !usedPoiIds.has(lv.id) &&
-          lv.price <= bearLegHigh! + atrVal * 0.2 &&
+          lv.price <= bearLegHigh! + atrVal * 0.5 &&
           lv.price > bearLegLow! &&
-          c.high >= lv.zoneBottom &&
+          c.high >= lv.zoneBottom - tapTol &&
           c.close <= lv.invalidationPrice
       );
 
@@ -906,7 +908,7 @@ export function calcAlchemistEntries(
           bearIdm != null &&
           bearIdm.price < poi.price &&
           bearIdmSweptIdx >= 0 &&
-          i - bearIdmSweptIdx <= 6;
+          i - bearIdmSweptIdx <= 20;
         if (requireInducement && !hasIdm) continue;
 
         const rejected = c.close < c.open || c.close <= poi.price;

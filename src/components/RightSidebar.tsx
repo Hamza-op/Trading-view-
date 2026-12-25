@@ -18,6 +18,7 @@ import {
   Play,
   Plus,
   Settings,
+  SlidersHorizontal,
   Trash2,
   Unlock,
   X,
@@ -171,6 +172,7 @@ export const RightSidebar: React.FC = () => {
   const reorderDrawing = useTradingStore((s) => s.reorderDrawing);
   const toggleIndicatorVisibility = useTradingStore((s) => s.toggleIndicatorVisibility);
   const removeIndicator = useTradingStore((s) => s.removeIndicator);
+  const openIndicatorSettings = useTradingStore((s) => s.openIndicatorSettings);
   const addAlert = useTradingStore((s) => s.addAlert);
   const updateAlert = useTradingStore((s) => s.updateAlert);
   const removeAlert = useTradingStore((s) => s.removeAlert);
@@ -984,6 +986,15 @@ export const RightSidebar: React.FC = () => {
                         <span className="truncate text-[#DBDBDB]">{ind.name}</span>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openIndicatorSettings(ind.type)}
+                          title={`Settings for ${ind.name}`}
+                          aria-label={`Settings for ${ind.name}`}
+                          className="p-1 text-[#9598A1] hover:text-[#DBDBDB]"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => toggleIndicatorVisibility(ind.id)}

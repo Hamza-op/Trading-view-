@@ -163,7 +163,6 @@ export function calcMsnrKeyLevels(
 
     for (let j = startIdx + 1; j < n; j++) {
       const c = candles[j];
-      const isLiveBar = j === n - 1;
 
       const broken =
         side === 'bear'
@@ -180,7 +179,7 @@ export function calcMsnrKeyLevels(
       if (tapped) {
         touches++;
         if (firstTapIdx == null) firstTapIdx = j;
-        if (!isLiveBar) used = true;
+        used = true;
       }
     }
 
@@ -218,6 +217,7 @@ export function calcMsnrKeyLevels(
 
   interface BodyPivot {
     idx: number;
+    turnEndIdx: number;
     time: number;
     confirmIdx: number;
     confirmTime: number;
@@ -266,6 +266,7 @@ export function calcMsnrKeyLevels(
         const linePeak = currBull && nextBear ? Math.max(curr.close, next.open) : bodyTop(curr);
         pivots.push({
           idx: i,
+          turnEndIdx: currBull && nextBear ? i + 1 : i,
           time: curr.time,
           confirmIdx,
           confirmTime,
@@ -278,6 +279,7 @@ export function calcMsnrKeyLevels(
         const lineTrough = currBear && nextBull ? Math.min(curr.close, next.open) : bodyBot(curr);
         pivots.push({
           idx: i,
+          turnEndIdx: currBear && nextBull ? i + 1 : i,
           time: curr.time,
           confirmIdx,
           confirmTime,
@@ -294,7 +296,7 @@ export function calcMsnrKeyLevels(
   for (const p of pivots) {
     // Check exact bar where pivot is broken by close (for RBS/SBR role reversal)
     let closeBreakIdx: number | undefined;
-    for (let j = p.confirmIdx + 1; j < n; j++) {
+    for (let j = p.turnEndIdx + 1; j < n; j++) {
       const c = candles[j];
       if (p.isHigh ? c.close > p.invalidationPrice : c.close < p.invalidationPrice) {
         closeBreakIdx = j;
@@ -303,13 +305,13 @@ export function calcMsnrKeyLevels(
     }
 
     const life = evaluateLifecycle({
-      startIdx: p.confirmIdx,
+      startIdx: p.turnEndIdx,
       price: p.price,
       side: p.isHigh ? 'bear' : 'bull',
       invalidationPrice: p.invalidationPrice,
       wickInvalidates: true, // Peak/trough wick sweep consumes liquidity -> no longer untouched R/S
       tapPrice: p.price,
-      requireLatestOnCorrectSide: true,
+      requireLatestOnCorrectSide: !includeHistorical,
     });
 
     if (showSR && (!onlyValid || (!life.used && !life.invalidated))) {
@@ -349,7 +351,7 @@ export function calcMsnrKeyLevels(
         closeInvalidation: closeInv,
         wickInvalidates: false,
         tapPrice: p.price,
-        requireLatestOnCorrectSide: true,
+        requireLatestOnCorrectSide: !includeHistorical,
       });
 
       if (!onlyValid || (!flipLife.used && !flipLife.invalidated)) {
@@ -421,7 +423,7 @@ export function calcMsnrKeyLevels(
           closeInvalidation: a.open,
           wickInvalidates: true,
           tapPrice: levelPrice,
-          requireLatestOnCorrectSide: false,
+          requireLatestOnCorrectSide: !includeHistorical,
         });
 
         if (!onlyValid || (!life.used && !life.invalidated)) {
@@ -453,7 +455,7 @@ export function calcMsnrKeyLevels(
           closeInvalidation: a.open,
           wickInvalidates: true,
           tapPrice: levelPrice,
-          requireLatestOnCorrectSide: false,
+          requireLatestOnCorrectSide: !includeHistorical,
         });
 
         if (!onlyValid || (!life.used && !life.invalidated)) {
@@ -507,13 +509,13 @@ export function calcMsnrKeyLevels(
 
       const confirmIdx = Math.max(breakIdx, h2.confirmIdx);
       const life = evaluateLifecycle({
-        startIdx: confirmIdx,
+        startIdx: breakIdx,
         price: h1.price,
         side: 'bear',
         invalidationPrice: h2.invalidationPrice,
         wickInvalidates: true,
         tapPrice: h1.price,
-        requireLatestOnCorrectSide: false,
+        requireLatestOnCorrectSide: !includeHistorical,
       });
 
       if (!onlyValid || (!life.used && !life.invalidated)) {
@@ -558,13 +560,13 @@ export function calcMsnrKeyLevels(
 
       const confirmIdx = Math.max(breakIdx, l2.confirmIdx);
       const life = evaluateLifecycle({
-        startIdx: confirmIdx,
+        startIdx: breakIdx,
         price: l1.price,
         side: 'bull',
         invalidationPrice: l2.invalidationPrice,
         wickInvalidates: true,
         tapPrice: l1.price,
-        requireLatestOnCorrectSide: false,
+        requireLatestOnCorrectSide: !includeHistorical,
       });
 
       if (!onlyValid || (!life.used && !life.invalidated)) {
@@ -631,7 +633,7 @@ export function calcMsnrKeyLevels(
             invalidationPrice: ob.low,
             wickInvalidates: true,
             tapPrice: obTop,
-            requireLatestOnCorrectSide: false,
+            requireLatestOnCorrectSide: !includeHistorical,
           });
 
           if (!onlyValid || (!life.used && !life.invalidated)) {
@@ -683,7 +685,7 @@ export function calcMsnrKeyLevels(
             invalidationPrice: ob.high,
             wickInvalidates: true,
             tapPrice: obBot,
-            requireLatestOnCorrectSide: false,
+            requireLatestOnCorrectSide: !includeHistorical,
           });
 
           if (!onlyValid || (!life.used && !life.invalidated)) {
@@ -711,6 +713,22 @@ export function calcMsnrKeyLevels(
   // --------------------------------------------------------------------------
   // 6. Prioritization & Same-Side Deduplication
   // --------------------------------------------------------------------------
+  if (includeHistorical) {
+    allLevels.sort((a, b) => a.confirmIdx - b.confirmIdx);
+    const histDeduped: MsnrKeyLevel[] = [];
+    for (const lv of allLevels) {
+      const minSep = Math.max(avgRange * 0.15, Math.abs(lv.price) * 0.0001);
+      const duplicate = histDeduped.some(
+        (d) =>
+          d.side === lv.side &&
+          Math.abs(d.confirmIdx - lv.confirmIdx) <= 6 &&
+          Math.abs(d.price - lv.price) < minSep
+      );
+      if (!duplicate) histDeduped.push(lv);
+    }
+    return histDeduped;
+  }
+
   allLevels.sort((a, b) => {
     const aValid = !a.used && !a.invalidated;
     const bValid = !b.used && !b.invalidated;
