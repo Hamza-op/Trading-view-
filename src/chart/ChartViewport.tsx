@@ -88,6 +88,7 @@ import { formatBarCountdown, formatTickMarkInTz, formatTimestampInTz, toHeikinAs
 import { getActiveDrawingAccent, isLightHexColor } from './chartThemes';
 import {
   captureViewportAreaSnapshot,
+  recenterSnapshotOnTime,
   computeHistoricalWindowEndSec,
   computeJumpFetchLimit,
   computeJumpVisibleRange,
@@ -651,6 +652,23 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           }
         }
         if (captured) {
+          const stSel = useTradingStore.getState();
+          const selIds =
+            stSel.selectedDrawingIds.length > 0
+              ? stSel.selectedDrawingIds
+              : stSel.selectedDrawingId
+              ? [stSel.selectedDrawingId]
+              : [];
+          const selTimes = stSel.drawings
+            .filter((d) => selIds.includes(d.id))
+            .flatMap((d) => d.points.map((pt) => pt.time))
+            .filter((t) => Number.isFinite(t));
+          if (selTimes.length > 0) {
+            captured = recenterSnapshotOnTime(
+              captured,
+              (Math.min(...selTimes) + Math.max(...selTimes)) / 2
+            );
+          }
           pendingTfSwitchAreaRef.current = {
             ...captured,
             symbol: pane.symbol,

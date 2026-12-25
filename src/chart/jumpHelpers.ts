@@ -356,3 +356,16 @@ export function computeTimeframeSwitchLogicalRange(
 
   return { from, to };
 }
+
+/** Re-centre a snapshot on a focus time (e.g. selected drawing) so it lands mid-screen after a TF switch. */
+export function recenterSnapshotOnTime<T extends ViewportAreaSnapshot>(snap: T, focusTime: number): T {
+  if (!Number.isFinite(focusTime)) return snap;
+  const delta = focusTime - snap.centerTime;
+  return {
+    ...snap,
+    fromTime: snap.fromTime + delta,
+    toTime: snap.toTime + delta,
+    centerTime: focusTime,
+    atRightEdge: false,
+  };
+}
