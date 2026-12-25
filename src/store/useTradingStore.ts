@@ -1227,26 +1227,26 @@ function buildUserProfileSnapshot(
 }
 
 function mergeStrategiesWithBuiltIns(saved?: StrategyDefinition[]): StrategyDefinition[] {
+  const alchBuiltIn = BUILT_IN_STRATEGIES[0];
   if (!saved || saved.length === 0) return BUILT_IN_STRATEGIES;
-  const savedById = new Map(saved.map((s) => [s.id, s]));
-  const builtInIds = new Set(BUILT_IN_STRATEGIES.map((bs) => bs.id));
+  const existing = saved.find((s) => s.id === ALCHEMIST_STRATEGY_ID);
+  if (!existing) return BUILT_IN_STRATEGIES;
 
-  const mergedBuiltIns = BUILT_IN_STRATEGIES.map((bs) => {
-    const existing = savedById.get(bs.id);
-    if (!existing) return bs;
-    const savedParamValues = new Map(existing.params.map((p) => [p.key, p.value]));
-    return {
-      ...bs,
-      params: bs.params.map((bp) => ({
+  // Migrate older saved Alchemist schemas (pre Combo B) cleanly to new optimized defaults
+  const hasNewSchema = existing.params.some((p) => p.key === 'requireTrendBias');
+  if (!hasNewSchema) return BUILT_IN_STRATEGIES;
+
+  const savedParamValues = new Map(existing.params.map((p) => [p.key, p.value]));
+  return [
+    {
+      ...alchBuiltIn,
+      params: alchBuiltIn.params.map((bp) => ({
         ...bp,
         value: savedParamValues.has(bp.key) ? savedParamValues.get(bp.key)! : bp.value,
       })),
-      code: bs.id === ALCHEMIST_STRATEGY_ID ? bs.code : (existing.code || bs.code),
-    };
-  });
-
-  const customUserStrategies = saved.filter((s) => !builtInIds.has(s.id));
-  return [...mergedBuiltIns, ...customUserStrategies];
+      code: alchBuiltIn.code,
+    },
+  ];
 }
 
 function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {

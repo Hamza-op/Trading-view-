@@ -513,10 +513,14 @@ function renderAlchemistEntriesOverlay(
   htfContext: HtfPoiContext | null | undefined,
   layout: PAOverlayLayout
 ) {
-  const swingLength = Math.max(1, Math.min(8, Math.round(Number(ind.params.swingLength) || 3)));
-  const minRR = Math.max(1.0, Math.min(20.0, Number(ind.params.minRR) || 2.0));
-  const slAtrBuffer = Math.max(0, Math.min(2.0, Number(ind.params.slAtrBuffer ?? 0.15)));
-  const cooldownBars = Math.max(1, Math.min(50, Math.round(Number(ind.params.cooldownBars ?? 5))));
+  const swingLength = Math.max(1, Math.min(8, Math.round(Number(ind.params.swingLength) || 2)));
+  const minRR = Math.max(1.0, Math.min(20.0, Number(ind.params.minRR ?? 1.8)));
+  const targetRR = Math.max(0, Math.min(20.0, Number(ind.params.targetRR ?? 3.0)));
+  const slAtrBuffer = Math.max(0, Math.min(2.0, Number(ind.params.slAtrBuffer ?? 0.35)));
+  const minRiskAtr = Math.max(0, Math.min(5.0, Number(ind.params.minRiskAtr ?? 0.8)));
+  const maxRiskAtr = Math.max(1.0, Math.min(99.0, Number(ind.params.maxRiskAtr ?? 3.5)));
+  const discountMax = Math.max(0.2, Math.min(1.0, Number(ind.params.discountMax ?? 65) / 100));
+  const cooldownBars = Math.max(1, Math.min(50, Math.round(Number(ind.params.cooldownBars ?? 4))));
   const allowAsia = ind.params.allowAsia !== false;
   const allowLondon = ind.params.allowLondon !== false;
   const allowNewYorkAm = ind.params.allowNewYorkAm !== false;
@@ -524,6 +528,8 @@ function renderAlchemistEntriesOverlay(
   const asiaStartUtc = Number(ind.params.asiaStartUtc ?? 0);
   const asiaEndUtc = Number(ind.params.asiaEndUtc ?? 5);
   const qtUtcOffset = Number(ind.params.qtUtcOffset ?? -4);
+  const requireTrendBias = ind.params.requireTrendBias !== false;
+  const requireRejectionConfirm = ind.params.requireRejectionConfirm !== false;
   const requireInducement = ind.params.requireInducement !== false;
   const requireSessionSetup =
     ind.params.requireSessionSetup !== undefined
@@ -545,14 +551,18 @@ function renderAlchemistEntriesOverlay(
 
   const result = memoizeCandleCalc(
     mapper.candles,
-    `alch:${mapper.symbol}:${timeframe}:${swingLength}:${minRR}:${slAtrBuffer}:${cooldownBars}:${allowAsia}:${allowLondon}:${allowNewYorkAm}:${allowNewYorkPm}:${asiaStartUtc}:${asiaEndUtc}:${qtUtcOffset}:${requireInducement}:${requireSessionSetup}:${requireQuarterlyTheory}:${requireSmt}:${refineFromHtf}:${showSessionTag}:${smtSig}:${htfSig}`,
+    `alch:${mapper.symbol}:${timeframe}:${swingLength}:${minRR}:${targetRR}:${slAtrBuffer}:${minRiskAtr}:${maxRiskAtr}:${discountMax}:${cooldownBars}:${allowAsia}:${allowLondon}:${allowNewYorkAm}:${allowNewYorkPm}:${asiaStartUtc}:${asiaEndUtc}:${qtUtcOffset}:${requireTrendBias}:${requireRejectionConfirm}:${requireInducement}:${requireSessionSetup}:${requireQuarterlyTheory}:${requireSmt}:${refineFromHtf}:${showSessionTag}:${smtSig}:${htfSig}`,
     () =>
       calcAlchemistEntries(mapper.candles, {
         symbol: mapper.symbol,
         timeframe,
         swingLength,
         minRR,
+        targetRR,
         slAtrBuffer,
+        minRiskAtr,
+        maxRiskAtr,
+        discountMax,
         cooldownBars,
         allowAsia,
         allowLondon,
@@ -561,6 +571,8 @@ function renderAlchemistEntriesOverlay(
         asiaStartUtc,
         asiaEndUtc,
         qtUtcOffset,
+        requireTrendBias,
+        requireRejectionConfirm,
         requireInducement,
         requireSessionSetup,
         requireQuarterlyTheory,

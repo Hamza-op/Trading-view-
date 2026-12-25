@@ -382,18 +382,24 @@ const ColorSwatchChip: React.FC<{
 const ALCHEMIST_PRESETS = [
   {
     id: 'optimized' as const,
-    title: 'Optimized',
+    title: 'Optimized (Gold & Tech)',
     badge: 'Recommended',
-    desc: 'All 4 sessions · LIT IDM · 1.8R · Swing 2 · SL 0.30',
+    desc: 'LDN+NY · EMA 50/200 · Pin/Engulf · 3.0R · Disc 65%',
     params: {
       swingLength: 2,
       minRR: 1.8,
-      slAtrBuffer: 0.3,
+      targetRR: 3.0,
+      slAtrBuffer: 0.35,
+      minRiskAtr: 0.8,
+      maxRiskAtr: 3.5,
+      discountMax: 65,
       cooldownBars: 4,
-      allowAsia: true,
+      allowAsia: false,
       allowLondon: true,
       allowNewYorkAm: true,
       allowNewYorkPm: true,
+      requireTrendBias: true,
+      requireRejectionConfirm: true,
       requireInducement: true,
       requireSessionSetup: false,
       requireQuarterlyTheory: false,
@@ -403,39 +409,51 @@ const ALCHEMIST_PRESETS = [
   },
   {
     id: 'balanced' as const,
-    title: 'Balanced All-Session',
+    title: 'All-Session Balanced',
     badge: '4 Sessions',
-    desc: 'All 4 sessions · LIT + Session + QT · 2.0R · SMT optional',
+    desc: 'All 4 sessions · EMA 50/200 · Pin/Engulf · 2.5R',
     params: {
-      swingLength: 3,
-      minRR: 2.0,
-      slAtrBuffer: 0.2,
-      cooldownBars: 5,
+      swingLength: 2,
+      minRR: 1.8,
+      targetRR: 2.5,
+      slAtrBuffer: 0.35,
+      minRiskAtr: 0.8,
+      maxRiskAtr: 3.5,
+      discountMax: 65,
+      cooldownBars: 4,
       allowAsia: true,
       allowLondon: true,
       allowNewYorkAm: true,
       allowNewYorkPm: true,
+      requireTrendBias: true,
+      requireRejectionConfirm: true,
       requireInducement: true,
-      requireSessionSetup: true,
-      requireQuarterlyTheory: true,
+      requireSessionSetup: false,
+      requireQuarterlyTheory: false,
       requireSmt: false,
-      refineFromHtf: true,
+      refineFromHtf: false,
     },
   },
   {
     id: 'strict' as const,
     title: 'Strict Full-Book',
     badge: 'Max Confluence',
-    desc: 'London + NY AM · All 4 pillars + HTF · 2.0R',
+    desc: 'London + NY AM · All 4 pillars + HTF · ERL Target',
     params: {
       swingLength: 3,
       minRR: 2.0,
+      targetRR: 0,
       slAtrBuffer: 0.15,
+      minRiskAtr: 0,
+      maxRiskAtr: 99,
+      discountMax: 100,
       cooldownBars: 5,
       allowAsia: false,
       allowLondon: true,
       allowNewYorkAm: true,
       allowNewYorkPm: false,
+      requireTrendBias: false,
+      requireRejectionConfirm: false,
       requireInducement: true,
       requireSessionSetup: true,
       requireQuarterlyTheory: true,
@@ -1022,9 +1040,21 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <div className="divide-y divide-[#252934] rounded-lg border border-[#2A2E39] bg-[#1A1D24] overflow-hidden">
                   {[
                     {
+                      key: 'requireTrendBias',
+                      label: 'EMA 50/200 Order-Flow Bias',
+                      hint: 'Trade with EMA 50/200 direction & POI on trend side',
+                      checked: selectedInd.params.requireTrendBias !== false,
+                    },
+                    {
+                      key: 'requireRejectionConfirm',
+                      label: 'Pin / Engulf Confirmation',
+                      hint: 'Wait up to 2 bars after POI tap for rejection candle',
+                      checked: selectedInd.params.requireRejectionConfirm !== false,
+                    },
+                    {
                       key: 'requireInducement',
                       label: 'LIT Inducement Sweep',
-                      hint: 'Require minor swing sweep within 20 bars before POI tap',
+                      hint: 'Require minor swing sweep within 24 bars before POI tap',
                       checked: selectedInd.params.requireInducement !== false,
                     },
                     {
@@ -1085,6 +1115,18 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <StepperNumber
+                    label="Target R:R (0=ERL)"
+                    value={Number(selectedInd.params.targetRR ?? 3.0)}
+                    min={0}
+                    max={15}
+                    step={0.1}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, targetRR: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
                     label="Min R:R"
                     value={Number(selectedInd.params.minRR ?? 1.8)}
                     min={1}
@@ -1093,6 +1135,18 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     onChange={(v) =>
                       updateIndicator(selectedInd.id, {
                         params: { ...selectedInd.params, minRR: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Discount/Prem %"
+                    value={Number(selectedInd.params.discountMax ?? 65)}
+                    min={30}
+                    max={100}
+                    step={5}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, discountMax: v },
                       })
                     }
                   />
@@ -1109,13 +1163,37 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   />
                   <StepperNumber
                     label="SL ATR Buf"
-                    value={Number(selectedInd.params.slAtrBuffer ?? 0.3)}
+                    value={Number(selectedInd.params.slAtrBuffer ?? 0.35)}
                     min={0}
                     max={2}
                     step={0.05}
                     onChange={(v) =>
                       updateIndicator(selectedInd.id, {
                         params: { ...selectedInd.params, slAtrBuffer: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Min SL (ATR)"
+                    value={Number(selectedInd.params.minRiskAtr ?? 0.8)}
+                    min={0}
+                    max={3}
+                    step={0.1}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, minRiskAtr: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Max SL (ATR)"
+                    value={Number(selectedInd.params.maxRiskAtr ?? 3.5)}
+                    min={1}
+                    max={99}
+                    step={0.5}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, maxRiskAtr: v },
                       })
                     }
                   />

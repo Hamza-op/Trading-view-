@@ -3,10 +3,7 @@ import assert from 'node:assert/strict';
 import { makeTestCandles } from '../data/testFixtures';
 import { getTradingSession } from '../data/instruments';
 import { calcRSI } from '../indicators/calculations';
-import {
-  calcMsnrKeyLevels,
-  calcWStrategyCultTraders,
-} from '../indicators/priceAction';
+import { calcMsnrKeyLevels } from '../indicators/priceAction';
 import { INDICATOR_CATALOG, createIndicatorInstance } from '../indicators/catalog';
 import { computeFRVP, computeAnchoredVWAP } from '../drawings/math';
 import { toHeikinAshi, toRenko } from '../chart/transforms';
@@ -191,10 +188,10 @@ test('Acceptance Test 12: DST-aware getTradingSession shifts London & NY accurat
   assert.equal(getTradingSession(jul15_1230z), 'New York');
 });
 
-test('all 13 built-in automated strategies (incl. Alchemist ISC 1.0, Turtle Trend, W Strategy, MSNR, SMC, ICT, CRT, LIT & Hybrid Mix) execute cleanly', () => {
+test('only the new Alchemist ISC 1.0 automated strategy remains in BUILT_IN_STRATEGIES and executes cleanly', () => {
   const candles = makeTestCandles('OANDA:XAUUSD', '15m', 800);
   assert.ok(candles.length >= 200);
-  assert.equal(BUILT_IN_STRATEGIES.length, 13);
+  assert.equal(BUILT_IN_STRATEGIES.length, 1);
 
   for (const strat of BUILT_IN_STRATEGIES) {
     const { result, error } = runAutomatedStrategy({
@@ -402,20 +399,6 @@ test('Indicator catalog contains only Alchemist ISC 1.0 indicators and starts em
     colors: {},
   }));
   assert.equal(filterValidIndicators(fakeLegacy).length, 0, 'All 16 legacy indicator types must be filtered out');
-
-  // Verify W Strategy PRO backtester engine still works independently of indicator catalog
-  const wCandles = makeTestCandles('BTCUSD', '1H', 800);
-  const wRes = calcWStrategyCultTraders(wCandles, {
-    timeframe: '1H',
-    tpRR: 4,
-    partialRR: 1.5,
-    usePartialBe: true,
-    killzoneOnly: true,
-    requireEma50Trend: true,
-    entryMode: 'ob',
-    showMitigated: true,
-  });
-  assert.ok(Array.isArray(wRes.setups) && Array.isArray(wRes.devilCandles));
 });
 
 test('regression: broker, analytics, indicators, csvParser, and store handle edge cases cleanly', async () => {

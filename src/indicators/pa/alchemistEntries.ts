@@ -1,5 +1,5 @@
 import { Candle, SymbolId, Timeframe } from '../../data/types';
-import { calcATR } from '../calculations';
+import { calcATR, calcEMA } from '../calculations';
 import { calcMsnrKeyLevels, MsnrKeyLevel, MsnrKeyLevelKind } from './msnrKeyLevels';
 
 export type AlchemistSession = 'ASIA' | 'LONDON' | 'NY_AM' | 'NY_PM';
@@ -174,6 +174,20 @@ export interface AlchemistEntriesOptions {
   requireQuarterlyTheory?: boolean;
   requireSmt?: boolean;
   refineFromHtf?: boolean;
+  /** Enforces EMA 50/200 order-flow bias + POI on trend side (Combo B). */
+  requireTrendBias?: boolean;
+  /** Enforces Pin-Bar or Engulfing displacement confirmation within tapWindowBars (Combo B). */
+  requireRejectionConfirm?: boolean;
+  /** Bars after initial POI tap to wait for confirmation candle (default 2 when requireRejectionConfirm is true, else 0). */
+  tapWindowBars?: number;
+  /** Maximum retracement fraction inside leg for BUY discount / SELL premium (accepts 0..1 or 1..100%). */
+  discountMax?: number;
+  /** Minimum SL distance in ATR multiples to avoid spread stop-outs. */
+  minRiskAtr?: number;
+  /** Maximum SL distance in ATR multiples to skip overextended setups. */
+  maxRiskAtr?: number;
+  /** Fixed take-profit R multiple (0 = ERL leg high/low target). */
+  targetRR?: number;
   showSessionTag?: boolean;
   smtContext?: SmtContext | null;
   htfContext?: HtfPoiContext | null;
@@ -308,6 +322,20 @@ export function calcAlchemistEntries(
   const requireQuarterlyTheory = options.requireQuarterlyTheory !== false;
   const requireSmt = options.requireSmt !== false;
   const refineFromHtf = options.refineFromHtf !== false;
+  const requireTrendBias = Boolean(options.requireTrendBias);
+  const requireRejectionConfirm = Boolean(options.requireRejectionConfirm);
+  const tapWindowBars = Math.max(
+    0,
+    Math.min(6, Math.round(options.tapWindowBars ?? (requireRejectionConfirm ? 2 : 0)))
+  );
+  const rawDisc = Number(options.discountMax ?? 1.0);
+  const discountMax = Math.max(
+    0.2,
+    Math.min(1.0, rawDisc > 1 ? rawDisc / 100 : rawDisc)
+  );
+  const minRiskAtr = Math.max(0, Math.min(5.0, Number(options.minRiskAtr ?? 0)));
+  const maxRiskAtr = Math.max(1.0, Math.min(99.0, Number(options.maxRiskAtr ?? 99)));
+  const targetRR = Math.max(0, Math.min(20.0, Number(options.targetRR ?? 0)));
   const showSessionTag = options.showSessionTag !== false;
   const smtContext = options.smtContext ?? null;
   const htfContext = options.htfContext ?? null;
@@ -377,6 +405,15 @@ export function calcAlchemistEntries(
     showStrongOb: true,
     includeHistorical: true,
   });
+  const lvlByConfirmIdx = new Map<number, MsnrKeyLevel[]>();
+  for (const lv of msnrLevels) {
+    const arr = lvlByConfirmIdx.get(lv.confirmIdx);
+    if (arr) arr.push(lv);
+    else lvlByConfirmIdx.set(lv.confirmIdx, [lv]);
+  }
+  const closes = requireTrendBias ? candles.map((b) => b.close) : [];
+  const ema50 = requireTrendBias ? calcEMA(closes, Math.min(50, Math.max(5, Math.floor(n / 3)))) : [];
+  const ema200 = requireTrendBias && n >= 205 ? calcEMA(closes, 200) : [];
 
   // Parent HTF MSNR levels for HTF -> LTF refinement (book p. 16)
   const hasHtfContext = Boolean(htfContext && htfContext.candles.length >= 10);
@@ -470,6 +507,9 @@ export function calcAlchemistEntries(
   let bearIdm: Swing | null = null;
   let bearIdmSweptIdx = -1;
 
+  const activeLvls: MsnrKeyLevel[] = [];
+  const recentBullTaps = new Map<string, { poi: MsnrKeyLevel; tapIdx: number; tapExtreme: number }>();
+  const recentBearTaps = new Map<string, { poi: MsnrKeyLevel; tapIdx: number; tapExtreme: number }>();
   const usedPoiIds = new Set<string>();
   const lastSignalIdxBySide = { buy: -999, sell: -999 };
   const signals: AlchemistEntrySignal[] = [];
@@ -584,6 +624,10 @@ export function calcAlchemistEntries(
 
   for (let i = 0; i < n; i++) {
     const c = candles[i];
+    const newLvls = lvlByConfirmIdx.get(i);
+    if (newLvls) {
+      for (const lv of newLvls) activeLvls.push(lv);
+    }
     const utcDay = Math.floor(c.time / 86400);
     const utcHour = (((c.time % 86400) + 86400) % 86400) / 3600;
     const session = getSessionForUtcHour(utcHour);
@@ -726,9 +770,47 @@ export function calcAlchemistEntries(
     }
 
     if (i < swingLen * 2 + 4) continue;
-    if (!isSessionAllowed(session)) continue;
-
     const atrVal = getAtr(i);
+    const tapTol = atrVal * 0.15;
+
+    for (let k = activeLvls.length - 1; k >= 0; k--) {
+      const lv = activeLvls[k];
+      if (
+        usedPoiIds.has(lv.id) ||
+        (lv.invalidatedIdx != null && lv.invalidatedIdx <= i) ||
+        (lv.firstTapIdx != null && lv.firstTapIdx < i)
+      ) {
+        activeLvls.splice(k, 1);
+        continue;
+      }
+      if (lv.side === 'bull' && c.low <= lv.zoneTop + tapTol && c.close >= lv.invalidationPrice) {
+        if (!recentBullTaps.has(lv.id)) {
+          recentBullTaps.set(lv.id, { poi: lv, tapIdx: i, tapExtreme: c.low });
+        }
+      }
+      if (lv.side === 'bear' && c.high >= lv.zoneBottom - tapTol && c.close <= lv.invalidationPrice) {
+        if (!recentBearTaps.has(lv.id)) {
+          recentBearTaps.set(lv.id, { poi: lv, tapIdx: i, tapExtreme: c.high });
+        }
+      }
+    }
+
+    for (const [id, t] of recentBullTaps) {
+      if (i - t.tapIdx > tapWindowBars || c.close < t.poi.invalidationPrice) {
+        recentBullTaps.delete(id);
+      } else {
+        t.tapExtreme = Math.min(t.tapExtreme, c.low);
+      }
+    }
+    for (const [id, t] of recentBearTaps) {
+      if (i - t.tapIdx > tapWindowBars || c.close > t.poi.invalidationPrice) {
+        recentBearTaps.delete(id);
+      } else {
+        t.tapExtreme = Math.max(t.tapExtreme, c.high);
+      }
+    }
+
+    if (!isSessionAllowed(session)) continue;
 
     // Helper: All-session liquidity play check
     const evalSessionPlay = (
@@ -787,7 +869,49 @@ export function calcAlchemistEntries(
       return parts.join(' · ');
     };
 
-    const tapTol = atrVal * 0.15;
+    const prevBar = candles[i - 1];
+    const cRng = Math.max(1e-9, c.high - c.low);
+    const cBody = Math.abs(c.close - c.open);
+    const emaF = requireTrendBias ? ema50[i] : null;
+    const emaS = requireTrendBias ? ema200[i] : null;
+    const effectiveMinRR = targetRR > 0 ? Math.min(minRR, targetRR) : minRR;
+
+    const checkTrendBias = (side: 'buy' | 'sell', poiPrice: number): boolean => {
+      if (!requireTrendBias) return true;
+      if (emaF == null) return false;
+      if (emaS == null) {
+        return side === 'buy'
+          ? c.close > emaF && poiPrice >= emaF - atrVal
+          : c.close < emaF && poiPrice <= emaF + atrVal;
+      }
+      return side === 'buy'
+        ? emaF > emaS && c.close > emaS && poiPrice >= emaS - atrVal
+        : emaF < emaS && c.close < emaS && poiPrice <= emaS + atrVal;
+    };
+
+    const checkRejection = (side: 'buy' | 'sell', poiPrice: number): boolean => {
+      if (!requireRejectionConfirm) {
+        return side === 'buy'
+          ? c.close > c.open || c.close >= poiPrice
+          : c.close < c.open || c.close <= poiPrice;
+      }
+      if (side === 'buy') {
+        const isPin =
+          (Math.min(c.open, c.close) - c.low) / cRng >= 0.45 && c.close >= c.open;
+        const isEng =
+          c.close > c.open &&
+          c.close > Math.max(prevBar.open, prevBar.close) &&
+          cBody >= atrVal * 0.3;
+        return isPin || isEng;
+      }
+      const isPin =
+        (c.high - Math.max(c.open, c.close)) / cRng >= 0.45 && c.close <= c.open;
+      const isEng =
+        c.close < c.open &&
+        c.close < Math.min(prevBar.open, prevBar.close) &&
+        cBody >= atrVal * 0.3;
+      return isPin || isEng;
+    };
 
     // ------------------------------------------------------------------------
     // Evaluate BUY Entry (first fresh valid tap of unused MSNR POI only!)
@@ -798,29 +922,23 @@ export function calcAlchemistEntries(
       bullLegHigh != null &&
       i - lastSignalIdxBySide.buy >= cooldownBars
     ) {
-      const activeBullPois = msnrLevels.filter(
-        (lv) =>
-          lv.side === 'bull' &&
-          lv.confirmIdx <= i &&
-          (lv.invalidatedIdx == null || lv.invalidatedIdx > i) &&
-          (lv.firstTapIdx == null || lv.firstTapIdx >= i) &&
-          !usedPoiIds.has(lv.id) &&
-          lv.price >= bullLegLow! - atrVal * 0.5 &&
-          lv.price < bullLegHigh! &&
-          c.low <= lv.zoneTop + tapTol &&
-          c.close >= lv.invalidationPrice
-      );
+      const legRange = bullLegHigh - bullLegLow;
+      for (const [tapId, tap] of recentBullTaps) {
+        const poi = tap.poi;
+        if (usedPoiIds.has(tapId)) continue;
+        if (poi.price < bullLegLow - atrVal * 0.5 || poi.price >= bullLegHigh) continue;
+        if (discountMax < 1 && legRange > 0 && (poi.price - bullLegLow) / legRange > discountMax) {
+          continue;
+        }
 
-      for (const poi of activeBullPois) {
         const hasIdm =
           bullIdm != null &&
           bullIdm.price > poi.price &&
           bullIdmSweptIdx >= 0 &&
-          i - bullIdmSweptIdx <= 20;
+          i - bullIdmSweptIdx <= 24;
         if (requireInducement && !hasIdm) continue;
-
-        const rejected = c.close > c.open || c.close >= poi.price;
-        if (!rejected) continue;
+        if (!checkTrendBias('buy', poi.price)) continue;
+        if (!checkRejection('buy', poi.price)) continue;
 
         const qtRes = getQtApproval(c.time, 'buy', session);
         if (requireQuarterlyTheory && !qtRes.ok) continue;
@@ -835,16 +953,21 @@ export function calcAlchemistEntries(
         if (refineFromHtf && hasHtfContext && !htfRefinedFrom) continue;
 
         const entryPrice = c.close;
-        const slPrice = Math.min(poi.invalidationPrice, c.low) - atrVal * slAtrBuffer;
+        const rawSl = Math.min(poi.invalidationPrice, tap.tapExtreme) - atrVal * slAtrBuffer;
+        const slPrice = minRiskAtr > 0 ? Math.min(rawSl, entryPrice - atrVal * minRiskAtr) : rawSl;
+        const risk = entryPrice - slPrice;
+        if (risk <= 0 || risk > atrVal * maxRiskAtr) continue;
+
         const tpPrice =
-          asia && asia.hasBars && sessionPlay === 'asia_sweep' && asia.high > entryPrice
+          targetRR > 0
+            ? entryPrice + risk * targetRR
+            : asia && asia.hasBars && sessionPlay === 'asia_sweep' && asia.high > entryPrice
             ? Math.max(bullLegHigh, asia.high)
             : bullLegHigh;
-        const risk = entryPrice - slPrice;
         const reward = tpPrice - entryPrice;
-        if (risk <= 0 || reward <= 0) continue;
+        if (reward <= 0) continue;
         const rr = reward / risk;
-        if (rr < minRR) continue;
+        if (rr < effectiveMinRR) continue;
 
         const asiaPlay: 'asia_sweep' | 'asia_fibo' | 'killzone' | null =
           sessionPlay === 'asia_sweep'
@@ -875,7 +998,8 @@ export function calcAlchemistEntries(
           smtTwinSymbol: hasSmt ? smtContext?.twinSymbol : undefined,
           badge: formatBadge('BUY', poi, htfRefinedFrom, qtRes.quarter, hasSmt, rr),
         });
-        usedPoiIds.add(poi.id);
+        usedPoiIds.add(tapId);
+        recentBullTaps.delete(tapId);
         lastSignalIdxBySide.buy = i;
         break;
       }
@@ -890,29 +1014,23 @@ export function calcAlchemistEntries(
       bearLegLow != null &&
       i - lastSignalIdxBySide.sell >= cooldownBars
     ) {
-      const activeBearPois = msnrLevels.filter(
-        (lv) =>
-          lv.side === 'bear' &&
-          lv.confirmIdx <= i &&
-          (lv.invalidatedIdx == null || lv.invalidatedIdx > i) &&
-          (lv.firstTapIdx == null || lv.firstTapIdx >= i) &&
-          !usedPoiIds.has(lv.id) &&
-          lv.price <= bearLegHigh! + atrVal * 0.5 &&
-          lv.price > bearLegLow! &&
-          c.high >= lv.zoneBottom - tapTol &&
-          c.close <= lv.invalidationPrice
-      );
+      const legRange = bearLegHigh - bearLegLow;
+      for (const [tapId, tap] of recentBearTaps) {
+        const poi = tap.poi;
+        if (usedPoiIds.has(tapId)) continue;
+        if (poi.price > bearLegHigh + atrVal * 0.5 || poi.price <= bearLegLow) continue;
+        if (discountMax < 1 && legRange > 0 && (bearLegHigh - poi.price) / legRange > discountMax) {
+          continue;
+        }
 
-      for (const poi of activeBearPois) {
         const hasIdm =
           bearIdm != null &&
           bearIdm.price < poi.price &&
           bearIdmSweptIdx >= 0 &&
-          i - bearIdmSweptIdx <= 20;
+          i - bearIdmSweptIdx <= 24;
         if (requireInducement && !hasIdm) continue;
-
-        const rejected = c.close < c.open || c.close <= poi.price;
-        if (!rejected) continue;
+        if (!checkTrendBias('sell', poi.price)) continue;
+        if (!checkRejection('sell', poi.price)) continue;
 
         const qtRes = getQtApproval(c.time, 'sell', session);
         if (requireQuarterlyTheory && !qtRes.ok) continue;
@@ -927,16 +1045,21 @@ export function calcAlchemistEntries(
         if (refineFromHtf && hasHtfContext && !htfRefinedFrom) continue;
 
         const entryPrice = c.close;
-        const slPrice = Math.max(poi.invalidationPrice, c.high) + atrVal * slAtrBuffer;
+        const rawSl = Math.max(poi.invalidationPrice, tap.tapExtreme) + atrVal * slAtrBuffer;
+        const slPrice = minRiskAtr > 0 ? Math.max(rawSl, entryPrice + atrVal * minRiskAtr) : rawSl;
+        const risk = slPrice - entryPrice;
+        if (risk <= 0 || risk > atrVal * maxRiskAtr) continue;
+
         const tpPrice =
-          asia && asia.hasBars && sessionPlay === 'asia_sweep' && asia.low < entryPrice
+          targetRR > 0
+            ? entryPrice - risk * targetRR
+            : asia && asia.hasBars && sessionPlay === 'asia_sweep' && asia.low < entryPrice
             ? Math.min(bearLegLow, asia.low)
             : bearLegLow;
-        const risk = slPrice - entryPrice;
         const reward = entryPrice - tpPrice;
-        if (risk <= 0 || reward <= 0) continue;
+        if (reward <= 0) continue;
         const rr = reward / risk;
-        if (rr < minRR) continue;
+        if (rr < effectiveMinRR) continue;
 
         const asiaPlay: 'asia_sweep' | 'asia_fibo' | 'killzone' | null =
           sessionPlay === 'asia_sweep'
@@ -967,7 +1090,8 @@ export function calcAlchemistEntries(
           smtTwinSymbol: hasSmt ? smtContext?.twinSymbol : undefined,
           badge: formatBadge('SELL', poi, htfRefinedFrom, qtRes.quarter, hasSmt, rr),
         });
-        usedPoiIds.add(poi.id);
+        usedPoiIds.add(tapId);
+        recentBearTaps.delete(tapId);
         lastSignalIdxBySide.sell = i;
         break;
       }

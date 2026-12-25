@@ -35,11 +35,6 @@ import {
   type HtfPoiContext,
   type SmtContext,
 } from '../indicators/priceAction';
-import {
-  TURTLE_STRATEGY_ID,
-  getTurtleMarketPreset,
-  turtleConfigToParamMap,
-} from '../strategies/turtleDonchian';
 import { useTradingStore } from '../store/useTradingStore';
 import { ProvenanceBadge } from './ProvenanceBadge';
 
@@ -58,9 +53,13 @@ const safeTicker = (sym: string): string =>
   (INSTRUMENTS as Record<string, { ticker: string } | undefined>)[sym]?.ticker ?? sym;
 
 const ALCHEMIST_NUM_KEYS = [
+  'targetRR',
   'minRR',
   'swingLength',
   'slAtrBuffer',
+  'minRiskAtr',
+  'maxRiskAtr',
+  'discountMax',
   'cooldownBars',
   'asiaStartUtc',
   'asiaEndUtc',
@@ -72,6 +71,8 @@ const ALCHEMIST_BOOL_KEYS = [
   'allowLondon',
   'allowNewYorkAm',
   'allowNewYorkPm',
+  'requireTrendBias',
+  'requireRejectionConfirm',
   'requireInducement',
   'requireSessionSetup',
   'requireQuarterlyTheory',
@@ -80,18 +81,25 @@ const ALCHEMIST_BOOL_KEYS = [
 ] as const;
 
 const ALCHEMIST_OPTIMIZED_MAP: Record<string, number> = {
+  targetRR: 3.0,
   minRR: 1.8,
   swingLength: 2,
-  slAtrBuffer: 0.3,
+  slAtrBuffer: 0.35,
+  minRiskAtr: 0.8,
+  maxRiskAtr: 3.5,
+  discountMax: 65,
+  partialRR: 1.2,
   cooldownBars: 4,
   asiaStartUtc: 0,
   asiaEndUtc: 5,
   qtUtcOffset: -4,
   riskPct: 1,
-  allowAsia: 1,
+  allowAsia: 0,
   allowLondon: 1,
   allowNewYorkAm: 1,
   allowNewYorkPm: 1,
+  requireTrendBias: 1,
+  requireRejectionConfirm: 1,
   requireInducement: 1,
   requireSessionSetup: 0,
   requireQuarterlyTheory: 0,
@@ -309,27 +317,17 @@ export const BottomDrawer: React.FC = () => {
     const s = strategies.find((x) => x.id === id);
     if (s && activePane) {
       setCodeDraft(s.code);
-      if (id === TURTLE_STRATEGY_ID) {
-        setParamValues(turtleConfigToParamMap(getTurtleMarketPreset(activePane.symbol).config));
-      } else {
-        const map: Record<string, number> = {};
-        for (const p of s.params) map[p.key] = p.value;
-        setParamValues(
-          id === ALCHEMIST_STRATEGY_ID && syncWithAlchemistIndicator && alchemistInd
-            ? indicatorParamsToStrategyMap(alchemistInd.params, map)
-            : map
-        );
-      }
+      const map: Record<string, number> = {};
+      for (const p of s.params) map[p.key] = p.value;
+      setParamValues(
+        id === ALCHEMIST_STRATEGY_ID && syncWithAlchemistIndicator && alchemistInd
+          ? indicatorParamsToStrategyMap(alchemistInd.params, map)
+          : map
+      );
       setStrategyError(null);
       setOptRows([]);
     }
   };
-
-  useEffect(() => {
-    if (activePane && selectedStratId === TURTLE_STRATEGY_ID) {
-      setParamValues(turtleConfigToParamMap(getTurtleMarketPreset(activePane.symbol).config));
-    }
-  }, [selectedStratId, activePane?.symbol]);
 
   // Current prices for unrealized P&L (skip work when no open positions)
   const totalUnrealized = useMemo(() => {
@@ -1890,7 +1888,7 @@ export const BottomDrawer: React.FC = () => {
                           </span>
                           <span className="ml-1.5 text-[10px] text-[#9598A1]">
                             {alchemistInd
-                              ? '16 shared params linked'
+                              ? '22 shared params linked'
                               : 'Click Apply to Chart to sync live'}
                           </span>
                         </div>
@@ -1988,43 +1986,6 @@ export const BottomDrawer: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Market Preset Banner for Turtle Trend */}
-                  {activeStrategy && selectedStratId === TURTLE_STRATEGY_ID && (() => {
-                    const preset = getTurtleMarketPreset(activePane.symbol);
-                    return (
-                      <div
-                        data-testid="turtle-market-preset-banner"
-                        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962FF]/10 border border-[#2962FF]/30 text-[11px]"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-[#60A5FA]">
-                            Auto Market Preset · {isBlindHidden ? 'HIDDEN' : safeTicker(activePane.symbol)}:
-                          </span>{' '}
-                          <span className="text-[#DBDBDB] font-mono">
-                            {preset.config.entryPeriod}/{preset.config.exitPeriod} · {preset.config.atrMult.toFixed(1)}× ATR ·{' '}
-                            {preset.config.longOnly ? 'Long-Only' : 'Long + Short'} ·{' '}
-                            {preset.config.useAtrTrail ? 'ATR+DC Trail' : 'DC Trail'} (Best TF: {preset.recommendedTimeframe})
-                          </span>
-                          <div className="text-[10px] text-[#9598A1] mt-0.5">{preset.rationale}</div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setParamValues(turtleConfigToParamMap(preset.config));
-                            showToast(
-                              isBlindHidden
-                                ? 'Reset Turtle Trend defaults for active session'
-                                : `Reset Turtle Trend defaults for ${safeTicker(activePane.symbol)}`
-                            );
-                          }}
-                          className="px-2 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-[10px] font-medium shrink-0"
-                        >
-                          Reset Preset
-                        </button>
-                      </div>
-                    );
-                  })()}
-
                   {/* Configurable Strategy Parameters */}
                   {activeStrategy && (
                     <div className="flex flex-wrap gap-2">
@@ -2083,15 +2044,6 @@ export const BottomDrawer: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Code Editor */}
-                  <textarea
-                    aria-label="Strategy Code Editor"
-                    value={codeDraft}
-                    onChange={(e) => setCodeDraft(e.target.value)}
-                    spellCheck={false}
-                    rows={8}
-                    className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded p-2.5 font-mono text-[11px] leading-relaxed text-[#DBDBDB] focus:outline-none focus:border-[#2962FF]"
-                  />
                   {strategyError && (
                     <div className="text-[11px] text-[#F23645] bg-[#F23645]/10 border border-[#F23645]/30 rounded px-2 py-1 font-mono">
                       {strategyError}
