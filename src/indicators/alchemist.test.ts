@@ -1,0 +1,453 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Candle } from '../data/types';
+import {
+  calcAlchemistEntries,
+  calcMsnrKeyLevels,
+  getParentHtf,
+  getSmtTwinConfig,
+} from './priceAction';
+
+function mkBar(time: number, open: number, high: number, low: number, close: number): Candle {
+  return { time, open, high, low, close, volume: 100 };
+}
+
+test('MSNR Key Levels detects R & S strictly on candle bodies (not wicks)', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+  const prices = [
+    [100, 102, 99, 101],
+    [101, 104, 100, 103],
+    [103, 107, 102, 106],
+    [106, 114, 105, 108], // R peak: wick 114, body top 108
+    [108, 109, 103, 104], // next bear candle opens 108
+    [104, 105, 101, 102],
+    [102, 103, 98, 99],
+    [99, 100, 92, 97],    // S trough: wick 92, body bot 97
+    [97, 102, 96, 101],   // next bull candle opens 97
+    [101, 104, 100, 103],
+    [103, 105, 101, 102],
+    [102, 104, 100, 103],
+  ];
+  const candles = prices.map(([o, h, l, c], i) => mkBar(t0 + i * step, o, h, l, c));
+  const levels = calcMsnrKeyLevels(candles, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+
+  const res = levels.find((l) => l.kind === 'R');
+  const sup = levels.find((l) => l.kind === 'S');
+  assert.ok(res, 'Should detect Resistance (R)');
+  assert.ok(sup, 'Should detect Support (S)');
+  assert.equal(res!.price, 108, 'Resistance must anchor on body close/open (108), not wick (114)');
+  assert.equal(res!.invalidationPrice, 114);
+  assert.equal(sup!.price, 97, 'Support must anchor on body close/open (97), not wick (92)');
+  assert.equal(sup!.invalidationPrice, 92);
+});
+
+test('MSNR Key Levels detects RBS & SBR role reversals after close breaks R / S', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+  const rPrices = [
+    [100, 102, 99, 101],
+    [101, 104, 100, 103],
+    [103, 107, 102, 106],
+    [106, 110, 105, 108], // R at 108, wick 110
+    [108, 109, 104, 105],
+    [105, 106, 102, 103],
+    [103, 105, 102, 104],
+    [104, 113, 103, 112], // closes cleanly above 110 -> RBS flip!
+    [112, 114, 109, 113],
+    [113, 115, 111, 114],
+  ];
+  const rCandles = rPrices.map(([o, h, l, c], i) => mkBar(t0 + i * step, o, h, l, c));
+  const rLevels = calcMsnrKeyLevels(rCandles, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: true,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  const rbs = rLevels.find((l) => l.kind === 'RBS');
+  assert.ok(rbs, 'Should emit RBS after clean upward break of R');
+  assert.equal(rbs!.side, 'bull');
+  assert.equal(rbs!.price, 108);
+
+  // Mirror for SBR
+  const sPrices = [
+    [100, 101, 98, 99],
+    [99, 100, 96, 97],
+    [97, 98, 93, 94],
+    [94, 95, 90, 92],     // S at 92, wick 90
+    [92, 96, 91, 95],
+    [95, 98, 94, 97],
+    [97, 98, 95, 96],
+    [96, 97, 87, 88],     // closes cleanly below 90 -> SBR flip!
+    [88, 91, 86, 87],
+    [87, 89, 85, 86],
+  ];
+  const sCandles = sPrices.map(([o, h, l, c], i) => mkBar(t0 + i * step, o, h, l, c));
+  const sLevels = calcMsnrKeyLevels(sCandles, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: true,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  const sbr = sLevels.find((l) => l.kind === 'SBR');
+  assert.ok(sbr, 'Should emit SBR after clean downward break of S');
+  assert.equal(sbr!.side, 'bear');
+  assert.equal(sbr!.price, 92);
+});
+
+test('MSNR Key Levels detects OCL_BULL & OCL_BEAR at exact 2-candle boundary', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+  const bars: Candle[] = [];
+  for (let i = 0; i < 6; i++) bars.push(mkBar(t0 + i * step, 100, 101, 99, 100.2));
+  // 2 consecutive solid bullish displacement candles: boundary at 102.5
+  bars.push(mkBar(t0 + 6 * step, 100.2, 102.8, 100.1, 102.5));
+  bars.push(mkBar(t0 + 7 * step, 102.5, 106.0, 102.3, 105.6));
+  bars.push(mkBar(t0 + 8 * step, 105.6, 106.5, 104.5, 105.8));
+
+  const bullLevels = calcMsnrKeyLevels(bars, {
+    showSR: false,
+    showFlip: false,
+    showOcl: true,
+    showQm: false,
+    showStrongOb: false,
+  });
+  const oclBull = bullLevels.find((l) => l.kind === 'OCL_BULL');
+  assert.ok(oclBull, 'Should detect OCL_BULL');
+  assert.equal(oclBull!.price, 102.5);
+
+  // Bearish OCL
+  const bBars: Candle[] = [];
+  for (let i = 0; i < 6; i++) bBars.push(mkBar(t0 + i * step, 100, 101, 99, 99.8));
+  bBars.push(mkBar(t0 + 6 * step, 99.8, 99.9, 97.2, 97.5));
+  bBars.push(mkBar(t0 + 7 * step, 97.5, 97.7, 94.0, 94.4));
+  bBars.push(mkBar(t0 + 8 * step, 94.4, 95.5, 93.5, 94.2));
+
+  const bearLevels = calcMsnrKeyLevels(bBars, {
+    showSR: false,
+    showFlip: false,
+    showOcl: true,
+    showQm: false,
+    showStrongOb: false,
+  });
+  const oclBear = bearLevels.find((l) => l.kind === 'OCL_BEAR');
+  assert.ok(oclBear, 'Should detect OCL_BEAR');
+  assert.equal(oclBear!.price, 97.5);
+});
+
+test('MSNR Key Levels detects QM_BEAR & QM_BULL at left-shoulder body level', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+  // Bearish QM: H1 (body 108, wick 109) -> L1 (98) -> H2 (wick 114, Head) -> break below 98
+  const raw = [
+    [100, 101, 99, 100],
+    [100, 103, 99, 102],
+    [102, 106, 101, 105],
+    [105, 109, 104, 108], // idx 3: H1 left shoulder (body 108)
+    [108, 108.5, 102, 103],
+    [103, 104, 100, 101],
+    [101, 102, 98, 99],   // idx 6: L1 mid low (98)
+    [99, 105, 98.5, 104],
+    [104, 108, 103, 107],
+    [107, 114, 106, 111], // idx 9: H2 head (>109)
+    [111, 112, 104, 105],
+    [105, 106, 100, 101],
+    [101, 102, 94, 95],   // idx 12: breaks below L1 (98)
+    [95, 99, 94, 98],
+    [98, 102, 97, 101],
+  ];
+  const candles = raw.map(([o, h, l, c], i) => mkBar(t0 + i * step, o, h, l, c));
+  const levels = calcMsnrKeyLevels(candles, {
+    swingLength: 2,
+    showSR: false,
+    showFlip: false,
+    showOcl: false,
+    showQm: true,
+    showStrongOb: false,
+  });
+  const qmBear = levels.find((l) => l.kind === 'QM_BEAR');
+  assert.ok(qmBear, 'Should detect QM_BEAR');
+  assert.equal(qmBear!.price, 108, 'QM_BEAR must anchor at left shoulder body price');
+  assert.equal(qmBear!.invalidationPrice, 114, 'QM_BEAR invalidation must be Head high');
+
+  // Mirror for Bullish QM
+  const bullCandles = raw.map(([o, h, l, c], i) =>
+    mkBar(t0 + i * step, 200 - o, 200 - l, 200 - h, 200 - c)
+  );
+  const bullLevels = calcMsnrKeyLevels(bullCandles, {
+    swingLength: 2,
+    showSR: false,
+    showFlip: false,
+    showOcl: false,
+    showQm: true,
+    showStrongOb: false,
+  });
+  const qmBull = bullLevels.find((l) => l.kind === 'QM_BULL');
+  assert.ok(qmBull, 'Should detect QM_BULL');
+  assert.equal(qmBull!.price, 92, 'QM_BULL must anchor at left shoulder body price');
+  assert.equal(qmBull!.invalidationPrice, 86, 'QM_BULL invalidation must be Head low');
+});
+
+test('MSNR Strong OB requires prior liquidity sweep before engulfing', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+
+  // Case A: WITH sweep below prior 3-bar low (99.0)
+  const withSweep: Candle[] = [
+    mkBar(t0 + 0 * step, 100, 101, 99.0, 100),
+    mkBar(t0 + 1 * step, 100, 101, 99.2, 100),
+    mkBar(t0 + 2 * step, 100, 101, 99.1, 100),
+    mkBar(t0 + 3 * step, 100, 100.2, 98.2, 99.3), // sweeps below 99.0!
+    mkBar(t0 + 4 * step, 99.3, 103.0, 99.1, 102.6), // strong bullish engulfing
+    mkBar(t0 + 5 * step, 102.6, 103.5, 102.0, 103.0),
+  ];
+  const sweepRes = calcMsnrKeyLevels(withSweep, {
+    showSR: false,
+    showFlip: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: true,
+  });
+  const obBull = sweepRes.find((l) => l.kind === 'OB_BULL');
+  assert.ok(obBull, 'Should detect OB_BULL when candle sweeps prior lows and engulfs');
+  assert.equal(obBull!.price, 100);
+
+  // Case B: WITHOUT sweep (low stays above 99.0)
+  const noSweep: Candle[] = [
+    mkBar(t0 + 0 * step, 100, 101, 99.0, 100),
+    mkBar(t0 + 1 * step, 100, 101, 99.2, 100),
+    mkBar(t0 + 2 * step, 100, 101, 99.1, 100),
+    mkBar(t0 + 3 * step, 100, 100.2, 99.4, 99.6), // NO sweep
+    mkBar(t0 + 4 * step, 99.6, 103.0, 99.5, 102.6), // engulfs, but no liquidity sweep
+    mkBar(t0 + 5 * step, 102.6, 103.5, 102.0, 103.0),
+  ];
+  const noSweepRes = calcMsnrKeyLevels(noSweep, {
+    showSR: false,
+    showFlip: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: true,
+  });
+  assert.equal(
+    noSweepRes.filter((l) => l.kind === 'OB_BULL').length,
+    0,
+    'Must NOT detect Strong OB without prior liquidity sweep'
+  );
+});
+
+test('Alchemist Strict 4-Pillar Entry Points honors all gates, HTF refinement, and missing SMT', () => {
+  assert.equal(getParentHtf('1m'), '15m');
+  assert.equal(getParentHtf('5m'), '1H');
+  assert.equal(getParentHtf('15m'), '4H');
+  assert.equal(getParentHtf('1H'), '1D');
+  assert.equal(getParentHtf('1D'), null);
+  assert.equal(getSmtTwinConfig('OANDA:XAUUSD')?.twin, 'XAGUSD');
+
+  // Build controlled 15m XAUUSD + XAGUSD intraday session (2026-01-05, UTC)
+  // Asia Range: 00:00-05:00 UTC (bars 0..19) trading between 2650 and 2656
+  // London (06:00-10:00 UTC) / NY AM Q3 (qtUtcOffset=-4 -> 12:00-18:00 local = 16:00-22:00 UTC)
+  const day0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900; // 15m
+  const xau: Candle[] = [];
+  const xag: Candle[] = [];
+
+  for (let i = 0; i < 84; i++) {
+    const t = day0 + i * step;
+    // Gentle Asia range 2651..2655 (bars 0..19)
+    let o = 2653;
+    let h = 2654.2;
+    let l = 2651.8;
+    let c = 2653.2;
+
+    // Correlated XAG defaults
+    let so = 30.0;
+    let sh = 30.1;
+    let sl = 29.9;
+    let sc = 30.02;
+
+    if (i === 19) {
+      h = 2655.5;
+      l = 2650.5;
+    }
+
+    // Prior swing low around bar 28 (sweeps Asia Low 2650.5 -> 2648.0)
+    if (i >= 24 && i <= 27) {
+      o = 2652; h = 2652.5; l = 2649.5; c = 2650.0;
+      so = 29.95; sh = 30.0; sl = 29.85; sc = 29.88;
+    } else if (i === 28) {
+      o = 2650.0; h = 2650.4; l = 2648.0; c = 2649.2;
+      so = 29.88; sh = 29.9; sl = 29.50; sc = 29.60; // XAG deep low = 29.50
+    } else if (i >= 29 && i <= 34) {
+      // Rally up forming swing high at bar 34 (2660)
+      const p = 2649.2 + (i - 28) * 1.8;
+      o = p - 0.8; h = p + 0.5; l = p - 1.0; c = p + 0.2;
+      so = 29.6 + (i - 28) * 0.08; sh = so + 0.1; sl = so - 0.02; sc = so + 0.07;
+    } else if (i === 35 || i === 36) {
+      // Pullback
+      o = 2658; h = 2658.5; l = 2655.5; c = 2656.0;
+    } else if (i >= 37 && i <= 40) {
+      // Leg up breaking above 2660 (bullish BO!)
+      o = 2656 + (i - 37) * 2.5;
+      h = o + 3.0; l = o - 0.5; c = o + 2.5;
+      if (i === 40) { h = 2672; c = 2671; }
+    } else if (i >= 41 && i <= 50) {
+      // Create fresh bullish OCL base around 2662 then rally to 2678 (ERL $)
+      if (i === 41) { o = 2671; h = 2671.5; l = 2664; c = 2665; }
+      else if (i === 42) { o = 2665; h = 2665.2; l = 2660; c = 2660.5; }
+      else if (i === 43) { o = 2660.5; h = 2664.0; l = 2660.2; c = 2663.5; } // OCL candle 1
+      else if (i === 44) { o = 2663.5; h = 2669.0; l = 2663.2; c = 2668.5; } // OCL candle 2 -> OCL at 2663.5
+      else if (i === 48) { o = 2667; h = 2667.5; l = 2664.8; c = 2666.5; } // Minor IDM low at 2664.8 (> 2663.5)
+      else if (i === 49) { o = 2666.5; h = 2670; l = 2666.0; c = 2669.5; }
+      else if (i === 50) { o = 2669.5; h = 2674; l = 2669.0; c = 2673.5; }
+      else if (i === 47) { o = 2669; h = 2670; l = 2666.5; c = 2667; }
+      else { o = 2668; h = 2671; l = 2667; c = 2669; }
+    } else if (i >= 51 && i <= 66) {
+      // High at 2680 (ERL $), clean post-BO IDM swing low at bar 56 (2666.0 > 2663.5),
+      // then sweep IDM & tap OCL_BULL (2663.5) at bar 65 (16:15 UTC = 12:15 NY = Q3!)
+      if (i === 52) { o = 2673; h = 2680; l = 2672; c = 2679; }
+      else if (i === 54) { o = 2675; h = 2676; l = 2671; c = 2672; }
+      else if (i === 55) { o = 2672; h = 2672.5; l = 2668.5; c = 2669; }
+      else if (i === 56) { o = 2669; h = 2670; l = 2666.0; c = 2668.5; } // IDM low = 2666.0
+      else if (i === 57) { o = 2668.5; h = 2672; l = 2668.0; c = 2671.5; }
+      else if (i === 58) { o = 2671.5; h = 2675; l = 2671.0; c = 2674; }
+      else if (i >= 62 && i <= 64) { o = 2674 - (i - 62) * 3; h = o + 0.5; l = o - 2.5; c = o - 2.0; }
+      else if (i === 65) {
+        // Sweep IDM (2666.0) & tap OCL (2663.5) with bullish rejection close!
+        o = 2666.0; h = 2666.5; l = 2662.2; c = 2665.5;
+        // XAG holds HIGHER low (29.75 > 29.50) -> Bullish SMT!
+        so = 29.85; sh = 29.9; sl = 29.75; sc = 29.88;
+      } else if (i === 66) {
+        // Second bar of NY AM Q3 confirming bounce
+        o = 2665.5; h = 2669.0; l = 2663.0; c = 2666.2;
+        so = 29.88; sh = 29.95; sl = 29.80; sc = 29.92;
+      } else {
+        o = 2674; h = 2676; l = 2672; c = 2674;
+      }
+    }
+
+    xau.push(mkBar(t, o, h, l, c));
+    xag.push(mkBar(t, so, sh, sl, sc));
+  }
+
+  // Missing SMT twin when requireSmt is true -> 0 signals + statusNote
+  const missingSmt = calcAlchemistEntries(xau, {
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    requireSmt: true,
+    smtContext: null,
+  });
+  assert.equal(missingSmt.signals.length, 0);
+  assert.ok(missingSmt.statusNote?.includes('XAGUSD'));
+
+  // Positive case: XAG holds higher low -> SMT confirmed, all 4 pillars pass in Q3
+  const strictBuy = calcAlchemistEntries(xau, {
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    swingLength: 2,
+    minRR: 2.0,
+    requireInducement: true,
+    requireAsiaKillzone: true,
+    requireQuarterlyTheory: true,
+    requireSmt: true,
+    refineFromHtf: false,
+    smtContext: { twinSymbol: 'XAGUSD', inverse: false, candles: xag },
+  });
+  const buySigs = strictBuy.signals.filter((s) => s.side === 'buy');
+  assert.ok(buySigs.length >= 1, 'Strict 4-pillar BUY setup must fire when all 4 pillars align');
+  assert.equal(buySigs[0].qtQuarter, 'Q3');
+  assert.equal(buySigs[0].hasInducement, true);
+  assert.equal(buySigs[0].hasSmt, true);
+  assert.ok(buySigs[0].rr >= 2.0);
+  assert.ok(buySigs[0].slPrice < buySigs[0].entryPrice && buySigs[0].entryPrice < buySigs[0].tpPrice);
+  assert.ok(buySigs[0].badge.includes('SMT'));
+
+  // Negative case: Break SMT by making XAG move identically (scaled /100) to XAU -> zero divergence on any swing
+  const xagNoSmt = xau.map((b) =>
+    mkBar(b.time, b.open / 100, b.high / 100, b.low / 100, b.close / 100)
+  );
+  const noSmtRes = calcAlchemistEntries(xau, {
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    swingLength: 2,
+    minRR: 2.0,
+    requireInducement: true,
+    requireAsiaKillzone: true,
+    requireQuarterlyTheory: true,
+    requireSmt: true,
+    refineFromHtf: false,
+    smtContext: { twinSymbol: 'XAGUSD', inverse: false, candles: xagNoSmt },
+  });
+  assert.equal(
+    noSmtRes.signals.filter((s) => s.side === 'buy').length,
+    0,
+    'Breaking SMT divergence must suppress BUY signals in strict mode'
+  );
+
+  // HTF -> LTF refinement positive case: 4H bullish Support right near 2663.5
+  const h4Start = day0 - 12 * 14400;
+  const h4Matching: Candle[] = [
+    mkBar(h4Start + 0 * 14400, 2670, 2672, 2667, 2668),
+    mkBar(h4Start + 1 * 14400, 2668, 2669, 2665, 2666),
+    mkBar(h4Start + 2 * 14400, 2666, 2667, 2661, 2663.5), // S trough body = 2663.5
+    mkBar(h4Start + 3 * 14400, 2663.5, 2670, 2663, 2669),
+    mkBar(h4Start + 4 * 14400, 2669, 2675, 2668, 2674),
+    mkBar(h4Start + 5 * 14400, 2674, 2678, 2672, 2676),
+    mkBar(h4Start + 6 * 14400, 2676, 2679, 2674, 2677),
+    mkBar(h4Start + 7 * 14400, 2677, 2680, 2673, 2675),
+    mkBar(h4Start + 8 * 14400, 2675, 2678, 2671, 2674),
+    mkBar(h4Start + 9 * 14400, 2674, 2677, 2670, 2673),
+    mkBar(h4Start + 10 * 14400, 2673, 2676, 2669, 2672),
+    mkBar(h4Start + 11 * 14400, 2672, 2675, 2668, 2671),
+  ];
+  const htfMatched = calcAlchemistEntries(xau, {
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    swingLength: 2,
+    minRR: 2.0,
+    requireInducement: true,
+    requireAsiaKillzone: true,
+    requireQuarterlyTheory: true,
+    requireSmt: true,
+    refineFromHtf: true,
+    smtContext: { twinSymbol: 'XAGUSD', inverse: false, candles: xag },
+    htfContext: { timeframe: '4H', candles: h4Matching },
+  });
+  const htfBuys = htfMatched.signals.filter((s) => s.side === 'buy');
+  assert.ok(htfBuys.length >= 1, 'HTF-refined BUY setup must fire when 4H POI aligns');
+  assert.equal(htfBuys[0].htfRefinedFrom, '4H');
+  assert.ok(htfBuys[0].badge.includes('4H→15m'));
+
+  // HTF -> LTF refinement negative case: unrelated 4H candles far away (+200 USD)
+  const h4Far = h4Matching.map((b) =>
+    mkBar(b.time, b.open + 200, b.high + 200, b.low + 200, b.close + 200)
+  );
+  const htfMissed = calcAlchemistEntries(xau, {
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    swingLength: 2,
+    minRR: 2.0,
+    requireInducement: true,
+    requireAsiaKillzone: true,
+    requireQuarterlyTheory: true,
+    requireSmt: true,
+    refineFromHtf: true,
+    smtContext: { twinSymbol: 'XAGUSD', inverse: false, candles: xag },
+    htfContext: { timeframe: '4H', candles: h4Far },
+  });
+  assert.equal(
+    htfMissed.signals.filter((s) => s.side === 'buy').length,
+    0,
+    'Unaligned HTF POI must suppress LTF entry when refineFromHtf is true'
+  );
+});

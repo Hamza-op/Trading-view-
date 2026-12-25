@@ -30,7 +30,6 @@ interface ChartBottomStripProps {
   clockText?: string;
   timezone?: string;
   sessionStatus?: SessionStatus;
-  sessionsOverlayActive?: boolean;
   priceScaleMode: PriceScaleModeType;
   autoScale: boolean;
   showMaximizeBtn?: boolean;
@@ -38,7 +37,6 @@ interface ChartBottomStripProps {
   onQuickRange: (preset: RangePreset) => void;
   onOpenGoToDate: () => void;
   onOpenSettings: () => void;
-  onToggleSessions?: () => void;
   onTogglePercent: () => void;
   onToggleLog: () => void;
   onToggleAuto: () => void;
@@ -52,7 +50,6 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
   clockText,
   timezone,
   sessionStatus,
-  sessionsOverlayActive = false,
   priceScaleMode,
   autoScale,
   showMaximizeBtn = false,
@@ -60,7 +57,6 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
   onQuickRange,
   onOpenGoToDate,
   onOpenSettings,
-  onToggleSessions,
   onTogglePercent,
   onToggleLog,
   onToggleAuto,
@@ -119,16 +115,10 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
     {/* Right: Live Session Pill + Timezone Clock + Scale Controls (%, log, auto) + Reset/Maximize */}
     <div className="flex items-center gap-0.5 shrink-0">
       {sessionStatus && (
-        <button
-          type="button"
+        <div
           data-testid={`session-status-pill-${paneId}`}
-          onClick={onToggleSessions}
-          title={`${sessionStatus.session} session (${sessionStatus.remainingText} left) — click to toggle Sessions overlay`}
-          className={`hidden md:inline-flex items-center gap-1.5 px-2 h-6 mr-1 rounded-full border text-[11px] font-medium tabular-nums transition-colors whitespace-nowrap ${
-            sessionsOverlayActive
-              ? 'bg-[#2962FF]/15 border-[#2962FF]/50 text-[#F2F2F2]'
-              : 'bg-[#1E1E1E] border-[#2E2E2E] text-[#DBDBDB] hover:bg-[#2E2E2E]'
-          }`}
+          title={`${sessionStatus.session} session (${sessionStatus.remainingText} left)`}
+          className="hidden md:inline-flex items-center gap-1.5 px-2 h-6 mr-1 rounded-full border text-[11px] font-medium tabular-nums whitespace-nowrap bg-[#1E1E1E] border-[#2E2E2E] text-[#DBDBDB]"
         >
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -136,7 +126,7 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
           />
           <span>{sessionStatus.shortLabel}</span>
           <span className="text-[#9598A1]">{sessionStatus.remainingText}</span>
-        </button>
+        </div>
       )}
 
       <button

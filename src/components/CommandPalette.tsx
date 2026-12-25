@@ -249,14 +249,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     ];
 
-    // Toggleable high-win-rate indicators
+    // Alchemist ISC 1.0 indicators
     for (const ind of INDICATOR_CATALOG) {
       const existing = indicators.find((i) => i.type === ind.type);
       out.push({
         id: `ind-${ind.type}`,
         group: 'Indicators',
         label: `${existing ? 'Remove' : 'Add'} ${ind.shortName}`,
-        badge: ind.winRatePct != null ? `${ind.winRatePct.toFixed(1)}%` : 'Utility',
+        badge: 'ISC 1.0',
         keywords: `${ind.name} ${ind.shortName} ${ind.type} ${ind.category}`,
         icon: <Activity className={`w-4 h-4 ${existing ? 'text-[#2962FF]' : 'text-[#9598A1]'}`} />,
         run: () => (existing ? removeIndicator(existing.id) : addIndicator(ind.type)),

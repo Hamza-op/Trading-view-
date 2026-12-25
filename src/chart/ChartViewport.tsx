@@ -89,14 +89,11 @@ import { formatBarCountdown, formatTickMarkInTz, formatTimestampInTz, toHeikinAs
 import { getActiveDrawingAccent, isLightHexColor } from './chartThemes';
 import { computeJumpFetchLimit, computeJumpVisibleRange } from './jumpHelpers';
 import {
-  calcADX,
-  calcATR,
-  calcBollingerBands,
-  calcEMA,
-  calcMACD,
-  calcSMA,
-  calcSupertrend,
-} from '../indicators/calculations';
+  getParentHtf,
+  getSmtTwinConfig,
+  type HtfPoiContext,
+  type SmtContext,
+} from '../indicators/priceAction';
 import { ALL_DRAWING_TOOLS, createDrawingObject } from '../drawings/catalog';
 import {
   CanvasMapper,
@@ -325,8 +322,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const [candleLoadError, setCandleLoadError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
   const realLoadingOlderRef = useRef(false);
-  const mtfCandlesRef = useRef<Partial<Record<Timeframe, Candle[]>>>({});
-  const mtfStepSeqRef = useRef<number>(0);
+  const smtCandlesRef = useRef<SmtContext | null>(null);
+  const htfPoiCandlesRef = useRef<HtfPoiContext | null>(null);
 
   // Store selectors
   const customDataset = useTradingStore((s) => s.customDatasets[pane.symbol]);
@@ -436,7 +433,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
   const setPaneTimeframe = useTradingStore((s) => s.setPaneTimeframe);
   const updateActivePrice = useTradingStore((s) => s.updateActivePrice);
-  const addIndicator = useTradingStore((s) => s.addIndicator);
   const layoutMode = useTradingStore((s) => s.layoutMode);
   const maximizedPaneId = useTradingStore((s) => s.maximizedPaneId);
   const toggleMaximizePane = useTradingStore((s) => s.toggleMaximizePane);
@@ -1056,7 +1052,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       replayHoverX: store.replayPickingBar ? replayHoverXRef.current : null,
       zoomBox: zoomBoxRef.current,
       selectionBox: selectionBoxRef.current,
-      mtfCandles: mtfCandlesRef.current,
+      smtContext: smtCandlesRef.current,
+      htfContext: htfPoiCandlesRef.current,
     });
 
     ctx.restore();
@@ -1066,98 +1063,110 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const redrawOverlayRef = useRef(redrawOverlay);
   redrawOverlayRef.current = redrawOverlay;
 
-  // Multi-Timeframe Liquidity candle loader (fetches/builds compact HTF/LTF windows ONLY when mtf_liquidity is active)
-  const mtfLiquidityTfsKey = useMemo(() => {
-    if (hideIndicators) return '';
-    const active = indicators.filter((i) => i.visible && i.type === 'mtf_liquidity');
-    if (active.length === 0) return '';
-    const tfSet = new Set<Timeframe>();
-    for (const ind of active) {
-      if (ind.params.show5m === true) tfSet.add('5m');
-      if (ind.params.show15m !== false) tfSet.add('15m');
-      if (ind.params.show1H !== false) tfSet.add('1H');
-      if (ind.params.show4H !== false) tfSet.add('4H');
-      if (ind.params.show1D !== false) tfSet.add('1D');
-      if (ind.params.show1W !== false) tfSet.add('1W');
-      if (ind.params.show1M !== false) tfSet.add('1M');
-    }
-    return Array.from(tfSet).sort().join(',');
+  // SMT Divergence twin candle loader (loads ONLY when alchemist_entries is visible with requireSmt !== false)
+  const smtNeedsLoad = useMemo(() => {
+    if (hideIndicators) return false;
+    return indicators.some(
+      (i) => i.visible && i.type === 'alchemist_entries' && i.params.requireSmt !== false
+    );
   }, [indicators, hideIndicators]);
 
+  // Parent HTF MSNR candle loader (loads ONLY when alchemist_entries is visible with refineFromHtf !== false)
+  const htfParentTf = useMemo(() => {
+    if (hideIndicators) return null;
+    const needs = indicators.some(
+      (i) => i.visible && i.type === 'alchemist_entries' && i.params.refineFromHtf !== false
+    );
+    return needs ? getParentHtf(pane.timeframe) : null;
+  }, [indicators, hideIndicators, pane.timeframe]);
+
   useEffect(() => {
-    if (!mtfLiquidityTfsKey || provenance === 'none') {
-      mtfCandlesRef.current = {};
+    if (!smtNeedsLoad || provenance === 'none') {
+      smtCandlesRef.current = null;
       return;
     }
-    const targetTfs = mtfLiquidityTfsKey.split(',').filter(Boolean) as Timeframe[];
-    const shouldInvert = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
+    const twinCfg = getSmtTwinConfig(pane.symbol);
+    if (!twinCfg) {
+      smtCandlesRef.current = null;
+      requestAnimationFrame(() => redrawOverlay());
+      return;
+    }
+    const asOfParam = replayActive ? useTradingStore.getState().replayTimestamp : null;
+    const limit = 260;
 
     if (provenance !== 'real') {
-      const nextMap: Partial<Record<Timeframe, Candle[]>> = {};
-      for (const tf of targetTfs) {
-        if (tf === pane.timeframe) continue;
-        const bars =
-          provenance === 'imported'
-            ? getImportedChartCandles(
-                pane.symbol,
-                tf,
-                replayActive ? replayTimestamp : null,
-                customDataset,
-                80
-              )
-            : [];
-        nextMap[tf] = shouldInvert ? invertCandles(bars) : bars;
-      }
-      mtfCandlesRef.current = nextMap;
+      const bars =
+        provenance === 'imported'
+          ? getImportedChartCandles(twinCfg.twin, pane.timeframe, asOfParam, customDataset, limit)
+          : [];
+      smtCandlesRef.current =
+        bars.length > 0
+          ? { twinSymbol: twinCfg.twin, inverse: twinCfg.inverse, candles: bars }
+          : null;
       requestAnimationFrame(() => redrawOverlay());
       return;
     }
 
     const ac = new AbortController();
-    const storeNow = useTradingStore.getState();
-    const asOfParam = replayActive ? storeNow.replayTimestamp : null;
-    mtfStepSeqRef.current = storeNow.replayStepEvent?.seq ?? 0;
+    void (async () => {
+      try {
+        const res = await fetchChartCandlesWindow({
+          symbol: twinCfg.twin,
+          tf: pane.timeframe,
+          asOf: asOfParam,
+          limit,
+          signal: ac.signal,
+        });
+        if (ac.signal.aborted) return;
+        if (res.candles.length >= 10) {
+          smtCandlesRef.current = {
+            twinSymbol: twinCfg.twin,
+            inverse: twinCfg.inverse,
+            candles: res.candles,
+          };
+          requestAnimationFrame(() => redrawOverlay());
+          return;
+        }
+      } catch {
+        if (ac.signal.aborted) return;
+      }
 
-    // Reset cache when switching symbol or jumping replay
-    mtfCandlesRef.current = {};
-
-    const fetchTfs = targetTfs.filter((tf) => tf !== pane.timeframe);
-    void Promise.all(
-      fetchTfs.map(async (tf) => {
+      if (twinCfg.fallbackTwin) {
         try {
-          const res = await fetchChartCandlesWindow({
-            symbol: pane.symbol,
-            tf,
+          const fbRes = await fetchChartCandlesWindow({
+            symbol: twinCfg.fallbackTwin,
+            tf: pane.timeframe,
             asOf: asOfParam,
-            limit: 60,
+            limit,
             signal: ac.signal,
           });
-          return { tf, candles: res.candles };
+          if (ac.signal.aborted) return;
+          if (fbRes.candles.length >= 10) {
+            smtCandlesRef.current = {
+              twinSymbol: twinCfg.fallbackTwin,
+              inverse: Boolean(twinCfg.fallbackInverse),
+              candles: fbRes.candles,
+            };
+            requestAnimationFrame(() => redrawOverlay());
+            return;
+          }
         } catch {
-          return { tf, candles: [] as Candle[] };
-        }
-      })
-    ).then((results) => {
-      if (ac.signal.aborted) return;
-      const nextMap: Partial<Record<Timeframe, Candle[]>> = {};
-      for (const { tf, candles } of results) {
-        if (candles.length > 0) {
-          nextMap[tf] = shouldInvert ? invertCandles(candles) : candles;
+          if (ac.signal.aborted) return;
         }
       }
-      mtfCandlesRef.current = nextMap;
+
+      smtCandlesRef.current = null;
       requestAnimationFrame(() => redrawOverlay());
-    });
+    })();
 
     return () => {
       ac.abort();
     };
   }, [
-    mtfLiquidityTfsKey,
+    smtNeedsLoad,
     provenance,
     pane.symbol,
     pane.timeframe,
-    pane.invertJpyUsd,
     replayActive,
     replayJumpSeq,
     provenance !== 'real' ? replayTimestamp : null,
@@ -1166,45 +1175,64 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     redrawOverlay,
   ]);
 
-  // Incrementally keep MTF Liquidity candles synced during Bar Replay Play / Step Forward & Backward (zero fetches)
   useEffect(() => {
-    if (!mtfLiquidityTfsKey || !replayActive || provenance !== 'real' || !replayStepEvent) return;
-    if (replayStepEvent.seq <= mtfStepSeqRef.current) return;
-    if (replayStepEvent.symbol !== pane.symbol) return;
-    if (replayStepEvent.direction !== 'backward' && replayStepEvent.bars.length === 0) return;
-
-    mtfStepSeqRef.current = replayStepEvent.seq;
+    if (!htfParentTf || provenance === 'none') {
+      htfPoiCandlesRef.current = null;
+      return;
+    }
     const shouldInvert = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
-    const stepBars = shouldInvert ? invertCandles(replayStepEvent.bars) : replayStepEvent.bars;
-    const updated: Partial<Record<Timeframe, Candle[]>> = { ...mtfCandlesRef.current };
-    let changed = false;
-    for (const [tfKey, bars] of Object.entries(updated) as Array<[Timeframe, Candle[] | undefined]>) {
-      if (!bars || bars.length === 0) continue;
-      if (replayStepEvent.direction === 'backward') {
-        let endIdx = bars.length;
-        while (endIdx > 0 && bars[endIdx - 1].time > replayStepEvent.asOf) {
-          endIdx -= 1;
-        }
-        if (endIdx < bars.length) {
-          updated[tfKey] = bars.slice(0, endIdx);
-          changed = true;
-        }
-      } else {
-        updated[tfKey] = mergeExecBarsIntoChartCandles(bars, stepBars, tfKey, pane.symbol);
-        changed = true;
-      }
-    }
-    if (changed) {
-      mtfCandlesRef.current = updated;
+    const asOfParam = replayActive ? useTradingStore.getState().replayTimestamp : null;
+
+    if (provenance !== 'real') {
+      const bars =
+        provenance === 'imported'
+          ? getImportedChartCandles(pane.symbol, htfParentTf, asOfParam, customDataset, 120)
+          : [];
+      htfPoiCandlesRef.current =
+        bars.length > 0
+          ? { timeframe: htfParentTf, candles: shouldInvert ? invertCandles(bars) : bars }
+          : null;
       requestAnimationFrame(() => redrawOverlay());
+      return;
     }
+
+    const ac = new AbortController();
+    void fetchChartCandlesWindow({
+      symbol: pane.symbol,
+      tf: htfParentTf,
+      asOf: asOfParam,
+      limit: 120,
+      signal: ac.signal,
+    })
+      .then((res) => {
+        if (ac.signal.aborted) return;
+        htfPoiCandlesRef.current =
+          res.candles.length >= 10
+            ? {
+                timeframe: htfParentTf,
+                candles: shouldInvert ? invertCandles(res.candles) : res.candles,
+              }
+            : null;
+        requestAnimationFrame(() => redrawOverlay());
+      })
+      .catch(() => {
+        if (ac.signal.aborted) return;
+        htfPoiCandlesRef.current = null;
+      });
+
+    return () => {
+      ac.abort();
+    };
   }, [
-    mtfLiquidityTfsKey,
-    replayActive,
+    htfParentTf,
     provenance,
-    replayStepEvent,
     pane.symbol,
     pane.invertJpyUsd,
+    replayActive,
+    replayJumpSeq,
+    provenance !== 'real' ? replayTimestamp : null,
+    symbolSyncedAt,
+    customDataset,
     redrawOverlay,
   ]);
 
@@ -3259,54 +3287,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     startLiveOverlaySync,
   ]);
 
-  // 9. Render Technical Indicators across Pane 0 (overlays) and Sub-Panes (oscillators & volume)
-  // Reuses existing series instances in-place and updates ONLY tail point(s) during Replay (zero flicker & layout thrash!)
+  // 9. Overlay Indicators (Alchemist ISC 1.0) render on the 60 FPS synced canvas layer;
+  // clear any legacy Lightweight Charts indicator series if present and schedule redraw.
   useEffect(() => {
     const chart = chartApiRef.current;
     if (!chart) return;
 
-    const marketDecimals =
-      pane.symbol === 'USDJPY' && pane.invertJpyUsd ? 6 : INSTRUMENTS[pane.symbol].decimals;
-    const marketPriceFormat = {
-      type: 'price' as const,
-      precision: marketDecimals,
-      minMove: Math.pow(10, -marketDecimals),
-    };
-
-    const visibleKey =
-      hideIndicators || displayCandles.length < 3
-        ? 'none'
-        : `${pane.symbol}:${pane.invertJpyUsd ? 1 : 0}|` +
-          indicators
-            .filter((i) => i.visible)
-            .map((i) => `${i.id}:${i.type}:${JSON.stringify(i.colors)}`)
-            .join('|');
-    const paramsKey =
-      visibleKey === 'none'
-        ? 'none'
-        : indicators
-            .filter((i) => i.visible)
-            .map((i) => `${i.id}:${JSON.stringify(i.params)}`)
-            .join('|');
-
-    const canReuseSeries =
-      visibleKey !== 'none' &&
-      visibleKey === indicatorStructKeyRef.current &&
-      indicatorSeriesRef.current.length > 0;
-
-    const prevIndMeta = lastIndMetaRef.current;
-    const firstT = displayCandles[0]?.time ?? 0;
-    const lastT = displayCandles[displayCandles.length - 1]?.time ?? 0;
-    const canIncrementalInd =
-      canReuseSeries &&
-      prevIndMeta.paramsKey === paramsKey &&
-      prevIndMeta.len > 0 &&
-      displayCandles.length >= prevIndMeta.len &&
-      displayCandles.length <= prevIndMeta.len + 6 &&
-      firstT === prevIndMeta.firstTime &&
-      lastT >= prevIndMeta.lastTime;
-
-    if (!canReuseSeries) {
+    if (indicatorSeriesRef.current.length > 0) {
       for (const s of indicatorSeriesRef.current) {
         try {
           chart.removeSeries(s);
@@ -3315,279 +3302,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         }
       }
       indicatorSeriesRef.current = [];
-      indicatorStructKeyRef.current = visibleKey;
-    }
-
-    if (visibleKey === 'none') {
-      lastIndMetaRef.current = { len: 0, firstTime: 0, lastTime: 0, paramsKey: 'none' };
-      return;
-    }
-
-    const closes = displayCandles.map((c) => c.close);
-    let nextSubPaneIndex = 1;
-    let slot = 0;
-
-    const updateTailOrSet = (
-      existing: ISeriesApi<SeriesType, Time>,
-      formatted: Array<LineData<Time> | WhitespaceData<Time>>,
-      isHist = false
-    ) => {
-      if (canIncrementalInd && formatted.length > 0) {
-        const minTailTime = prevIndMeta.lastTime;
-        let tailIdx = formatted.length - 1;
-        while (tailIdx > 0 && Number(formatted[tailIdx - 1].time) >= minTailTime) {
-          tailIdx -= 1;
-        }
-        // Cap fallback so unusual gaps still sync cleanly
-        if (formatted.length - tailIdx <= 8) {
-          for (let i = tailIdx; i < formatted.length; i++) {
-            const pt = formatted[i];
-            if (!isHist || ('value' in pt && Number.isFinite(pt.value))) {
-              existing.update(pt);
-            }
-          }
-          return;
-        }
-      }
-      existing.setData(formatted);
-    };
-
-    const addLine = (
-      data: Array<{ time: number; value?: number; color?: string }>,
-      color: string,
-      paneIndex: number,
-      lineWidth: 1 | 2 | 3 | 4 = 1,
-      lineStyle: LineStyle = LineStyle.Solid,
-      useMarketPrecision = paneIndex === 0
-    ) => {
-      const formatted: Array<LineData<Time> | WhitespaceData<Time>> = data.map((d) =>
-        d.value != null && Number.isFinite(d.value)
-          ? {
-              time: d.time as Time,
-              value: d.value,
-              ...(d.color ? { color: d.color } : {}),
-            }
-          : { time: d.time as Time }
-      );
-      if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-        updateTailOrSet(indicatorSeriesRef.current[slot++], formatted, false);
-        return;
-      }
-      const s = chart.addSeries(
-        LineSeries,
-        {
-          color,
-          lineWidth,
-          lineStyle,
-          priceLineVisible: false,
-          lastValueVisible: paneIndex > 0,
-          ...(useMarketPrecision ? { priceFormat: marketPriceFormat } : {}),
-        },
-        paneIndex
-      );
-      s.setData(formatted);
-      indicatorSeriesRef.current.push(s);
-      slot++;
-    };
-
-    const addHist = (
-      data: Array<{ time: number; value: number; color?: string }>,
-      paneIndex: number,
-      useMarketPrecision = false
-    ) => {
-      const formatted: Array<LineData<Time> | WhitespaceData<Time>> = data.map((d) =>
-        Number.isFinite(d.value)
-          ? { time: d.time as Time, value: d.value, ...(d.color ? { color: d.color } : {}) }
-          : { time: d.time as Time }
-      );
-      if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-        updateTailOrSet(indicatorSeriesRef.current[slot++], formatted, true);
-        return;
-      }
-      const s = chart.addSeries(
-        HistogramSeries,
-        {
-          priceLineVisible: false,
-          lastValueVisible: false,
-          ...(useMarketPrecision ? { priceFormat: marketPriceFormat } : {}),
-        },
-        paneIndex
-      );
-      s.setData(formatted);
-      indicatorSeriesRef.current.push(s);
-      slot++;
-    };
-
-    for (const ind of indicators) {
-      if (!ind.visible) continue;
-      if (
-        ind.type === 'sessions' ||
-        ind.type === 'market_structure' ||
-        ind.type === 'smc_zones' ||
-        ind.type === 'crt_ranges' ||
-        ind.type === 'wick_strategy' ||
-        ind.type === 'w_strategy' ||
-        ind.type === 'mtf_liquidity' ||
-        ind.type === 'liquidity_absorption'
-      ) {
-        continue; // Rendered on synced 60 FPS Canvas overlay
-      }
-
-      if (ind.type === 'ema') {
-        const len = Math.max(2, Number(ind.params.length) || 20);
-        const vals = calcEMA(closes, len);
-        const pts = vals
-          .map((v, idx) => (v != null ? { time: displayCandles[idx].time, value: v } : null))
-          .filter((x): x is { time: number; value: number } => x != null);
-        addLine(pts, ind.colors.line || '#2962FF', 0, 2);
-      } else if (ind.type === 'sma') {
-        const len = Math.max(2, Number(ind.params.length) || 50);
-        const vals = calcSMA(closes, len);
-        const pts = vals
-          .map((v, idx) => (v != null ? { time: displayCandles[idx].time, value: v } : null))
-          .filter((x): x is { time: number; value: number } => x != null);
-        addLine(pts, ind.colors.line || '#FF9800', 0, 2);
-      } else if (ind.type === 'bb') {
-        const { basis, upper, lower } = calcBollingerBands(
-          displayCandles,
-          Number(ind.params.length) || 20,
-          Number(ind.params.mult) || 2
-        );
-        addLine(basis, ind.colors.basis || '#2962FF', 0, 1);
-        addLine(upper, ind.colors.upper || '#089981', 0, 1);
-        addLine(lower, ind.colors.lower || '#F23645', 0, 1);
-      } else if (ind.type === 'supertrend') {
-        const pts = calcSupertrend(
-          displayCandles,
-          Number(ind.params.period) || 10,
-          Number(ind.params.multiplier) || 3,
-          ind.colors.up || '#089981',
-          ind.colors.down || '#F23645'
-        );
-        addLine(pts, ind.colors.up || '#089981', 0, 2);
-      } else if (ind.type === 'volume') {
-        // Authentic TradingView bottom-overlay Volume inside Pane 0 (preserves 100% candlestick height!)
-        if (canIncrementalInd && slot < indicatorSeriesRef.current.length) {
-          const existingVol = indicatorSeriesRef.current[slot++];
-          const startIdx = Math.max(0, prevIndMeta.len - 1);
-          for (let i = startIdx; i < displayCandles.length; i++) {
-            const c = displayCandles[i];
-            existingVol.update({
-              time: c.time as Time,
-              value: Number.isFinite(c.volume) ? c.volume : 0,
-              color:
-                c.close >= c.open
-                  ? 'rgba(38, 166, 154, 0.32)'
-                  : 'rgba(239, 83, 80, 0.32)',
-            });
-          }
-        } else {
-          const volData = displayCandles.map((c) => ({
-            time: c.time as Time,
-            value: Number.isFinite(c.volume) ? c.volume : 0,
-            color:
-              c.close >= c.open
-                ? 'rgba(38, 166, 154, 0.32)'
-                : 'rgba(239, 83, 80, 0.32)',
-          }));
-          if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-            indicatorSeriesRef.current[slot++].setData(volData);
-          } else {
-            const volHist = chart.addSeries(
-              HistogramSeries,
-              {
-                priceScaleId: 'volume',
-                priceFormat: { type: 'volume' },
-                priceLineVisible: false,
-                lastValueVisible: false,
-              },
-              0
-            );
-            volHist.priceScale().applyOptions({
-              scaleMargins: { top: 0.82, bottom: 0 },
-            });
-            volHist.setData(volData);
-            indicatorSeriesRef.current.push(volHist);
-            slot++;
-          }
-        }
-
-        const volMa = calcSMA(
-          displayCandles.map((c) => c.volume),
-          Number(ind.params.maLength) || 20
-        );
-        const maPts = volMa
-          .map((v, i) => (v != null && Number.isFinite(v) ? { time: displayCandles[i].time as Time, value: v } : null))
-          .filter((x): x is { time: Time; value: number } => x != null);
-        if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-          updateTailOrSet(indicatorSeriesRef.current[slot++], maPts, false);
-        } else {
-          const volMaSeries = chart.addSeries(
-            LineSeries,
-            {
-              priceScaleId: 'volume',
-              color: 'rgba(251, 192, 45, 0.55)',
-              lineWidth: 1,
-              priceLineVisible: false,
-              lastValueVisible: false,
-            },
-            0
-          );
-          volMaSeries.setData(maPts);
-          indicatorSeriesRef.current.push(volMaSeries);
-          slot++;
-        }
-      } else if (ind.type === 'macd') {
-        const pIdx = nextSubPaneIndex++;
-        const { macd, signal, histogram } = calcMACD(
-          displayCandles,
-          Number(ind.params.fast) || 12,
-          Number(ind.params.slow) || 26,
-          Number(ind.params.signal) || 9,
-          ind.colors.histUp || '#089981',
-          ind.colors.histDown || '#F23645'
-        );
-        addHist(histogram, pIdx, true);
-        addLine(macd, ind.colors.macd || '#2962FF', pIdx, 2, LineStyle.Solid, true);
-        addLine(signal, ind.colors.signal || '#FF9800', pIdx, 1, LineStyle.Solid, true);
-      } else if (ind.type === 'atr') {
-        const pIdx = nextSubPaneIndex++;
-        const atrArr = calcATR(displayCandles, Number(ind.params.length) || 14);
-        const pts = atrArr
-          .map((v, i) => (v != null ? { time: displayCandles[i].time, value: v } : null))
-          .filter((x): x is { time: number; value: number } => x != null);
-        addLine(pts, ind.colors.line || '#F23645', pIdx, 2, LineStyle.Solid, true);
-      } else if (ind.type === 'adx') {
-        const pIdx = nextSubPaneIndex++;
-        const { adx, diPlus, diMinus } = calcADX(displayCandles, Number(ind.params.length) || 14);
-        addLine(adx, ind.colors.adx || '#FBC02D', pIdx, 2);
-        addLine(diPlus, ind.colors.diPlus || '#089981', pIdx, 1);
-        addLine(diMinus, ind.colors.diMinus || '#F23645', pIdx, 1);
-      }
-    }
-
-    lastIndMetaRef.current = {
-      len: displayCandles.length,
-      firstTime: firstT,
-      lastTime: lastT,
-      paramsKey,
-    };
-
-    // Only set pane stretch factors when series structure changed (avoids layout thrash on every replay tick!)
-    if (!canReuseSeries) {
-      const chartPanes = chart.panes();
-      if (chartPanes.length > 1) {
-        chartPanes[0].setStretchFactor(3.4);
-        for (let i = 1; i < chartPanes.length; i++) {
-          chartPanes[i].setStretchFactor(1.0);
-        }
-      }
+      indicatorStructKeyRef.current = 'canvas_only';
+      lastIndMetaRef.current = { len: 0, firstTime: 0, lastTime: 0, paramsKey: 'canvas_only' };
       requestAnimationFrame(() => syncPaneLayoutRef.current());
-      startLiveOverlaySync(350);
     }
 
     scheduleOverlayRedrawRef.current();
-  }, [pane.symbol, pane.invertJpyUsd, indicators, hideIndicators, displayCandles, startLiveOverlaySync]);
+  }, [pane.symbol, pane.invertJpyUsd, indicators, hideIndicators, displayCandles]);
 
   // 9b. Render Strategy Backtest Overlays (Donchian channels, 200 SMA, active Trailing Stop) using Lightweight Charts v5
   useEffect(() => {
@@ -5103,9 +4824,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     return getSessionStatus(ts);
   }, [replayActive, replayTimestamp, sessionMinuteTick]);
 
-  const sessionsInd = indicators.find((i) => i.type === 'sessions');
-  const sessionsOverlayActive = Boolean(sessionsInd?.visible);
-
   const quickLots = quickOrderLotsBySymbol[pane.symbol] ?? 0.1;
   const activeSizeMode = orderPanelPrefs.sizeMode ?? (quickOrderMode === 'risk' ? 'risk_pct' : 'lots');
   const syncedSizeShortLabel =
@@ -6539,7 +6257,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         activeRangePreset={activeRangePreset}
         timezone={chartSettings.timezone}
         sessionStatus={isBlindMasked ? undefined : sessionStatus}
-        sessionsOverlayActive={sessionsOverlayActive}
         priceScaleMode={pane.priceScaleMode}
         autoScale={pane.autoScale}
         showMaximizeBtn={layoutMode !== '1'}
@@ -6550,10 +6267,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           openGoToDate();
         }}
         onOpenSettings={() => setActiveModal('settings')}
-        onToggleSessions={() => {
-          if (sessionsInd) toggleIndicatorVisibility(sessionsInd.id);
-          else addIndicator('sessions');
-        }}
         onTogglePercent={() =>
           setPanePriceScaleMode(pane.id, pane.priceScaleMode === 'percentage' ? 'normal' : 'percentage')
         }

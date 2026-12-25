@@ -339,40 +339,31 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search top indicators (Wick Fill, Supertrend, ADX, CRT, SMC, Liquidity...)"
+                placeholder="Search indicators (MSNR Key Levels, Alchemist Entries...)"
                 className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-[14px] sm:text-xs text-[#DBDBDB] placeholder:text-[#787B86] focus:outline-none focus:border-[#2962FF]"
               />
             </div>
 
-            {/* One-Click High-Win-Rate Stack (>=50% verified real-data avg) */}
+            {/* Alchemist ISC 1.0 Quick Stack */}
             {(() => {
-              const topTypes = [
-                'wick_strategy',
-                'w_strategy',
-                'supertrend',
-                'adx',
-                'crt_ranges',
-                'smc_zones',
-                'mtf_liquidity',
-                'liquidity_absorption',
-              ] as const;
-              const allActive = topTypes.every((t) => indicators.some((i) => i.type === t));
+              const stackTypes = ['msnr_key_levels', 'alchemist_entries'] as const;
+              const allActive = stackTypes.every((t) => indicators.some((i) => i.type === t));
               return (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[#787B86]">
-                      Verified ≥50% Top Stack
+                      Alchemist ISC 1.0 Stack
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         if (allActive) {
-                          for (const t of topTypes) {
+                          for (const t of stackTypes) {
                             const found = indicators.find((i) => i.type === t);
                             if (found) removeIndicator(found.id);
                           }
                         } else {
-                          for (const t of topTypes) {
+                          for (const t of stackTypes) {
                             if (!indicators.some((i) => i.type === t)) addIndicator(t);
                           }
                         }
@@ -383,28 +374,22 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           : 'bg-[#089981]/15 hover:bg-[#089981]/25 border-[#089981]/50 text-[#089981]'
                       }`}
                     >
-                      {allActive ? 'Clear Stack' : '+ Load Top 8'}
+                      {allActive ? 'Clear Both' : '+ Load Both'}
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
-                        { type: 'wick_strategy', label: 'Wick Fill 56.8%' },
-                        { type: 'w_strategy', label: 'W Strat PRO 63.6%' },
-                        { type: 'supertrend', label: 'Supertrend 56.6%' },
-                        { type: 'adx', label: 'ADX 55.0%' },
-                        { type: 'crt_ranges', label: 'CRT 54.4%' },
-                        { type: 'smc_zones', label: 'SMC OB/FVG 50.8%' },
-                        { type: 'mtf_liquidity', label: 'MTF Liq 50.0%' },
-                        { type: 'liquidity_absorption', label: 'Absorb 50.0%' },
+                        { type: 'msnr_key_levels', label: '1. MSNR Key Levels' },
+                        { type: 'alchemist_entries', label: '2. Alchemist Entries (Strict)' },
                       ] as const
-                    ).map((pa) => {
-                      const existing = indicators.find((i) => i.type === pa.type);
+                    ).map((item) => {
+                      const existing = indicators.find((i) => i.type === item.type);
                       return (
                         <button
-                          key={pa.type}
+                          key={item.type}
                           type="button"
-                          onClick={() => (existing ? removeIndicator(existing.id) : addIndicator(pa.type))}
+                          onClick={() => (existing ? removeIndicator(existing.id) : addIndicator(item.type))}
                           className={`px-2 py-1.5 sm:py-1 rounded text-[11px] font-mono font-medium border transition-colors ${
                             existing
                               ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
@@ -412,7 +397,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           }`}
                         >
                           {existing ? '✓ ' : '+ '}
-                          {pa.label}
+                          {item.label}
                         </button>
                       );
                     })}
@@ -433,32 +418,12 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <div className="min-w-0 pr-2">
                   <div className="flex items-center flex-wrap gap-1.5 text-xs font-semibold text-[#DBDBDB]">
                     <span>{item.name}</span>
-                    {item.winRatePct != null ? (
-                      <span
-                        title={
-                          item.type === 'w_strategy'
-                            ? 'W Strategy PRO: 63.6% WR (H1 62% / H2 67%), PF 2.56, +0.57R avg (KZ + EMA50 + 50% @ 1.5R/BE)'
-                            : `Causal real-data benchmark: ${item.winRatePct.toFixed(1)}% win rate (${item.avgR != null ? (item.avgR >= 0 ? `+${item.avgR.toFixed(2)}R` : `${item.avgR.toFixed(2)}R`) : '0R'} avg)`
-                        }
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold tabular-nums ${
-                          item.winRatePct >= 54
-                            ? 'bg-[#089981]/20 text-[#26A69A] border border-[#089981]/40'
-                            : 'bg-[#2962FF]/15 text-[#669DF6] border border-[#2962FF]/35'
-                        }`}
-                      >
-                        {item.type === 'w_strategy'
-                          ? `${item.winRatePct.toFixed(1)}% avg (PF 2.56)`
-                          : `${item.winRatePct.toFixed(1)}% avg`}
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#2E2E2E] text-[#9598A1]">
-                        Utility
-                      </span>
-                    )}
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#2962FF]/15 text-[#669DF6] border border-[#2962FF]/35">
+                      ISC 1.0 · Overlay
+                    </span>
                   </div>
                   <div className="text-[11px] text-[#787B86] mt-0.5">
-                    {item.category} · {item.pane === 'overlay' ? 'Chart Overlay' : 'Sub-Pane'} ·{' '}
-                    {item.description}
+                    {item.category} · {item.description}
                   </div>
                 </div>
                 <button
@@ -477,7 +442,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-3 pb-[env(safe-area-inset-bottom)]">
           {indicators.length === 0 ? (
             <div className="text-center text-xs text-[#787B86] py-8">
-              No indicators active. Switch to Library to add overlays or sub-pane oscillators.
+              No indicators active. Switch to Library to add MSNR Key Levels or Alchemist Entry Points.
             </div>
           ) : (
             indicators.map((ind) => (
@@ -524,38 +489,12 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           }
                           className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-1 sm:py-0.5 text-[#DBDBDB]"
                         >
-                          {key === 'mode' && ind.type === 'wick_strategy' ? (
-                            <>
-                              <option value="fill">fill (56.8% avg)</option>
-                              <option value="rejection">rejection</option>
-                            </>
-                          ) : key === 'entryMode' && ind.type === 'w_strategy' ? (
-                            <>
-                              <option value="ob">ob (63.6% PRO, PF 2.56)</option>
-                              <option value="edge">edge</option>
-                              <option value="mid">mid</option>
-                            </>
-                          ) : (
-                            <>
-                              <option value="standard">standard</option>
-                              <option value="fibonacci">fibonacci</option>
-                            </>
-                          )}
+                          <option value={val}>{val}</option>
                         </select>
                       ) : (
                         <input
                           type="number"
-                          step={
-                            key.toLowerCase().includes('ratio') ||
-                            key.toLowerCase().includes('atr') ||
-                            key.toLowerCase().includes('volmult')
-                              ? 0.05
-                              : key.toLowerCase().includes('mult')
-                              ? 0.5
-                              : val < 1
-                              ? 0.01
-                              : 1
-                          }
+                          step={key === 'minRR' ? 0.5 : 1}
                           value={val}
                           onChange={(e) => {
                             const v = Number(e.target.value);

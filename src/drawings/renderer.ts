@@ -5,15 +5,11 @@ import {
   StrategyBacktestResult,
   Timeframe,
 } from '../data/types';
-import { calcMarketStructure } from '../indicators/calculations';
 import {
-  MTF_LIQUIDITY_TIMEFRAMES,
-  calcCRTRanges,
-  calcLiquidityAbsorption,
-  calcMTFLiquidity,
-  calcSMCZones,
-  calcWStrategyCultTraders,
-  calcWickStrategy,
+  HtfPoiContext,
+  SmtContext,
+  calcAlchemistEntries,
+  calcMsnrKeyLevels,
 } from '../indicators/priceAction';
 import { ALL_DRAWING_TOOLS } from './catalog';
 import {
@@ -31,7 +27,7 @@ import { renderForecastingDrawing } from './forecasting/renderForecasting';
 import { renderShapeDrawing } from './shapes/renderShapes';
 import { renderAnnotationDrawing } from './annotations/renderAnnotations';
 
-import { formatPrice, getTradingSession } from '../data/instruments';
+import { formatPrice } from '../data/instruments';
 
 export interface OverlayRenderParams {
   ctx: CanvasRenderingContext2D;
@@ -53,7 +49,8 @@ export interface OverlayRenderParams {
   replayHoverX: number | null;
   zoomBox: { x1: number; y1: number; x2: number; y2: number } | null;
   selectionBox?: { x1: number; y1: number; x2: number; y2: number } | null;
-  mtfCandles?: Partial<Record<Timeframe, Candle[]>>;
+  smtContext?: SmtContext | null;
+  htfContext?: HtfPoiContext | null;
 }
 
 function renderSingleDrawing(
@@ -230,86 +227,6 @@ function renderSingleDrawing(
   }
 }
 
-const sessionHoursCache = new Map<number, { lonStart: number; nyStart: number; nyEnd: number }>();
-
-function getCachedSessionHours(dayStart: number): { lonStart: number; nyStart: number; nyEnd: number } {
-  let cached = sessionHoursCache.get(dayStart);
-  if (!cached) {
-    // DST-aware session hours for this exact UTC date (Europe/London & America/New_York)
-    const isLondonDst = getTradingSession(dayStart + 7 * 3600) === 'London';
-    const isNyDst = getTradingSession(dayStart + 12 * 3600) === 'New York';
-    const lonStart = isLondonDst ? 7 : 8;
-    const nyStart = isNyDst ? 12 : 13;
-    cached = { lonStart, nyStart, nyEnd: nyStart + 8 };
-    sessionHoursCache.set(dayStart, cached);
-  }
-  return cached;
-}
-
-function renderTradingSessions(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  ind: IndicatorInstance
-) {
-  const candles = mapper.candles;
-  if (candles.length < 2) return;
-
-  const clipW = mapper.plotWidth ?? mapper.width;
-  const showAsian = ind.params.showAsian !== false;
-  const showLondon = ind.params.showLondon !== false;
-  const showNewYork = ind.params.showNewYork !== false;
-
-  const asianColor = hexToRgba(ind.colors.asian || '#AB47BC', 0.08);
-  const londonColor = hexToRgba(ind.colors.london || '#2962FF', 0.08);
-  const nyColor = hexToRgba(ind.colors.ny || '#089981', 0.08);
-
-  // Memoize distinct UTC days across candle dataset
-  const dayBuckets = memoizeCandleCalc(candles, 'session_days', () => {
-    const seen = new Set<number>();
-    for (const c of candles) {
-      seen.add(Math.floor(c.time / 86400) * 86400);
-    }
-    return Array.from(seen);
-  });
-
-  ctx.save();
-  ctx.font = '600 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
-  for (const dayStart of dayBuckets) {
-    const { lonStart, nyStart, nyEnd } = getCachedSessionHours(dayStart);
-
-    // Skip off-screen days early before processing individual sessions
-    const dayX1 = mapper.timeToX(dayStart);
-    const dayX2 = mapper.timeToX(dayStart + nyEnd * 3600);
-    if (dayX1 != null && dayX2 != null && (dayX2 < 0 || dayX1 > clipW)) continue;
-
-    const daySessions = [
-      { name: 'ASIA', startH: 0, endH: lonStart, color: asianColor, stroke: ind.colors.asian || '#AB47BC', enabled: showAsian },
-      { name: 'LDN', startH: lonStart, endH: nyStart, color: londonColor, stroke: ind.colors.london || '#2962FF', enabled: showLondon },
-      { name: 'NY', startH: nyStart, endH: nyEnd, color: nyColor, stroke: ind.colors.ny || '#089981', enabled: showNewYork },
-    ];
-
-    for (const s of daySessions) {
-      if (!s.enabled) continue;
-      const tStart = dayStart + s.startH * 3600;
-      const tEnd = dayStart + s.endH * 3600;
-      const x1 = mapper.timeToX(tStart);
-      const x2 = mapper.timeToX(tEnd);
-      if (x1 == null && x2 == null) continue;
-      const left = x1 ?? 0;
-      const right = x2 ?? clipW;
-      if (right < 0 || left > clipW || right <= left) continue;
-
-      ctx.fillStyle = s.color;
-      ctx.fillRect(left, 0, right - left, mapper.height);
-      if (right - left >= 24) {
-        ctx.fillStyle = hexToRgba(s.stroke, 0.75);
-        ctx.fillText(s.name, Math.max(4, left + 4), 14);
-      }
-    }
-  }
-  ctx.restore();
-}
-
 const overlayCalcCache = new WeakMap<Candle[], Map<string, { sig: string; value: unknown }>>();
 
 function memoizeCandleCalc<T>(candles: Candle[], key: string, compute: () => T): T {
@@ -329,56 +246,6 @@ function memoizeCandleCalc<T>(candles: Candle[], key: string, compute: () => T):
   const value = compute();
   perArray.set(key, { sig, value });
   return value;
-}
-
-function renderMarketStructure(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  ind: IndicatorInstance
-) {
-  const swingLength = Math.max(2, Number(ind.params.swingLength) || 5);
-  const { swings, breaks } = memoizeCandleCalc(mapper.candles, `ms:${swingLength}`, () =>
-    calcMarketStructure(mapper.candles, swingLength)
-  );
-  const bullColor = ind.colors.bull || '#089981';
-  const bearColor = ind.colors.bear || '#F23645';
-
-  ctx.save();
-  ctx.font = '600 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
-  ctx.textAlign = 'center';
-
-  // Swing Highs / Lows labels
-  for (const sw of swings.slice(-40)) {
-    const x = mapper.timeToX(sw.time);
-    const y = mapper.priceToY(sw.price);
-    if (x == null || y == null || x < -20 || x > mapper.width + 20) continue;
-    ctx.fillStyle = sw.isHigh ? bearColor : bullColor;
-    ctx.fillText(sw.type, x, sw.isHigh ? y - 7 : y + 12);
-  }
-
-  // BOS / CHoCH horizontal break lines
-  for (const br of breaks.slice(-25)) {
-    const x1 = mapper.timeToX(br.fromTime);
-    const x2 = mapper.timeToX(br.toTime);
-    const y = mapper.priceToY(br.price);
-    if (x1 == null || x2 == null || y == null) continue;
-    if (x2 < 0 || x1 > mapper.width) continue;
-
-    const col = br.direction === 'bull' ? bullColor : bearColor;
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 1;
-    ctx.setLineDash(br.kind === 'CHoCH' ? [3, 2] : [6, 3]);
-    ctx.beginPath();
-    ctx.moveTo(x1, y);
-    ctx.lineTo(x2, y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = col;
-    ctx.fillText(br.kind, (x1 + x2) / 2, br.direction === 'bull' ? y - 4 : y + 11);
-  }
-
-  ctx.restore();
 }
 
 interface LabelRect {
@@ -512,465 +379,99 @@ interface PAOverlayLayout {
   isCompact: boolean;
 }
 
-function renderSMCOverlay(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  ind: IndicatorInstance,
-  layout: PAOverlayLayout
-) {
-  const lookback = Math.max(30, Number(ind.params.lookback) || 80);
-  const { orderBlocks, fvgs, dealingRange } = memoizeCandleCalc(mapper.candles, `smc:${lookback}`, () =>
-    calcSMCZones(mapper.candles, lookback)
-  );
 
-  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
-  const bullCol = ind.colors.bull || '#089981';
-  const bearCol = ind.colors.bear || '#F23645';
-  const fvgBull = ind.colors.fvgBull || '#2962FF';
-  const fvgBear = ind.colors.fvgBear || '#FF9800';
-
-  const lastClose = mapper.candles[mapper.candles.length - 1]?.close ?? 0;
-  const zoneCap = isCompact || fillScale < 0.6 ? 2 : 4;
-  const visibleObs = [...orderBlocks]
-    .sort((a, b) => Math.abs(a.mid - lastClose) - Math.abs(b.mid - lastClose))
-    .slice(0, zoneCap);
-  const visibleFvgs = [...fvgs]
-    .sort((a, b) => Math.abs(a.ce - lastClose) - Math.abs(b.ce - lastClose))
-    .slice(0, zoneCap);
-
-  ctx.save();
-
-  // 1. Order Blocks
-  for (const ob of visibleObs) {
-    const x1 = mapper.timeToX(ob.startTime);
-    const yTop = mapper.priceToY(ob.top);
-    const yBot = mapper.priceToY(ob.bottom);
-    const yMid = mapper.priceToY(ob.mid);
-    if (yTop == null || yBot == null) continue;
-    const left = Math.max(0, x1 ?? 0);
-    if (left >= plotRight - 10) continue;
-    const col = ob.side === 'bull' ? bullCol : bearCol;
-    const top = Math.min(yTop, yBot);
-    const h = Math.max(3, Math.abs(yBot - yTop));
-
-    ctx.fillStyle = hexToRgba(col, 0.12 * fillScale);
-    ctx.fillRect(left, top, plotRight - left, h);
-    ctx.strokeStyle = hexToRgba(col, 0.46 * Math.max(0.75, fillScale));
-    ctx.lineWidth = 0.9;
-    ctx.strokeRect(left, top, plotRight - left, h);
-
-    if (yMid != null && h >= 10) {
-      ctx.strokeStyle = hexToRgba(col, 0.35);
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(left, yMid);
-      ctx.lineTo(plotRight, yMid);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    placer.drawInlineTag(
-      ctx,
-      ob.side === 'bull' ? 'OB+' : 'OB-',
-      col,
-      left + 4,
-      top + 10,
-      'left',
-      plotRight,
-      plotH,
-      0.26
-    );
-  }
-
-  // 2. Unmitigated FVGs (with 50% CE dotted line)
-  for (const fvg of visibleFvgs) {
-    const x1 = mapper.timeToX(fvg.startTime);
-    const yTop = mapper.priceToY(fvg.top);
-    const yBot = mapper.priceToY(fvg.bottom);
-    const yCe = mapper.priceToY(fvg.ce);
-    if (yTop == null || yBot == null) continue;
-    const left = Math.max(0, x1 ?? 0);
-    if (left >= plotRight - 10) continue;
-    const col = fvg.side === 'bull' ? fvgBull : fvgBear;
-    const top = Math.min(yTop, yBot);
-    const h = Math.max(2, Math.abs(yBot - yTop));
-
-    ctx.fillStyle = hexToRgba(col, 0.11 * fillScale);
-    ctx.fillRect(left, top, plotRight - left, h);
-
-    if (yCe != null) {
-      ctx.strokeStyle = hexToRgba(col, 0.45);
-      ctx.lineWidth = 0.85;
-      ctx.setLineDash([2, 3]);
-      ctx.beginPath();
-      ctx.moveTo(left, yCe);
-      ctx.lineTo(plotRight, yCe);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    placer.drawRightTag(ctx, fvg.side === 'bull' ? 'FVG+' : 'FVG-', col, plotRight - 2, top + 9, plotH, 0.28);
-  }
-
-  // 3. Dealing Range Equilibrium (50% Premium / Discount)
-  if (ind.params.showDealingRange !== false && dealingRange) {
-    const yEq = mapper.priceToY(dealingRange.eq);
-    if (yEq != null && yEq >= 10 && yEq <= plotH - 10) {
-      const left = Math.max(0, mapper.timeToX(dealingRange.startTime) ?? 0);
-      ctx.strokeStyle = 'rgba(209, 212, 220, 0.30)';
-      ctx.lineWidth = 0.9;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(left, yEq);
-      ctx.lineTo(plotRight, yEq);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      placer.drawRightTag(
-        ctx,
-        isCompact ? 'EQ 50%' : 'EQ 50% (PREM ↑ / DISC ↓)',
-        '#9598A1',
-        plotRight - 2,
-        yEq - 3,
-        plotH,
-        0.22
-      );
-    }
-  }
-
-  ctx.restore();
-}
-
-function renderCRTOverlay(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  ind: IndicatorInstance,
-  layout: PAOverlayLayout
-) {
-  const minRangeMult = Math.max(1.1, Number(ind.params.minRangeMult) || 1.45);
-  const ranges = memoizeCandleCalc(mapper.candles, `crt:${minRangeMult}`, () =>
-    calcCRTRanges(mapper.candles, minRangeMult)
-  );
-  if (ranges.length === 0) return;
-
-  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
-  const colRange = ind.colors.range || '#29B6F6';
-  const colBull = ind.colors.bullSweep || '#089981';
-  const colBear = ind.colors.bearSweep || '#F23645';
-
-  const visibleRanges = isCompact ? ranges.slice(-2) : ranges.slice(-4);
-
-  ctx.save();
-
-  for (const r of visibleRanges) {
-    const x1 = mapper.timeToX(r.startTime);
-    const x2 = mapper.timeToX(r.endTime);
-    const yH = mapper.priceToY(r.crh);
-    const yL = mapper.priceToY(r.crl);
-    const yM = mapper.priceToY(r.mid);
-    if (x1 == null || x2 == null || yH == null || yL == null) continue;
-    if (x2 < 0 || x1 > plotRight) continue;
-
-    const clampedX1 = Math.max(0, x1);
-    const clampedX2 = Math.min(plotRight, x2);
-    const w = Math.max(12, clampedX2 - clampedX1);
-    ctx.fillStyle = hexToRgba(colRange, 0.05 * fillScale);
-    ctx.fillRect(clampedX1, yH, w, Math.max(2, yL - yH));
-
-    ctx.strokeStyle = hexToRgba(colRange, 0.6);
-    ctx.lineWidth = 0.9;
-    ctx.setLineDash([4, 2]);
-    ctx.beginPath();
-    ctx.moveTo(clampedX1, yH);
-    ctx.lineTo(clampedX1 + w, yH);
-    ctx.moveTo(clampedX1, yL);
-    ctx.lineTo(clampedX1 + w, yL);
-    ctx.stroke();
-
-    if (yM != null) {
-      ctx.strokeStyle = hexToRgba(colRange, 0.32);
-      ctx.setLineDash([2, 3]);
-      ctx.beginPath();
-      ctx.moveTo(clampedX1, yM);
-      ctx.lineTo(clampedX1 + w, yM);
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-
-    placer.drawInlineTag(ctx, 'CRH', colRange, clampedX1 + 3, yH - 3, 'left', plotRight, plotH, 0.22);
-    placer.drawInlineTag(ctx, 'CRL', colRange, clampedX1 + 3, yL + 10, 'left', plotRight, plotH, 0.22);
-
-    if (r.sweepTime != null && r.sweepSide) {
-      const sx = mapper.timeToX(r.sweepTime);
-      if (sx != null && sx >= 4 && sx <= plotRight) {
-        const isBull = r.sweepSide === 'bull';
-        placer.drawInlineTag(
-          ctx,
-          isCompact ? (isBull ? '▲ CRT' : '▼ CRT') : isBull ? '▲ CRT SWEEP' : '▼ CRT SWEEP',
-          isBull ? colBull : colBear,
-          sx,
-          isBull ? yL + 18 : yH - 12,
-          'center',
-          plotRight,
-          plotH,
-          0.3
-        );
-      }
-    }
-  }
-
-  ctx.restore();
-}
-
-function renderWickStrategyOverlay(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  ind: IndicatorInstance,
-  layout: PAOverlayLayout
-) {
-  const minWickRatio = Math.min(0.85, Math.max(0.25, Number(ind.params.minWickRatio) || 0.45));
-  const minWickAtr = Math.min(4, Math.max(0.3, Number(ind.params.minWickAtr) || 0.85));
-  const lookback = Math.max(25, Number(ind.params.lookback) || 100);
-  const showMidline = ind.params.showMidline !== false;
-  const showSignals = ind.params.showSignals !== false;
-  const showMitigated = Boolean(ind.params.showMitigated);
-  const mode: 'fill' | 'rejection' = ind.params.mode === 'rejection' ? 'rejection' : 'fill';
-
-  const { zones, signals } = memoizeCandleCalc(
-    mapper.candles,
-    `wick:${minWickRatio}:${minWickAtr}:${lookback}:${showMitigated}`,
-    () =>
-      calcWickStrategy(mapper.candles, {
-        minWickRatio,
-        minWickAtr,
-        lookback,
-        showMitigated,
-      })
-  );
-
-  if (zones.length === 0 && signals.length === 0) return;
-
-  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
-  const bullCol = ind.colors.bull || '#089981';
-  const bearCol = ind.colors.bear || '#F23645';
-  const ceCol = ind.colors.ce || '#FBC02D';
-
-  const lastClose = mapper.candles[mapper.candles.length - 1]?.close ?? 0;
-  const zoneCap = isCompact || fillScale < 0.6 ? 4 : 7;
-  const visibleZones = [...zones]
-    .sort((a, b) => Math.abs(a.ce - lastClose) - Math.abs(b.ce - lastClose))
-    .slice(0, zoneCap);
-
-  ctx.save();
-
-  // 1. Wick Zones & 50% CE Equilibrium entry lines
-  for (const z of visibleZones) {
-    const x1 = mapper.timeToX(z.time);
-    const x2Raw = z.mitigated ? mapper.timeToX(z.endTime) : plotRight;
-    const yTop = mapper.priceToY(z.top);
-    const yBot = mapper.priceToY(z.bottom);
-    const yCe = mapper.priceToY(z.ce);
-    if (yTop == null || yBot == null) continue;
-    const left = Math.max(0, x1 ?? 0);
-    const right = Math.min(plotRight, x2Raw ?? plotRight);
-    if (right <= left + 2 || left >= plotRight - 6) continue;
-
-    const col = z.side === 'bull' ? bullCol : bearCol;
-    const top = Math.min(yTop, yBot);
-    const h = Math.max(3, Math.abs(yBot - yTop));
-    const alphaBase = z.mitigated ? 0.06 : 0.14;
-
-    ctx.fillStyle = hexToRgba(col, alphaBase * fillScale);
-    ctx.fillRect(left, top, right - left, h);
-
-    ctx.strokeStyle = hexToRgba(col, z.mitigated ? 0.28 : 0.55);
-    ctx.lineWidth = 0.9;
-    ctx.strokeRect(left, top, right - left, h);
-
-    // Highlight origin wick spine on the left edge
-    if (x1 != null && x1 >= 0 && x1 <= plotRight) {
-      ctx.strokeStyle = hexToRgba(col, 0.9);
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(x1, top);
-      ctx.lineTo(x1, top + h);
-      ctx.stroke();
-    }
-
-    // 50% Wick CE entry line
-    if (showMidline && yCe != null && yCe >= 8 && yCe <= plotH - 8) {
-      ctx.strokeStyle = hexToRgba(ceCol, z.mitigated ? 0.35 : 0.78);
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(left, yCe);
-      ctx.lineTo(right, yCe);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    const pct = Math.round(z.wickRatio * 100);
-    const tag = isCompact
-      ? z.side === 'bull'
-        ? 'WICK+'
-        : 'WICK-'
-      : `${z.side === 'bull' ? 'WICK+' : 'WICK-'} 50% (${pct}%)${z.ceTouched && !z.mitigated ? ' ✓' : ''}`;
-    if (!z.mitigated) {
-      placer.drawRightTag(ctx, tag, col, plotRight - 2, (yCe ?? top + h / 2) - 3, plotH, 0.32);
-    }
-  }
-
-  // 2. Wick Signals — defaults to proven Fill mode (56.8% avg): targets the wick 50% CE / extreme!
-  if (showSignals) {
-    const recentSignals = isCompact ? signals.slice(-6) : signals.slice(-12);
-    for (const sig of recentSignals) {
-      const sx = mapper.timeToX(sig.time);
-      const isFill = mode === 'fill';
-      // In Fill mode, a long lower wick (bull zone) leaves liquidity BELOW -> arrow points DOWN toward CE/extreme.
-      const signalPointsUp = isFill ? sig.side === 'bear' : sig.side === 'bull';
-      const anchorPrice = isFill
-        ? sig.side === 'bull'
-          ? sig.top
-          : sig.bottom
-        : sig.side === 'bull'
-        ? sig.bottom
-        : sig.top;
-      const sy = mapper.priceToY(anchorPrice);
-      if (sx == null || sy == null || sx < 4 || sx > plotRight - 4 || sy < 6 || sy > plotH - 6) {
-        continue;
-      }
-      const col = signalPointsUp ? bullCol : bearCol;
-      const tipY = signalPointsUp ? sy - 4 : sy + 4;
-      const baseY = signalPointsUp ? sy - 11 : sy + 11;
-
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.moveTo(sx, tipY);
-      ctx.lineTo(sx - 4.5, baseY);
-      ctx.lineTo(sx + 4.5, baseY);
-      ctx.closePath();
-      ctx.fill();
-
-      const lbl = isFill
-        ? signalPointsUp
-          ? isCompact
-            ? 'FILL ↑'
-            : 'WICK FILL ↑'
-          : isCompact
-          ? 'FILL ↓'
-          : 'WICK FILL ↓'
-        : sig.sweptPrior
-        ? isCompact
-          ? 'WICK'
-          : 'WICK SWEEP'
-        : 'WICK';
-      placer.drawInlineTag(
-        ctx,
-        lbl,
-        col,
-        sx,
-        signalPointsUp ? baseY - 4 : baseY + 10,
-        'center',
-        plotRight,
-        plotH,
-        0.28
-      );
-    }
-  }
-
-  ctx.restore();
-}
-
-function renderMTFLiquidityOverlay(
+function renderMsnrKeyLevelsOverlay(
   ctx: CanvasRenderingContext2D,
   mapper: CanvasMapper,
   ind: IndicatorInstance,
   timeframe: Timeframe,
-  mtfCandles: Partial<Record<Timeframe, Candle[]>> | undefined,
   layout: PAOverlayLayout
 ) {
-  const enabledTimeframes: Timeframe[] = [];
-  if (ind.params.show5m === true) enabledTimeframes.push('5m');
-  if (ind.params.show15m !== false) enabledTimeframes.push('15m');
-  if (ind.params.show1H !== false) enabledTimeframes.push('1H');
-  if (ind.params.show4H !== false) enabledTimeframes.push('4H');
-  if (ind.params.show1D !== false) enabledTimeframes.push('1D');
-  if (ind.params.show1W !== false) enabledTimeframes.push('1W');
-  if (ind.params.show1M !== false) enabledTimeframes.push('1M');
-
-  if (enabledTimeframes.length === 0) return;
-
-  const showSwept = Boolean(ind.params.showSwept);
-  const swingLength = Math.max(2, Math.min(6, Number(ind.params.swingLength) || 3));
-
-  const htfSig = MTF_LIQUIDITY_TIMEFRAMES.map((tf) => {
-    const arr = mtfCandles?.[tf];
-    if (!arr || arr.length === 0) return `${tf}:0`;
-    const last = arr[arr.length - 1];
-    return `${tf}:${arr.length}:${last.time}:${last.high}:${last.low}`;
-  }).join('|');
+  const swingLength = Math.max(1, Math.min(12, Math.round(Number(ind.params.swingLength) || 4)));
+  const maxLevels = Math.max(1, Math.min(60, Math.round(Number(ind.params.maxLevels) || 18)));
+  const showSR = ind.params.showSR !== false;
+  const showFlip = ind.params.showFlip !== false;
+  const showOcl = ind.params.showOcl !== false;
+  const showQm = ind.params.showQm !== false;
+  const showStrongOb = ind.params.showStrongOb !== false;
+  const showMitigated = Boolean(ind.params.showMitigated);
 
   const levels = memoizeCandleCalc(
     mapper.candles,
-    `mtf_liq:${timeframe}:${enabledTimeframes.join(',')}:${showSwept}:${swingLength}:${htfSig}`,
+    `msnr_kl:${timeframe}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showOcl}:${showQm}:${showStrongOb}:${showMitigated}`,
     () =>
-      calcMTFLiquidity(mapper.candles, timeframe, mapper.symbol, mtfCandles, {
-        enabledTimeframes,
-        showSwept,
+      calcMsnrKeyLevels(mapper.candles, {
         swingLength,
+        maxLevels,
+        showSR,
+        showFlip,
+        showOcl,
+        showQm,
+        showStrongOb,
+        showMitigated,
       })
   );
 
   if (levels.length === 0) return;
 
-  const { placer, plotRight, plotH, isCompact } = layout;
-  const colBsl = ind.colors.bsl || '#F23645';
-  const colSsl = ind.colors.ssl || '#089981';
-  const colHtf = ind.colors.htf || '#FBC02D';
-  const colSwept = ind.colors.swept || '#787B86';
+  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
+  const colRes = ind.colors.resistance || '#F23645';
+  const colSup = ind.colors.support || '#089981';
+  const colFlip = ind.colors.flip || '#29B6F6';
+  const colOcl = ind.colors.ocl || '#AB47BC';
+  const colQm = ind.colors.qm || '#FBC02D';
+  const colOb = ind.colors.ob || '#2962FF';
 
   ctx.save();
 
   for (const lv of levels) {
     const y = mapper.priceToY(lv.price);
-    if (y == null || y < 10 || y > plotH - 10) continue;
+    if (y == null || y < 8 || y > plotH - 8) continue;
 
     const rawStartX = mapper.timeToX(lv.originTime);
     const startX = Math.max(0, rawStartX ?? 0);
-    const rawEndX = lv.swept && lv.sweptTime != null ? mapper.timeToX(lv.sweptTime) : plotRight;
+    const rawEndX = lv.mitigated ? mapper.timeToX(lv.endTime) : plotRight;
     const endX = Math.min(plotRight, rawEndX ?? plotRight);
-    if (endX <= startX + 4 || startX > plotRight - 14) continue;
+    if (endX <= startX + 3 || startX > plotRight - 10) continue;
 
-    const isMajorHtf = lv.timeframe === '1D' || lv.timeframe === '1W' || lv.timeframe === '1M';
-    const baseCol = lv.swept
-      ? colSwept
-      : lv.side === 'bsl'
-      ? colBsl
-      : colSsl;
-    const strokeCol = lv.swept
-      ? hexToRgba(colSwept, 0.48)
-      : isMajorHtf && lv.kind === 'prev_period'
-      ? hexToRgba(colHtf, 0.85)
-      : hexToRgba(baseCol, lv.timeframe === '4H' || isMajorHtf ? 0.8 : 0.62);
+    let color = colRes;
+    let dash: number[] = [];
+    let lineWidth = 1.25;
 
-    const lineWidth = lv.swept
-      ? 0.9
-      : lv.timeframe === '1M' || lv.timeframe === '1W'
-      ? 1.5
-      : lv.timeframe === '1D'
-      ? 1.25
-      : 1.0;
+    if (lv.kind === 'R') {
+      color = colRes;
+    } else if (lv.kind === 'S') {
+      color = colSup;
+    } else if (lv.kind === 'RBS' || lv.kind === 'SBR') {
+      color = colFlip;
+      dash = [5, 3];
+    } else if (lv.kind === 'OCL_BULL' || lv.kind === 'OCL_BEAR') {
+      color = colOcl;
+      lineWidth = 1.3;
+    } else if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
+      color = colQm;
+      lineWidth = 1.5;
+    } else if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
+      color = colOb;
+      lineWidth = 1.3;
+    }
 
-    const dash = lv.swept
-      ? [2, 3]
-      : lv.timeframe === '1M' || lv.timeframe === '1W'
-      ? [8, 4]
-      : lv.timeframe === '1D'
-      ? [5, 3]
-      : lv.timeframe === '4H'
-      ? [4, 3]
-      : [2, 2];
+    const alpha = lv.mitigated ? 0.36 : 0.9;
 
-    ctx.strokeStyle = strokeCol;
+    // Subtle shaded body zone for Engulfing x Strong OB
+    if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
+      const yTop = mapper.priceToY(lv.zoneTop);
+      const yBot = mapper.priceToY(lv.zoneBottom);
+      if (yTop != null && yBot != null) {
+        const zTop = Math.min(yTop, yBot);
+        const zH = Math.max(2, Math.abs(yBot - yTop));
+        ctx.fillStyle = hexToRgba(color, (lv.mitigated ? 0.05 : 0.14) * fillScale);
+        ctx.fillRect(startX, zTop, endX - startX, zH);
+      }
+    }
+
+    // Crisp horizontal MSNR level line
+    ctx.strokeStyle = hexToRgba(color, alpha);
     ctx.lineWidth = lineWidth;
     ctx.setLineDash(dash);
     ctx.beginPath();
@@ -979,409 +480,197 @@ function renderMTFLiquidityOverlay(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Small origin anchor dot when inside viewport
+    // Small origin marker dot for QM left shoulder or anchor tick for OCL
     if (rawStartX != null && rawStartX >= 2 && rawStartX <= plotRight - 6) {
-      ctx.fillStyle = strokeCol;
-      ctx.beginPath();
-      ctx.arc(rawStartX, y, isMajorHtf ? 2.6 : 2.0, 0, Math.PI * 2);
-      ctx.fill();
+      if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
+        ctx.fillStyle = hexToRgba(color, alpha);
+        ctx.beginPath();
+        ctx.arc(rawStartX, y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lv.kind === 'OCL_BULL' || lv.kind === 'OCL_BEAR') {
+        ctx.strokeStyle = hexToRgba(color, alpha);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(rawStartX, y - 3.5);
+        ctx.lineTo(rawStartX, y + 3.5);
+        ctx.stroke();
+      }
     }
 
-    // Sweep marker (✕) when level was swept
-    if (lv.swept && rawEndX != null && rawEndX >= 4 && rawEndX <= plotRight - 4) {
-      ctx.strokeStyle = baseCol;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(rawEndX - 3, y - 3);
-      ctx.lineTo(rawEndX + 3, y + 3);
-      ctx.moveTo(rawEndX + 3, y - 3);
-      ctx.lineTo(rawEndX - 3, y + 3);
-      ctx.stroke();
-    }
-
-    const tagCol = lv.swept
-      ? colSwept
-      : isMajorHtf && lv.kind === 'prev_period'
-      ? colHtf
-      : baseCol;
-    const prefix = lv.swept ? '' : '$$$ ';
-    const suffix = lv.swept ? (lv.sweepKind === 'wick' ? ' ✕' : ' ✓') : '';
-    const tagText = isCompact ? `${lv.label}${suffix}` : `${prefix}${lv.label}${suffix}`;
-
-    if (lv.swept) {
+    // Label pill prefixed with active timeframe so HTF -> LTF refinement is immediately clear
+    const tagText = isCompact ? lv.label : `${timeframe} ${lv.label}`;
+    const tagColor = lv.mitigated ? hexToRgba(color, 0.55) : color;
+    if (lv.mitigated) {
       placer.drawInlineTag(
         ctx,
         tagText,
-        tagCol,
-        Math.max(24, Math.min(endX - 18, plotRight - 28)),
-        lv.side === 'bsl' ? y - 4 : y + 11,
+        tagColor,
+        Math.max(20, Math.min(endX - 18, plotRight - 24)),
+        y - 4,
         'center',
         plotRight,
         plotH,
-        0.25
+        0.22
       );
     } else {
-      placer.drawRightTag(ctx, tagText, tagCol, plotRight - 2, y - 3, plotH, 0.34);
+      placer.drawRightTag(ctx, tagText, tagColor, plotRight - 2, y - 3, plotH, 0.34);
     }
   }
 
   ctx.restore();
 }
 
-function renderLiquidityAbsorptionOverlay(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  ind: IndicatorInstance,
-  layout: PAOverlayLayout
-) {
-  const swingLength = Math.max(2, Math.min(8, Number(ind.params.swingLength) || 4));
-  const volMult = Math.max(1.0, Math.min(4.0, Number(ind.params.volMult) || 1.35));
-  const minWickRatio = Math.max(0.2, Math.min(0.8, Number(ind.params.minWickRatio) || 0.35));
-  const lookback = Math.max(40, Number(ind.params.lookback) || 120);
-  const showZones = ind.params.showZones !== false;
-  const showMitigated = Boolean(ind.params.showMitigated);
-
-  const events = memoizeCandleCalc(
-    mapper.candles,
-    `liq_abs:${swingLength}:${volMult}:${minWickRatio}:${lookback}:${showMitigated}`,
-    () =>
-      calcLiquidityAbsorption(mapper.candles, {
-        swingLength,
-        volMult,
-        minWickRatio,
-        lookback,
-        showMitigated,
-      })
-  );
-
-  if (events.length === 0) return;
-
-  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
-  const colBull = ind.colors.bull || '#00E5FF';
-  const colBear = ind.colors.bear || '#FF4081';
-  const colSweep = ind.colors.sweep || '#FBC02D';
-
-  const visibleEvents = isCompact ? events.slice(-5) : events.slice(-9);
-
-  ctx.save();
-
-  for (const ev of visibleEvents) {
-    const isBull = ev.side === 'bull';
-    const col = isBull ? colBull : colBear;
-    const sx = mapper.timeToX(ev.time);
-    const ySweep = mapper.priceToY(ev.sweptLevelPrice);
-    const yTop = mapper.priceToY(ev.zoneTop);
-    const yBot = mapper.priceToY(ev.zoneBottom);
-
-    // 1. Dotted swept liquidity level line from origin swing to absorption candle
-    if (ev.kind === 'sweep' && ySweep != null && sx != null && ySweep >= 8 && ySweep <= plotH - 8) {
-      const originX = mapper.timeToX(ev.sweptOriginTime);
-      const x1 = Math.max(0, originX ?? Math.max(0, sx - 60));
-      const x2 = Math.min(plotRight, sx);
-      if (x2 > x1 + 4 && x1 <= plotRight) {
-        ctx.strokeStyle = hexToRgba(colSweep, 0.78);
-        ctx.lineWidth = 1.05;
-        ctx.setLineDash([3, 2]);
-        ctx.beginPath();
-        ctx.moveTo(x1, ySweep);
-        ctx.lineTo(x2, ySweep);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Sweep intersection ✕ mark
-        if (sx >= 4 && sx <= plotRight - 4) {
-          ctx.strokeStyle = colSweep;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(sx - 3.5, ySweep - 3.5);
-          ctx.lineTo(sx + 3.5, ySweep + 3.5);
-          ctx.moveTo(sx + 3.5, ySweep - 3.5);
-          ctx.lineTo(sx - 3.5, ySweep + 3.5);
-          ctx.stroke();
-        }
-      }
-    }
-
-    // 2. Institutional Absorption Zone box
-    if (showZones && yTop != null && yBot != null) {
-      const left = Math.max(0, sx ?? 0);
-      const rawRight = ev.mitigated ? mapper.timeToX(ev.endTime) : plotRight;
-      const right = Math.min(plotRight, rawRight ?? plotRight);
-      if (right > left + 4 && left < plotRight - 8) {
-        const top = Math.min(yTop, yBot);
-        const h = Math.max(4, Math.abs(yBot - yTop));
-        const fillAlpha = (ev.mitigated ? 0.06 : 0.14 + (ev.strength - 1) * 0.03) * fillScale;
-        ctx.fillStyle = hexToRgba(col, fillAlpha);
-        ctx.fillRect(left, top, right - left, h);
-        ctx.strokeStyle = hexToRgba(col, ev.mitigated ? 0.28 : 0.62);
-        ctx.lineWidth = ev.strength === 3 ? 1.25 : 0.95;
-        ctx.strokeRect(left, top, right - left, h);
-
-        if (!ev.mitigated) {
-          const zTag = isCompact
-            ? isBull
-              ? 'ABS ↑'
-              : 'ABS ↓'
-            : `${ev.kind === 'sweep' ? 'ABSORB' : 'WALL'} ${isBull ? '↑' : '↓'}`;
-          placer.drawRightTag(ctx, zTag, col, plotRight - 2, top + Math.min(10, h / 2 + 3), plotH, 0.34);
-        }
-      }
-    }
-
-    // 3. Absorption Pulse Diamond Marker + Volume Ratio Badge
-    if (sx != null && sx >= 6 && sx <= plotRight - 6) {
-      const extremeY = mapper.priceToY(isBull ? ev.zoneBottom : ev.zoneTop);
-      if (extremeY != null && extremeY >= 8 && extremeY <= plotH - 8) {
-        const dy = isBull ? extremeY + 7 : extremeY - 7;
-        const r = ev.strength === 3 ? 5.2 : 4.2;
-
-        // Outer glow ring for strong 3-star absorption
-        if (ev.strength >= 2) {
-          ctx.fillStyle = hexToRgba(col, 0.22);
-          ctx.beginPath();
-          ctx.arc(sx, dy, r + 3.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Diamond marker
-        ctx.fillStyle = col;
-        ctx.beginPath();
-        ctx.moveTo(sx, dy - r);
-        ctx.lineTo(sx + r, dy);
-        ctx.lineTo(sx, dy + r);
-        ctx.lineTo(sx - r, dy);
-        ctx.closePath();
-        ctx.fill();
-
-        const volTag = ev.volRatio >= 1.2 ? ` ${ev.volRatio.toFixed(1)}x` : '';
-        const lbl = isCompact
-          ? isBull
-            ? 'ABS ↑'
-            : 'ABS ↓'
-          : `${ev.kind === 'sweep' ? 'ABS' : 'WALL'} ${isBull ? '↑' : '↓'}${volTag}`;
-
-        placer.drawInlineTag(
-          ctx,
-          lbl,
-          col,
-          sx,
-          isBull ? dy + r + 11 : dy - r - 4,
-          'center',
-          plotRight,
-          plotH,
-          0.34
-        );
-      }
-    }
-  }
-
-  ctx.restore();
-}
-
-function renderWStrategyOverlay(
+function renderAlchemistEntriesOverlay(
   ctx: CanvasRenderingContext2D,
   mapper: CanvasMapper,
   ind: IndicatorInstance,
   timeframe: Timeframe,
+  smtContext: SmtContext | null | undefined,
+  htfContext: HtfPoiContext | null | undefined,
   layout: PAOverlayLayout
 ) {
-  const entryMode: 'edge' | 'mid' | 'ob' =
-    ind.params.entryMode === 'edge' ? 'edge' : ind.params.entryMode === 'mid' ? 'mid' : 'ob';
-  const tpRR = Math.max(1, Math.min(5, Number(ind.params.tpRR) || 4));
-  const partialRR = Math.max(0.5, Math.min(tpRR, Number(ind.params.partialRR) || 1.5));
-  const usePartialBe = ind.params.usePartialBe !== false;
-  const killzoneOnly = ind.params.killzoneOnly !== false;
-  const requireEma50Trend = ind.params.requireEma50Trend !== false;
-  const requirePremiumDiscount = Boolean(ind.params.requirePremiumDiscount);
-  const highProbWicksOnly = Boolean(ind.params.highProbWicksOnly);
-  const swingLength = Math.max(2, Math.min(6, Number(ind.params.swingLength) || 3));
-  const showDevilCandles = ind.params.showDevilCandles !== false;
-  const showMitigated = Boolean(ind.params.showMitigated);
-  const requireSweep = ind.params.requireSweep !== false;
-  const requireBos = ind.params.requireBos !== false;
+  const swingLength = Math.max(1, Math.min(8, Math.round(Number(ind.params.swingLength) || 3)));
+  const minRR = Math.max(1.0, Math.min(20.0, Number(ind.params.minRR) || 2.0));
+  const asiaStartUtc = Number(ind.params.asiaStartUtc ?? 0);
+  const asiaEndUtc = Number(ind.params.asiaEndUtc ?? 5);
+  const qtUtcOffset = Number(ind.params.qtUtcOffset ?? -4);
+  const requireInducement = ind.params.requireInducement !== false;
+  const requireAsiaKillzone = ind.params.requireAsiaKillzone !== false;
+  const requireQuarterlyTheory = ind.params.requireQuarterlyTheory !== false;
+  const requireSmt = ind.params.requireSmt !== false;
+  const refineFromHtf = ind.params.refineFromHtf !== false;
 
-  const { setups, devilCandles } = memoizeCandleCalc(
+  const smtSig = smtContext && smtContext.candles.length > 0
+    ? `${smtContext.twinSymbol}:${smtContext.inverse ? 1 : 0}:${smtContext.candles.length}:${smtContext.candles[smtContext.candles.length - 1].time}:${smtContext.candles[smtContext.candles.length - 1].close}`
+    : 'none';
+  const htfSig = htfContext && htfContext.candles.length > 0
+    ? `${htfContext.timeframe}:${htfContext.candles.length}:${htfContext.candles[htfContext.candles.length - 1].time}:${htfContext.candles[htfContext.candles.length - 1].close}`
+    : 'none';
+
+  const result = memoizeCandleCalc(
     mapper.candles,
-    `w_strat:${timeframe}:${entryMode}:${tpRR}:${partialRR}:${usePartialBe}:${killzoneOnly}:${requireEma50Trend}:${requirePremiumDiscount}:${highProbWicksOnly}:${swingLength}:${showMitigated}:${requireSweep}:${requireBos}`,
+    `alch:${mapper.symbol}:${timeframe}:${swingLength}:${minRR}:${asiaStartUtc}:${asiaEndUtc}:${qtUtcOffset}:${requireInducement}:${requireAsiaKillzone}:${requireQuarterlyTheory}:${requireSmt}:${refineFromHtf}:${smtSig}:${htfSig}`,
     () =>
-      calcWStrategyCultTraders(mapper.candles, {
+      calcAlchemistEntries(mapper.candles, {
+        symbol: mapper.symbol,
         timeframe,
         swingLength,
-        tpRR,
-        partialRR,
-        usePartialBe,
-        killzoneOnly,
-        requireEma50Trend,
-        requirePremiumDiscount,
-        highProbWicksOnly,
-        entryMode,
-        showMitigated,
-        requireSweep,
-        requireBos,
+        minRR,
+        asiaStartUtc,
+        asiaEndUtc,
+        qtUtcOffset,
+        requireInducement,
+        requireAsiaKillzone,
+        requireQuarterlyTheory,
+        requireSmt,
+        refineFromHtf,
+        smtContext,
+        htfContext,
       })
   );
 
-  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
-  const colBull = ind.colors.bull || '#089981';
-  const colBear = ind.colors.bear || '#F23645';
-  const colOb = ind.colors.ob || '#2962FF';
-  const colDevil = ind.colors.devil || '#FF9800';
+  const { placer, plotRight, plotH, isCompact } = layout;
+  const colBuy = ind.colors.buy || '#089981';
+  const colSell = ind.colors.sell || '#F23645';
+  const colSl = ind.colors.sl || '#F23645';
+  const colTp = ind.colors.tp || '#26A69A';
 
   ctx.save();
 
-  // 1. Devil Candles (no-wick candles acting as resting liquidity targets)
-  if (showDevilCandles) {
-    const visibleDevils = isCompact ? devilCandles.slice(-4) : devilCandles.slice(-7);
-    for (const dc of visibleDevils) {
-      const y = mapper.priceToY(dc.price);
-      if (y == null || y < 10 || y > plotH - 10) continue;
-      const x1 = Math.max(0, mapper.timeToX(dc.time) ?? 0);
-      const x2 = Math.min(plotRight, mapper.timeToX(dc.endTime) ?? plotRight);
-      if (x2 <= x1 + 6 || x1 > plotRight - 14) continue;
+  // Clean Chart Style: entry arrows + compact confluence badge + short SL/TP ticks & price labels ONLY
+  // (No structure lines, no inducement lines, no QT strip)
+  for (const sig of result.signals) {
+    const x = mapper.timeToX(sig.time);
+    const bar = mapper.candles[sig.idx];
+    if (x == null || !bar || x < -10 || x > plotRight + 10) continue;
 
-      ctx.strokeStyle = hexToRgba(colDevil, 0.55);
-      ctx.lineWidth = 0.9;
-      ctx.setLineDash([2, 3]);
-      ctx.beginPath();
-      ctx.moveTo(x1, y);
-      ctx.lineTo(x2, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+    const isBuy = sig.side === 'buy';
+    const col = isBuy ? colBuy : colSell;
+    const candleExtY = mapper.priceToY(isBuy ? bar.low : bar.high);
+    if (candleExtY == null) continue;
 
-      placer.drawRightTag(
-        ctx,
-        isCompact ? 'DEVIL' : `$$$ DEVIL (${dc.side === 'bull' ? 'SSL' : 'BSL'})`,
-        colDevil,
-        plotRight - 2,
-        y - 3,
-        plotH,
-        0.24
-      );
+    // 1. Directional Entry Arrow (crisp filled triangle)
+    const arrowTipY = isBuy ? candleExtY + 5 : candleExtY - 5;
+    const arrowBaseY = isBuy ? arrowTipY + 9 : arrowTipY - 9;
+    const halfW = 5.5;
+    ctx.fillStyle = col;
+    ctx.strokeStyle = 'rgba(15, 15, 15, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, arrowTipY);
+    ctx.lineTo(x - halfW, arrowBaseY);
+    ctx.lineTo(x + halfW, arrowBaseY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 2. Compact Confluence Badge
+    const badgeY = isBuy ? arrowBaseY + 12 : arrowBaseY - 4;
+    const badgeText = isCompact ? `${isBuy ? 'BUY' : 'SELL'} 1:${sig.rr.toFixed(1)}R` : sig.badge;
+    placer.drawInlineTag(ctx, badgeText, col, x, badgeY, 'center', plotRight, plotH, 0.45);
+
+    // 3. Short dashed SL and TP price ticks + exact formatted price labels
+    const tickEndX = Math.min(plotRight - 4, x + 48);
+    if (tickEndX > x + 6) {
+      const ySl = mapper.priceToY(sig.slPrice);
+      if (ySl != null && ySl >= 8 && ySl <= plotH - 8) {
+        ctx.strokeStyle = hexToRgba(colSl, 0.88);
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.moveTo(x, ySl);
+        ctx.lineTo(tickEndX, ySl);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+        ctx.fillStyle = colSl;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`SL ${formatPrice(sig.slPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), ySl);
+      }
+
+      const yTp = mapper.priceToY(sig.tpPrice);
+      if (yTp != null && yTp >= 8 && yTp <= plotH - 8) {
+        ctx.strokeStyle = hexToRgba(colTp, 0.88);
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.moveTo(x, yTp);
+        ctx.lineTo(tickEndX, yTp);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+        ctx.fillStyle = colTp;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`TP ${formatPrice(sig.tpPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), yTp);
+      }
     }
   }
 
-  // 2. Active FVG Wick Zones ([F]/[BTS]/[EW]) + Refined Order Block (OB) + SL/TP (1:3–1:5 RR)
-  const visibleSetups = isCompact ? setups.slice(-4) : setups.slice(-7);
-  for (const s of visibleSetups) {
-    const isBull = s.side === 'bull';
-    const col = isBull ? colBull : colBear;
-    const x1 = Math.max(0, mapper.timeToX(s.zoneTime) ?? 0);
-    const x2Raw = s.mitigated ? mapper.timeToX(s.zoneEndTime) : plotRight;
-    const x2 = Math.min(plotRight, x2Raw ?? plotRight);
-    const yTop = mapper.priceToY(s.zoneTop);
-    const yBot = mapper.priceToY(s.zoneBottom);
-    const yObTop = mapper.priceToY(s.obTop);
-    const yObBot = mapper.priceToY(s.obBottom);
-    if (yTop == null || yBot == null || x2 <= x1 + 4 || x1 >= plotRight - 8) continue;
-
-    // Outer FVG Wick Zone
-    const zTop = Math.min(yTop, yBot);
-    const zH = Math.max(4, Math.abs(yBot - yTop));
-    ctx.fillStyle = hexToRgba(col, (s.mitigated ? 0.05 : 0.12) * fillScale);
-    ctx.fillRect(x1, zTop, x2 - x1, zH);
-    ctx.strokeStyle = hexToRgba(col, s.mitigated ? 0.28 : 0.62);
-    ctx.lineWidth = 1.0;
-    ctx.strokeRect(x1, zTop, x2 - x1, zH);
-
-    // Refined Order Block (OB) inside FVG Wick
-    if (yObTop != null && yObBot != null) {
-      const oTop = Math.min(yObTop, yObBot);
-      const oH = Math.max(3, Math.abs(yObBot - yObTop));
-      ctx.fillStyle = hexToRgba(colOb, (s.mitigated ? 0.08 : 0.22) * fillScale);
-      ctx.fillRect(x1, oTop, x2 - x1, oH);
-      ctx.strokeStyle = hexToRgba(colOb, s.mitigated ? 0.3 : 0.72);
-      ctx.lineWidth = 0.85;
-      ctx.setLineDash([3, 2]);
-      ctx.strokeRect(x1, oTop, x2 - x1, oH);
-      ctx.setLineDash([]);
-    }
-
-    // BOS Line marker
-    const bosX = mapper.timeToX(s.bosTime);
-    const bosY = mapper.priceToY(s.bosPrice);
-    if (bosX != null && bosY != null && bosX >= 4 && bosX <= plotRight - 4 && bosY >= 10 && bosY <= plotH - 10) {
-      ctx.strokeStyle = hexToRgba(col, 0.5);
-      ctx.lineWidth = 0.85;
-      ctx.setLineDash([2, 2]);
-      ctx.beginPath();
-      ctx.moveTo(Math.max(0, bosX - 24), bosY);
-      ctx.lineTo(bosX, bosY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Active Entry / SL / TP lines for the most recent unmitigated setups
-    if (!s.mitigated) {
-      const yEntry = mapper.priceToY(s.entryPrice);
-      const ySl = mapper.priceToY(s.stopLoss);
-      const yTp = mapper.priceToY(s.takeProfit);
-      const projEnd = Math.min(plotRight, Math.max(x1 + 90, x2));
-      if (yEntry != null && yEntry >= 8 && yEntry <= plotH - 8) {
-        ctx.strokeStyle = hexToRgba(colOb, 0.85);
-        ctx.lineWidth = 1.0;
-        ctx.setLineDash([4, 2]);
-        ctx.beginPath();
-        ctx.moveTo(x1, yEntry);
-        ctx.lineTo(projEnd, yEntry);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      if (ySl != null && ySl >= 8 && ySl <= plotH - 8) {
-        ctx.strokeStyle = hexToRgba(colBear, 0.65);
-        ctx.lineWidth = 0.9;
-        ctx.setLineDash([2, 2]);
-        ctx.beginPath();
-        ctx.moveTo(x1, ySl);
-        ctx.lineTo(projEnd, ySl);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      if (s.tp1Price != null) {
-        const yTp1 = mapper.priceToY(s.tp1Price);
-        if (yTp1 != null && yTp1 >= 8 && yTp1 <= plotH - 8) {
-          ctx.strokeStyle = hexToRgba('#FBC02D', 0.8);
-          ctx.lineWidth = 0.9;
-          ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.moveTo(x1, yTp1);
-          ctx.lineTo(projEnd, yTp1);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-      }
-      if (yTp != null && yTp >= 8 && yTp <= plotH - 8) {
-        ctx.strokeStyle = hexToRgba(colBull, 0.7);
-        ctx.lineWidth = 0.9;
-        ctx.setLineDash([5, 3]);
-        ctx.beginPath();
-        ctx.moveTo(x1, yTp);
-        ctx.lineTo(projEnd, yTp);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
-
-    // Label: F+15m / BTS+1H / EW+4H + OB + Partial BE + RR
-    const status =
-      s.outcome === 'win'
-        ? ' WIN ✓'
-        : s.outcome === 'partial_win'
-        ? ' TP1+BE ✓'
-        : s.outcome === 'loss'
-        ? ' ✕'
-        : s.triggered
-        ? s.partialHit
-          ? ' BE LIVE'
-          : ' LIVE'
-        : '';
-    const tag = isCompact
-      ? `${s.label}${status}`
-      : `${s.label} OB${s.tp1Price != null ? ` ${s.partialRR}R→` : ' '}1:${s.rr}R${status}`;
-    if (!s.mitigated) {
-      placer.drawRightTag(ctx, tag, col, plotRight - 2, zTop + Math.min(10, zH / 2 + 3), plotH, 0.36);
+  // Subtle muted status pill if strict SMT mode cannot find twin data
+  if (result.statusNote) {
+    const noteText = `Alchemist: ${result.statusNote}`;
+    ctx.font = '500 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    const tw = ctx.measureText(noteText).width;
+    const bx = 8;
+    const bh = 18;
+    const by = Math.max(8, plotH - bh - 8);
+    ctx.fillStyle = 'rgba(19, 23, 34, 0.82)';
+    ctx.strokeStyle = 'rgba(120, 123, 134, 0.45)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(bx, by, tw + 12, bh, 3);
     } else {
-      placer.drawInlineTag(ctx, tag, col, x1 + 4, zTop + 10, 'left', plotRight, plotH, 0.24);
+      ctx.rect(bx, by, tw + 12, bh);
     }
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#9598A1';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(noteText, bx + 6, by + bh / 2 + 0.5);
   }
 
   ctx.restore();
@@ -1408,7 +697,8 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     replayHoverX,
     zoomBox,
     selectionBox = null,
-    mtfCandles,
+    smtContext = null,
+    htfContext = null,
   } = params;
 
   const selectedSet = new Set<string>(selectedDrawingIds ?? (selectedDrawingId ? [selectedDrawingId] : []));
@@ -1455,43 +745,25 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     ctx.restore();
   }
 
-  // 2. Overlay Canvas Indicators (Sessions + Market Structure + Elite PA/Liquidity Stack)
+  // 2. Overlay Canvas Indicators (Alchemist ISC 1.0: MSNR Key Levels & Strict Entry Points)
   if (!hideIndicators) {
-    const paTypes = new Set([
-      'smc_zones',
-      'crt_ranges',
-      'wick_strategy',
-      'w_strategy',
-      'mtf_liquidity',
-      'liquidity_absorption',
-    ]);
-    const activePaCount = indicators.filter((i) => i.visible && paTypes.has(i.type)).length;
+    const activeCount = indicators.filter(
+      (i) => i.visible && (i.type === 'msnr_key_levels' || i.type === 'alchemist_entries')
+    ).length;
     const paLayout: PAOverlayLayout = {
       placer: new OverlayLabelPlacer(),
       plotRight: Math.max(80, clipW - 4),
       plotH: clipH,
-      fillScale: activePaCount >= 3 ? 0.42 : activePaCount === 2 ? 0.68 : 1.0,
+      fillScale: activeCount >= 2 ? 0.72 : 1.0,
       isCompact: clipW < 460,
     };
 
     for (const ind of indicators) {
       if (!ind.visible) continue;
-      if (ind.type === 'sessions') {
-        renderTradingSessions(ctx, mapper, ind);
-      } else if (ind.type === 'market_structure') {
-        renderMarketStructure(ctx, mapper, ind);
-      } else if (ind.type === 'smc_zones') {
-        renderSMCOverlay(ctx, mapper, ind, paLayout);
-      } else if (ind.type === 'crt_ranges') {
-        renderCRTOverlay(ctx, mapper, ind, paLayout);
-      } else if (ind.type === 'wick_strategy') {
-        renderWickStrategyOverlay(ctx, mapper, ind, paLayout);
-      } else if (ind.type === 'w_strategy') {
-        renderWStrategyOverlay(ctx, mapper, ind, timeframe, paLayout);
-      } else if (ind.type === 'mtf_liquidity') {
-        renderMTFLiquidityOverlay(ctx, mapper, ind, timeframe, mtfCandles, paLayout);
-      } else if (ind.type === 'liquidity_absorption') {
-        renderLiquidityAbsorptionOverlay(ctx, mapper, ind, paLayout);
+      if (ind.type === 'msnr_key_levels') {
+        renderMsnrKeyLevelsOverlay(ctx, mapper, ind, timeframe, paLayout);
+      } else if (ind.type === 'alchemist_entries') {
+        renderAlchemistEntriesOverlay(ctx, mapper, ind, timeframe, smtContext, htfContext, paLayout);
       }
     }
   }

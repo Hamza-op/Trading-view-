@@ -144,23 +144,7 @@ export interface MarketTick {
   source?: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo' | 'tradingview';
 }
 
-export type IndicatorType =
-  | 'wick_strategy'
-  | 'w_strategy'
-  | 'supertrend'
-  | 'adx'
-  | 'crt_ranges'
-  | 'volume'
-  | 'ema'
-  | 'sma'
-  | 'macd'
-  | 'bb'
-  | 'smc_zones'
-  | 'market_structure'
-  | 'mtf_liquidity'
-  | 'liquidity_absorption'
-  | 'sessions'
-  | 'atr';
+export type IndicatorType = 'msnr_key_levels' | 'alchemist_entries';
 
 export interface IndicatorInstance {
   id: string;

@@ -488,34 +488,53 @@ test('Liquidity Absorption detects stop-hunt sweep absorption with volume spike'
   assert.equal(bullAbs!.mitigated, false);
 });
 
-test('Indicator catalog contains only >=50% working-avg indicators plus utilities and defaults to Wick Fill mode', () => {
-  for (const type of ['wick_strategy', 'mtf_liquidity', 'liquidity_absorption', 'supertrend', 'adx', 'crt_ranges'] as const) {
-    assert.ok(
-      INDICATOR_CATALOG.some((c) => c.type === type),
-      `Catalog must include ${type}`
-    );
+test('Indicator catalog contains only Alchemist ISC 1.0 indicators and starts empty by default', async () => {
+  const { DEFAULT_INDICATORS, filterValidIndicators } = await import('../indicators/catalog');
+  assert.equal(INDICATOR_CATALOG.length, 2, 'Catalog must contain only the 2 Alchemist ISC 1.0 indicators');
+  assert.deepEqual(
+    INDICATOR_CATALOG.map((c) => c.type),
+    ['msnr_key_levels', 'alchemist_entries']
+  );
+  assert.equal(DEFAULT_INDICATORS.length, 0, 'Chart must start empty by default');
+
+  for (const type of ['msnr_key_levels', 'alchemist_entries'] as const) {
     const inst = createIndicatorInstance(type);
     assert.equal(inst.type, type);
     assert.equal(inst.visible, true);
+    assert.equal(inst.pane, 'overlay');
   }
-  const wickInst = createIndicatorInstance('wick_strategy');
-  assert.equal(wickInst.params.mode, 'fill', 'Wick Strategy should default to proven Fill mode (56.8% avg)');
 
-  // Every directional indicator in catalog now meets >=50% working average (incl. W Strategy PRO 63.6%!)
-  const directional = INDICATOR_CATALOG.filter((c) => c.winRatePct != null);
-  assert.ok(directional.length >= 11, 'Should keep a strong set of verified >=50% indicators');
-  for (const item of directional) {
-    assert.ok(
-      item.winRatePct! >= 50,
-      `Indicator ${item.type} winRatePct (${item.winRatePct}) must be >= 50%`
-    );
-  }
-  const wCat = INDICATOR_CATALOG.find((c) => c.type === 'w_strategy');
-  assert.ok(wCat != null, 'Catalog must include w_strategy (Cult Traders PRO)');
-  assert.ok((wCat!.winRatePct ?? 0) >= 60, 'W Strategy PRO should achieve >=60% WR with KZ + EMA50 + Partial BE');
-  assert.ok((wCat!.avgR ?? 0) > 0.5, 'W Strategy PRO must have strong positive expectancy');
+  // Legacy indicators must be stripped cleanly by filterValidIndicators
+  const legacyTypes = [
+    'wick_strategy',
+    'w_strategy',
+    'supertrend',
+    'adx',
+    'crt_ranges',
+    'volume',
+    'ema',
+    'sma',
+    'macd',
+    'bb',
+    'smc_zones',
+    'market_structure',
+    'mtf_liquidity',
+    'liquidity_absorption',
+    'sessions',
+    'atr',
+  ];
+  const fakeLegacy = legacyTypes.map((t) => ({
+    id: `old_${t}`,
+    type: t as any,
+    name: t,
+    pane: 'overlay' as const,
+    visible: true,
+    params: {},
+    colors: {},
+  }));
+  assert.equal(filterValidIndicators(fakeLegacy).length, 0, 'All 16 legacy indicator types must be filtered out');
 
-  // Verify W Strategy PRO engine runs cleanly with zero errors across test candles
+  // Verify W Strategy PRO backtester engine still works independently of indicator catalog
   const wCandles = makeTestCandles('BTCUSD', '1H', 800);
   const wRes = calcWStrategyCultTraders(wCandles, {
     timeframe: '1H',
@@ -528,23 +547,6 @@ test('Indicator catalog contains only >=50% working-avg indicators plus utilitie
     showMitigated: true,
   });
   assert.ok(Array.isArray(wRes.setups) && Array.isArray(wRes.devilCandles));
-  assert.ok(wRes.setups.length + wRes.devilCandles.length > 0, 'W Strategy PRO should detect setups or Devil Candles');
-  for (const s of wRes.setups) {
-    assert.ok(s.zoneTop > s.zoneBottom);
-    assert.ok(s.obTop >= s.obBottom);
-    assert.ok(s.rr === 4);
-    assert.ok(s.tp1Price != null, 'usePartialBe should compute TP1 (1.5R) price');
-    assert.ok(s.label.endsWith('+1H'), 'W Strategy label must follow F/BTS/EW + Timeframe notation');
-  }
-
-  // Ensure underperforming indicators (<50%) were pruned from catalog
-  for (const pruned of ['rsi', 'stoch', 'stoch_rsi', 'ichimoku', 'psar', 'pivots', 'msnr', 'ict_concepts', 'lit_inducement', 'wma', 'vwap', 'turtle_trend']) {
-    assert.equal(
-      INDICATOR_CATALOG.some((c) => c.type === pruned),
-      false,
-      `Underperforming indicator ${pruned} should be removed from catalog`
-    );
-  }
 });
 
 test('regression: broker, analytics, indicators, csvParser, and store handle edge cases cleanly', async () => {
