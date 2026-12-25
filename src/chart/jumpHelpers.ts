@@ -118,5 +118,13 @@ export function parseUtcDateAndTime(dateStr: string, timeStr: string): number | 
   if (m < 1 || m > 12 || d < 1 || d > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
   const ms = Date.UTC(y, m - 1, d, hh, mm, 0);
   if (Number.isNaN(ms)) return null;
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== m - 1 ||
+    check.getUTCDate() !== d
+  ) {
+    return null;
+  }
   return Math.floor(ms / 1000);
 }

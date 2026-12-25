@@ -32,12 +32,12 @@ interface SyncProgressItem {
 }
 
 function fmtDate(ts: number | null | undefined): string {
-  if (!ts) return '—';
+  if (ts == null || !Number.isFinite(ts) || ts <= 0) return '—';
   return new Date(ts * 1000).toISOString().slice(0, 10);
 }
 
 function fmtRelative(ts: number | null | undefined): string {
-  if (!ts) return 'Never';
+  if (ts == null || !Number.isFinite(ts) || ts <= 0) return 'Never';
   const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - ts);
   if (diffSec < 60) return 'just now';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
@@ -139,7 +139,7 @@ export const DataManagerModal: React.FC = () => {
   const nowSec = Math.floor(Date.now() / 1000);
   const windowStartSec = nowSec - 3 * 365 * 86400;
   const windowSpanSec = Math.max(1, nowSec - windowStartSec);
-  const syncedCount = Object.keys(serverDatasets).length;
+  const syncedCount = Object.values(serverDatasets).filter((d) => (d?.barCount ?? 0) > 0).length;
 
   const handleSync = async (symbols?: SymbolId[]) => {
     setSyncError(null);
@@ -210,7 +210,7 @@ export const DataManagerModal: React.FC = () => {
       onClick={() => setActiveModal(null)}
     >
       <div
-        className="w-full max-w-[780px] max-h-[88vh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
+        className="w-full max-w-[780px] max-h-[88dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -494,7 +494,7 @@ export const DataManagerModal: React.FC = () => {
                                       {iss.kind}
                                     </span>
                                     <span className="text-[#9598A1] shrink-0">
-                                      {iss.ts ? new Date(iss.ts * 1000).toISOString().slice(0, 16) : '—'}
+                                      {iss.ts && Number.isFinite(iss.ts) ? new Date(iss.ts * 1000).toISOString().slice(0, 16) : '—'}
                                     </span>
                                     <span className="truncate">{iss.detail}</span>
                                   </div>

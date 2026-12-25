@@ -138,8 +138,10 @@ export function computePerformanceAnalytics(
   trades: ClosedTrade[],
   startingBalance: number
 ): PerformanceAnalytics {
-  const sorted = [...trades].sort((a, b) => a.exitTime - b.exitTime);
-  const safeStart = Math.max(1, startingBalance);
+  const sorted = [...trades].sort(
+    (a, b) => (Number.isFinite(a.exitTime) ? a.exitTime : 0) - (Number.isFinite(b.exitTime) ? b.exitTime : 0)
+  );
+  const safeStart = Number.isFinite(startingBalance) ? Math.max(1, startingBalance) : 10000;
 
   let equity = safeStart;
   let peak = safeStart;
@@ -161,7 +163,7 @@ export function computePerformanceAnalytics(
   const equityCurve: EquityPoint[] = [
     {
       index: 0,
-      time: sorted[0]?.entryTime ?? Math.floor(Date.now() / 1000),
+      time: Number.isFinite(sorted[0]?.entryTime) ? sorted[0].entryTime : Math.floor(Date.now() / 1000),
       equity: safeStart,
       drawdownUsd: 0,
       drawdownPct: 0,
@@ -170,9 +172,11 @@ export function computePerformanceAnalytics(
 
   for (let i = 0; i < sorted.length; i++) {
     const t = sorted[i];
+    const pnl = Number.isFinite(t.pnlUsd) ? t.pnlUsd : 0;
+    const rMult = Number.isFinite(t.rMultiple) ? t.rMultiple : 0;
     const prevEquity = Math.max(1, equity);
-    equity += t.pnlUsd;
-    returnsPct.push(t.pnlUsd / prevEquity);
+    equity += pnl;
+    returnsPct.push(pnl / prevEquity);
 
     if (equity > peak) peak = equity;
     const ddUsd = Math.max(0, peak - equity);
@@ -182,23 +186,23 @@ export function computePerformanceAnalytics(
 
     equityCurve.push({
       index: i + 1,
-      time: t.exitTime,
+      time: Number.isFinite(t.exitTime) ? t.exitTime : 0,
       equity: Number(equity.toFixed(2)),
       drawdownUsd: Number(ddUsd.toFixed(2)),
       drawdownPct: Number(ddPct.toFixed(2)),
     });
 
-    sumR += t.rMultiple;
+    sumR += rMult;
 
-    if (t.pnlUsd > 0) {
+    if (pnl > 0) {
       wins++;
-      grossProfit += t.pnlUsd;
+      grossProfit += pnl;
       curWinStreak++;
       curLossStreak = 0;
       if (curWinStreak > longestWinStreak) longestWinStreak = curWinStreak;
-    } else if (t.pnlUsd < 0) {
+    } else if (pnl < 0) {
       losses++;
-      grossLoss += Math.abs(t.pnlUsd);
+      grossLoss += Math.abs(pnl);
       curLossStreak++;
       curWinStreak = 0;
       if (curLossStreak > longestLossStreak) longestLossStreak = curLossStreak;
@@ -228,10 +232,8 @@ export function computePerformanceAnalytics(
     const variance =
       returnsPct.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) / (returnsPct.length - 1);
     const std = Math.sqrt(variance);
-    sharpeRatio =
-      std > 1e-9
-        ? Number(((mean / std) * Math.sqrt(Math.min(252, returnsPct.length))).toFixed(2))
-        : 0;
+    const rawSharpe = std > 1e-9 ? (mean / std) * Math.sqrt(Math.min(252, returnsPct.length)) : 0;
+    sharpeRatio = Number.isFinite(rawSharpe) ? Number(rawSharpe.toFixed(2)) : 0;
   }
 
   return {
@@ -258,10 +260,13 @@ export function computePerformanceAnalytics(
     rDistribution: buildRDistribution(sorted),
     bySymbol: buildBreakdown(sorted, (t) => t.symbol),
     byTimeframe: buildBreakdown(sorted, (t) => t.timeframe),
-    byDayOfWeek: buildBreakdown(sorted, (t) => DAY_NAMES[new Date(t.entryTime * 1000).getUTCDay()]),
+    byDayOfWeek: buildBreakdown(sorted, (t) =>
+      Number.isFinite(t.entryTime) ? (DAY_NAMES[new Date(t.entryTime * 1000).getUTCDay()] ?? 'Unknown') : 'Unknown'
+    ),
     bySession: buildBreakdown(sorted, (t) => t.session),
     byTag: buildMultiKeyBreakdown(sorted, (t) => t.tags ?? []),
     byHour: buildBreakdown(sorted, (t) => {
+      if (!Number.isFinite(t.entryTime)) return 'Unknown';
       const h = new Date(t.entryTime * 1000).getUTCHours();
       return `${String(h).padStart(2, '0')}:00 UTC`;
     }).sort((a, b) => a.key.localeCompare(b.key)),

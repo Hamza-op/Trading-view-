@@ -44,6 +44,12 @@ function computePlannedR(
   return Number((reward / risk).toFixed(2));
 }
 
+let brokerIdSeq = 0;
+function nextBrokerId(prefix: string): string {
+  brokerIdSeq = (brokerIdSeq + 1) & 0xfffffff;
+  return `${prefix}_${Date.now()}_${brokerIdSeq}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 /**
  * Applies realistic market friction (half-spread + slippage) to execution price.
  */
@@ -54,14 +60,18 @@ export function applyExecutionFriction(
   friction: InstrumentFriction,
   isClosing = false
 ): number {
-  const halfSpread = pipsToPrice(friction.spreadPips / 2, symbol);
-  const slippage = pipsToPrice(friction.slippagePips, symbol);
+  const safeMid = Number.isFinite(midPrice) && midPrice > 0 ? midPrice : INSTRUMENTS[symbol].basePrice;
+  const safeSpread = Number.isFinite(friction?.spreadPips) && friction.spreadPips >= 0 ? friction.spreadPips : 0;
+  const safeSlippage =
+    Number.isFinite(friction?.slippagePips) && friction.slippagePips >= 0 ? friction.slippagePips : 0;
+  const halfSpread = pipsToPrice(safeSpread / 2, symbol);
+  const slippage = pipsToPrice(safeSlippage, symbol);
 
   // Buying (entering long or closing short) fills at Ask + slippage
   // Selling (entering short or closing long) fills at Bid - slippage
   const effectiveSide: OrderSide = isClosing ? (side === 'buy' ? 'sell' : 'buy') : side;
   const raw =
-    effectiveSide === 'buy' ? midPrice + halfSpread + slippage : midPrice - halfSpread - slippage;
+    effectiveSide === 'buy' ? safeMid + halfSpread + slippage : safeMid - halfSpread - slippage;
   return roundPrice(symbol, raw);
 }
 
@@ -94,29 +104,25 @@ export function createMarketPosition(params: {
   );
   // Half of round-turn commission charged on entry
   const entryCommissionUsd = Number((params.lots * params.friction.commissionPerLot * 0.5).toFixed(4));
-  const initialRiskUsd =
-    params.stopLoss != null
-      ? Math.max(
-          1,
-          Math.abs(calculatePnlUsd(params.symbol, params.side, fillPrice, params.stopLoss, params.lots))
-        )
-      : Math.max(
-          1,
-          Math.abs(calculatePnlUsd(params.symbol, params.side, fillPrice, fillPrice * 0.995, params.lots))
-        );
+  const safeStopLoss = params.stopLoss != null && Number.isFinite(params.stopLoss) ? params.stopLoss : null;
+  const rawRisk =
+    safeStopLoss != null
+      ? Math.abs(calculatePnlUsd(params.symbol, params.side, fillPrice, safeStopLoss, params.lots))
+      : Math.abs(calculatePnlUsd(params.symbol, params.side, fillPrice, fillPrice * 0.995, params.lots));
+  const initialRiskUsd = Number.isFinite(rawRisk) ? Math.max(1, rawRisk) : 1;
 
   return {
-    id: `pos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: nextBrokerId('pos'),
     symbol: params.symbol,
     side: params.side,
     entryPrice: fillPrice,
     entryTime: params.time,
     lots: params.lots,
     initialLots: params.lots,
-    stopLoss: params.stopLoss,
-    takeProfit: params.takeProfit,
+    stopLoss: safeStopLoss,
+    takeProfit: params.takeProfit != null && Number.isFinite(params.takeProfit) ? params.takeProfit : null,
     initialRiskUsd,
-    commissionUsd: entryCommissionUsd,
+    commissionUsd: Number.isFinite(entryCommissionUsd) ? entryCommissionUsd : 0,
     timeframe: params.timeframe,
     tag: params.tag,
     notes: params.notes,
@@ -124,7 +130,7 @@ export function createMarketPosition(params: {
     hasEntryScreenshot: params.hasEntryScreenshot ?? Boolean(params.entryScreenshot),
     maePrice: fillPrice,
     mfePrice: fillPrice,
-    plannedR: computePlannedR(params.side, fillPrice, params.stopLoss, params.takeProfit),
+    plannedR: computePlannedR(params.side, fillPrice, safeStopLoss, params.takeProfit),
     checklist: params.checklist ? [...params.checklist] : [],
   };
 }
@@ -142,7 +148,7 @@ export function createPendingOrder(params: {
   tag?: string;
 }): PendingOrder {
   return {
-    id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: nextBrokerId('ord'),
     symbol: params.symbol,
     side: params.side,
     type: params.type,
@@ -182,7 +188,8 @@ export function closePositionPartialOrFull(params: {
     hasExitScreenshot,
   } = params;
   const spec = INSTRUMENTS[position.symbol];
-  const clampedFraction = Math.min(1, Math.max(0.01, fraction));
+  const safeFraction = Number.isFinite(fraction) ? fraction : 1;
+  const clampedFraction = Math.min(1, Math.max(0.01, safeFraction));
   const rawCloseLots = position.lots * clampedFraction;
   const closeLots =
     clampedFraction >= 0.999
@@ -194,7 +201,7 @@ export function closePositionPartialOrFull(params: {
   const isFullClose = remainingLots < spec.minLot;
 
   const fillPrice =
-    exactFillPrice != null
+    exactFillPrice != null && Number.isFinite(exactFillPrice)
       ? exactFillPrice
       : applyExecutionFriction(position.symbol, position.side, exitMidPrice, friction, true);
 
@@ -344,8 +351,26 @@ export function processBarForBroker(params: {
   slModifications: BrokerSlModification[];
 } {
   const { symbol, bar, friction, protection } = params;
-  const halfSpread = pipsToPrice(friction.spreadPips / 2, symbol);
-  const slippage = pipsToPrice(friction.slippagePips, symbol);
+  if (
+    !bar ||
+    !Number.isFinite(bar.open) ||
+    !Number.isFinite(bar.high) ||
+    !Number.isFinite(bar.low) ||
+    !Number.isFinite(bar.close)
+  ) {
+    return {
+      pendingOrders: params.pendingOrders,
+      positions: params.positions,
+      newlyClosed: [],
+      filledOrders: [],
+      slModifications: [],
+    };
+  }
+  const safeSpread = Number.isFinite(friction?.spreadPips) && friction.spreadPips >= 0 ? friction.spreadPips : 0;
+  const safeSlippage =
+    Number.isFinite(friction?.slippagePips) && friction.slippagePips >= 0 ? friction.slippagePips : 0;
+  const halfSpread = pipsToPrice(safeSpread / 2, symbol);
+  const slippage = pipsToPrice(safeSlippage, symbol);
 
   const remainingPending: PendingOrder[] = [];
   const activePositions: OpenPosition[] = [...params.positions];
@@ -383,12 +408,13 @@ export function processBarForBroker(params: {
 
     if (triggered) {
       const entryCommissionUsd = Number((ord.lots * friction.commissionPerLot * 0.5).toFixed(4));
-      const initialRiskUsd =
-        ord.stopLoss != null
-          ? Math.max(1, Math.abs(calculatePnlUsd(symbol, ord.side, fillPrice, ord.stopLoss, ord.lots)))
-          : Math.max(1, Math.abs(calculatePnlUsd(symbol, ord.side, fillPrice, fillPrice * 0.995, ord.lots)));
+      const rawRisk =
+        ord.stopLoss != null && Number.isFinite(ord.stopLoss)
+          ? Math.abs(calculatePnlUsd(symbol, ord.side, fillPrice, ord.stopLoss, ord.lots))
+          : Math.abs(calculatePnlUsd(symbol, ord.side, fillPrice, fillPrice * 0.995, ord.lots));
+      const initialRiskUsd = Number.isFinite(rawRisk) ? Math.max(1, rawRisk) : 1;
       const createdPos: OpenPosition = {
-        id: `pos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        id: nextBrokerId('pos'),
         symbol: ord.symbol,
         side: ord.side,
         entryPrice: fillPrice,
@@ -398,7 +424,7 @@ export function processBarForBroker(params: {
         stopLoss: ord.stopLoss,
         takeProfit: ord.takeProfit,
         initialRiskUsd,
-        commissionUsd: entryCommissionUsd,
+        commissionUsd: Number.isFinite(entryCommissionUsd) ? entryCommissionUsd : 0,
         timeframe: ord.timeframe,
         tag: ord.tag,
         maePrice: fillPrice,
@@ -496,7 +522,8 @@ export function processBarForBroker(params: {
 
         if (protection.autoBreakEvenEnabled && (protection.autoBreakEvenTriggerPips ?? 0) > 0) {
           const triggerDist = pipsToPrice(protection.autoBreakEvenTriggerPips!, symbol);
-          const offsetDist = pipsToPrice(Math.max(0, protection.autoBreakEvenOffsetPips ?? 0), symbol);
+          const rawOffset = protection.autoBreakEvenOffsetPips ?? 0;
+          const offsetDist = pipsToPrice(Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0, symbol);
           if (profitDist >= triggerDist) {
             const beSl = roundPrice(
               symbol,
@@ -565,6 +592,9 @@ export function getPositionUnrealized(
   pos: OpenPosition,
   currentPrice: number
 ): { pnlUsd: number; pnlPips: number; rMultiple: number } {
+  if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
+    return { pnlUsd: 0, pnlPips: 0, rMultiple: 0 };
+  }
   const pnlUsd = Number(
     calculatePnlUsd(pos.symbol, pos.side, pos.entryPrice, currentPrice, pos.lots).toFixed(2)
   );

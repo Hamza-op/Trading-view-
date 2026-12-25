@@ -3,12 +3,14 @@ import { INSTRUMENTS, formatPrice, getUsdPerPriceUnitPerLot, priceToPips } from 
 import {
   CanvasMapper,
   ScreenPoint,
+  applyLineStyle,
   computeAnchoredVWAP,
   computeFRVP,
   hexToRgba,
 } from '../math';
 
 function formatElapsed(sec: number): string {
+  if (!Number.isFinite(sec)) return '0m';
   const abs = Math.abs(sec);
   const days = Math.floor(abs / 86400);
   const hours = Math.floor((abs % 86400) / 3600);
@@ -16,6 +18,22 @@ function formatElapsed(sec: number): string {
   if (days > 0) return `${days}d ${hours}h`;
   if (hours > 0) return `${hours}h ${mins}m`;
   return `${mins}m`;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
 }
 
 export function renderForecastingDrawing(
@@ -30,25 +48,40 @@ export function renderForecastingDrawing(
   const p1 = pts[1];
   const plotW = mapper.plotWidth ?? mapper.width;
   const plotH = mapper.plotHeight ?? mapper.height;
+  const strokeAlpha = style.showBorder === false ? 0 : (style.strokeOpacity ?? 1);
+  const fillAlpha = style.showFill === false ? 0 : style.fillOpacity;
 
   ctx.save();
+  ctx.textBaseline = 'alphabetic';
 
-  if (tool === 'long_position' || tool === 'short_position') {
+  if ((tool === 'long_position' || tool === 'short_position') && drawing.points[0]) {
     const isLong = tool === 'long_position';
     const entryPrice = drawing.points[0].price;
+    if (!Number.isFinite(entryPrice)) {
+      ctx.restore();
+      return;
+    }
     const stopPrice =
       drawing.positionMeta?.stopPrice ?? (isLong ? entryPrice * 0.996 : entryPrice * 1.004);
     const targetPrice =
       drawing.positionMeta?.targetPrice ?? (isLong ? entryPrice * 1.008 : entryPrice * 0.992);
-    const riskPercent = drawing.positionMeta?.riskPercent ?? 1;
-    const accountSize = drawing.positionMeta?.accountSize ?? 100000;
+    const riskPercent =
+      Number.isFinite(drawing.positionMeta?.riskPercent) && (drawing.positionMeta?.riskPercent ?? 0) > 0
+        ? drawing.positionMeta!.riskPercent
+        : 1;
+    const accountSize =
+      Number.isFinite(drawing.positionMeta?.accountSize) && (drawing.positionMeta?.accountSize ?? 0) > 0
+        ? drawing.positionMeta!.accountSize
+        : 100000;
 
     const x1 = p0.x;
     const x2 = p1 ? Math.max(p0.x + 48, p1.x) : p0.x + 140;
     const boxW = x2 - x1;
     const yEntry = p0.y;
-    const yStop = mapper.priceToY(stopPrice) ?? yEntry + (isLong ? 45 : -45);
-    const yTarget = mapper.priceToY(targetPrice) ?? yEntry + (isLong ? -90 : 90);
+    const rawYStop = mapper.priceToY(stopPrice);
+    const rawYTarget = mapper.priceToY(targetPrice);
+    const yStop = rawYStop != null && Number.isFinite(rawYStop) ? rawYStop : yEntry + (isLong ? 45 : -45);
+    const yTarget = rawYTarget != null && Number.isFinite(rawYTarget) ? rawYTarget : yEntry + (isLong ? -90 : 90);
 
     // Target (Profit) Zone
     const targetTop = Math.min(yEntry, yTarget);
@@ -80,19 +113,25 @@ export function renderForecastingDrawing(
     const rr = riskDist > 0 ? rewardDist / riskDist : 0;
     const stopPips = Math.abs(priceToPips(riskDist, mapper.symbol));
     const targetPips = Math.abs(priceToPips(rewardDist, mapper.symbol));
-    const stopPct = (riskDist / Math.max(1e-9, entryPrice)) * 100;
-    const targetPct = (rewardDist / Math.max(1e-9, entryPrice)) * 100;
+    const absEntry = Math.max(1e-9, Math.abs(entryPrice));
+    const stopPct = (riskDist / absEntry) * 100;
+    const targetPct = (rewardDist / absEntry) * 100;
 
     // TradingView-style Qty & Risk/Reward USD calculation
-    const spec = INSTRUMENTS[mapper.symbol];
+    const spec = INSTRUMENTS[mapper.symbol] ?? { minLot: 0.01, lotStep: 0.01 };
     const riskUsd = accountSize * (riskPercent / 100);
     const usdPerUnit = getUsdPerPriceUnitPerLot(mapper.symbol, entryPrice);
     const rawLots = riskDist > 0 && usdPerUnit > 0 ? riskUsd / (riskDist * usdPerUnit) : 0;
-    const lots = Math.max(spec.minLot, Math.floor(rawLots / spec.lotStep) * spec.lotStep);
-    const rewardUsd = riskUsd * rr;
+    const safeLotStep = spec.lotStep > 0 ? spec.lotStep : 0.01;
+    const lots =
+      Number.isFinite(rawLots) && rawLots > 0
+        ? Math.max(spec.minLot, Math.floor(rawLots / safeLotStep) * safeLotStep)
+        : 0;
+    const rewardUsd = Number.isFinite(riskUsd * rr) ? riskUsd * rr : 0;
 
     ctx.font = '600 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
 
     // Target badge (clamped neatly inside plot area)
     const tpText = `Target: ${formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd)} (+${targetPips.toFixed(1)}p · +${targetPct.toFixed(2)}%) · +$${rewardUsd.toFixed(0)}`;
@@ -100,11 +139,10 @@ export function renderForecastingDrawing(
     const tpX = Math.max(4, Math.min(plotW - tpW - 4, x1));
     const tpY = isLong ? Math.max(4, yTarget - 19) : Math.min(plotH - 20, yTarget + 2);
     ctx.fillStyle = '#089981';
-    ctx.beginPath();
-    ctx.roundRect(tpX, tpY, tpW, 17, 3);
+    drawRoundedRectPath(ctx, tpX, tpY, tpW, 17, 3);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(tpText, tpX + 6, tpY + 11.5);
+    ctx.fillText(tpText, tpX + 6, tpY + 9);
 
     // Center TradingView R:R + Qty + Risk Banner
     const rrText = `${isLong ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(2)} · Qty ${lots.toFixed(2)} (${riskPercent}%)`;
@@ -112,14 +150,13 @@ export function renderForecastingDrawing(
     const rrX = Math.max(4, Math.min(plotW - rrW - 4, x1 + Math.max(6, (boxW - rrW) / 2)));
     const rrY = Math.max(4, Math.min(plotH - 22, yEntry - 9.5));
     ctx.fillStyle = 'rgba(30, 34, 45, 0.96)';
-    ctx.beginPath();
-    ctx.roundRect(rrX, rrY, rrW, 19, 3);
+    drawRoundedRectPath(ctx, rrX, rrY, rrW, 19, 3);
     ctx.fill();
     ctx.strokeStyle = '#4A4A4A';
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = '#F2F2F2';
-    ctx.fillText(rrText, rrX + 7, rrY + 12.5);
+    ctx.fillText(rrText, rrX + 7, rrY + 10);
 
     // Stop badge
     const slText = `Stop: ${formatPrice(stopPrice, mapper.symbol, mapper.invertJpyUsd)} (-${stopPips.toFixed(1)}p · -${stopPct.toFixed(2)}%) · -$${riskUsd.toFixed(0)}`;
@@ -127,41 +164,45 @@ export function renderForecastingDrawing(
     const slX = Math.max(4, Math.min(plotW - slW - 4, x1));
     const slY = isLong ? Math.min(plotH - 20, yStop + 2) : Math.max(4, yStop - 19);
     ctx.fillStyle = '#F23645';
-    ctx.beginPath();
-    ctx.roundRect(slX, slY, slW, 17, 3);
+    drawRoundedRectPath(ctx, slX, slY, slW, 17, 3);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(slText, slX + 6, slY + 11.5);
-  } else if (tool === 'anchored_vwap') {
+    ctx.fillText(slText, slX + 6, slY + 9);
+  } else if (tool === 'anchored_vwap' && drawing.points[0]) {
     const anchorTime = drawing.points[0].time;
     const series = computeAnchoredVWAP(mapper.candles, anchorTime);
     if (series.length > 0) {
-      ctx.strokeStyle = style.strokeColor || '#FBC02D';
-      ctx.lineWidth = Math.max(1.5, style.lineWidth);
-      ctx.beginPath();
-      let started = false;
-      for (const pt of series) {
-        const x = mapper.timeToX(pt.time);
-        const y = mapper.priceToY(pt.value);
-        if (x == null || y == null) continue;
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
+      if (strokeAlpha > 0 && style.lineWidth > 0) {
+        ctx.strokeStyle = hexToRgba(style.strokeColor || '#FBC02D', strokeAlpha);
+        ctx.lineWidth = Math.max(1.5, style.lineWidth);
+        applyLineStyle(ctx, style.lineStyle);
+        ctx.beginPath();
+        let started = false;
+        for (const pt of series) {
+          const x = mapper.timeToX(pt.time);
+          const y = mapper.priceToY(pt.value);
+          if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
         }
+        ctx.stroke();
       }
-      ctx.stroke();
 
       // Anchor pin
-      ctx.fillStyle = style.strokeColor || '#FBC02D';
+      ctx.setLineDash([]);
+      ctx.fillStyle = hexToRgba(style.strokeColor || '#FBC02D', Math.max(0.4, strokeAlpha));
       ctx.beginPath();
       ctx.arc(p0.x, p0.y, 4, 0, Math.PI * 2);
       ctx.fill();
       ctx.font = '600 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
       ctx.fillText('AVWAP', p0.x + 6, p0.y - 6);
     }
-  } else if (tool === 'frvp' && p1) {
+  } else if (tool === 'frvp' && p1 && drawing.points[0] && drawing.points[1]) {
     const t0 = drawing.points[0].time;
     const t1 = drawing.points[1].time;
     const profile = computeFRVP(mapper.candles, t0, t1, 28);
@@ -171,6 +212,7 @@ export function renderForecastingDrawing(
 
     // Vertical boundary guides
     ctx.strokeStyle = 'rgba(120, 123, 134, 0.4)';
+    ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(xLeft, 0);
@@ -185,9 +227,10 @@ export function renderForecastingDrawing(
       for (const bin of profile.bins) {
         const yTop = mapper.priceToY(bin.priceHigh);
         const yBot = mapper.priceToY(bin.priceLow);
-        if (yTop == null || yBot == null) continue;
-        const barH = Math.max(1.5, Math.abs(yBot - yTop) - 1);
+        if (yTop == null || yBot == null || !Number.isFinite(yTop) || !Number.isFinite(yBot)) continue;
         const yMin = Math.min(yTop, yBot);
+        const barH = Math.max(1.5, Math.abs(yBot - yTop) - 1);
+        if (yMin + barH < 0 || yMin > plotH) continue;
         const inVA = bin.priceMid >= profile.valPrice && bin.priceMid <= profile.vahPrice;
 
         const buyW = (bin.buyVol / profile.maxBinVol) * maxBarW;
@@ -201,46 +244,65 @@ export function renderForecastingDrawing(
 
       const drawLevel = (price: number, color: string, tag: string, dashed = false) => {
         const y = mapper.priceToY(price);
-        if (y == null) return;
+        if (y == null || !Number.isFinite(y)) return;
+        const endX = style.extendRight ? plotW : xRight;
         ctx.strokeStyle = color;
         ctx.lineWidth = tag === 'POC' ? 2 : 1;
         ctx.setLineDash(dashed ? [4, 3] : []);
         ctx.beginPath();
         ctx.moveTo(xLeft, y);
-        ctx.lineTo(style.extendRight ? plotW : xRight, y);
+        ctx.lineTo(endX, y);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.fillStyle = color;
         ctx.font = '600 10px "JetBrains Mono", monospace';
+        const lbl = `${tag} ${formatPrice(price, mapper.symbol, mapper.invertJpyUsd)}`;
+        const lblW = ctx.measureText(lbl).width;
+        const lx = style.extendRight
+          ? plotW - lblW - 6
+          : Math.max(4, Math.min(plotW - lblW - 6, xRight + 4));
         ctx.textAlign = 'left';
-        ctx.fillText(
-          `${tag} ${formatPrice(price, mapper.symbol, mapper.invertJpyUsd)}`,
-          Math.min(plotW - 95, xRight + 4),
-          y + 3
-        );
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lbl, lx, Math.max(12, y - 2));
       };
 
       drawLevel(profile.pocPrice, '#F23645', 'POC', false);
       drawLevel(profile.vahPrice, '#2962FF', 'VAH', true);
       drawLevel(profile.valPrice, '#2962FF', 'VAL', true);
     }
-  } else if ((tool === 'price_range' || tool === 'date_range' || tool === 'date_price_range' || tool === 'measure') && p1) {
+  } else if (
+    (tool === 'price_range' || tool === 'date_range' || tool === 'date_price_range' || tool === 'measure') &&
+    p1 &&
+    drawing.points[0] &&
+    drawing.points[1]
+  ) {
     const x1 = Math.min(p0.x, p1.x);
     const y1 = Math.min(p0.y, p1.y);
     const w = Math.abs(p1.x - p0.x);
     const h = Math.abs(p1.y - p0.y);
-    const dp = drawing.points[1].price - drawing.points[0].price;
+    const basePrice = drawing.points[0].price;
+    const dp = drawing.points[1].price - basePrice;
     const isBull = dp >= 0;
     const color = tool === 'measure' ? (isBull ? '#2962FF' : '#F23645') : style.strokeColor;
+    const boxFillAlpha = tool === 'measure' ? 0.16 : fillAlpha;
+    const boxStrokeAlpha = tool === 'measure' ? 0.85 : strokeAlpha;
 
-    ctx.fillStyle = hexToRgba(color, 0.16);
-    ctx.fillRect(x1, y1, w, h);
-    ctx.strokeStyle = hexToRgba(color, 0.85);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x1, y1, w, h);
+    if (boxFillAlpha > 0) {
+      ctx.fillStyle = hexToRgba(tool === 'measure' ? color : style.fillColor, boxFillAlpha);
+      ctx.fillRect(x1, y1, w, h);
+    }
+    if (boxStrokeAlpha > 0 && (tool === 'measure' || style.lineWidth > 0)) {
+      ctx.strokeStyle = hexToRgba(color, boxStrokeAlpha);
+      ctx.lineWidth = tool === 'measure' ? 1 : style.lineWidth;
+      if (tool !== 'measure') applyLineStyle(ctx, style.lineStyle);
+      ctx.strokeRect(x1, y1, w, h);
+    }
 
     // Center crosshair arrows (TradingView Measure style)
+    ctx.setLineDash([]);
     if (w > 6 && h > 6) {
+      ctx.strokeStyle = hexToRgba(color, Math.max(0.5, boxStrokeAlpha));
+      ctx.lineWidth = 1;
       const midX = x1 + w / 2;
       const midY = y1 + h / 2;
       ctx.beginPath();
@@ -266,7 +328,7 @@ export function renderForecastingDrawing(
     }
 
     const pips = priceToPips(dp, mapper.symbol);
-    const pct = (dp / Math.max(1e-9, drawing.points[0].price)) * 100;
+    const pct = Math.abs(basePrice) > 1e-9 ? (dp / Math.abs(basePrice)) * 100 : 0;
     const dt = Math.abs(drawing.points[1].time - drawing.points[0].time);
     const tMin = Math.min(drawing.points[0].time, drawing.points[1].time);
     const tMax = Math.max(drawing.points[0].time, drawing.points[1].time);
@@ -276,7 +338,8 @@ export function renderForecastingDrawing(
       tool === 'date_range'
         ? `${barCount} bars · ${formatElapsed(dt)}`
         : `${dp >= 0 ? '+' : ''}${formatPrice(dp, mapper.symbol, mapper.invertJpyUsd)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${pips >= 0 ? '+' : ''}${pips.toFixed(1)}p`;
-    const line2 = tool === 'price_range' ? '' : `${barCount} bars · ${formatElapsed(dt)}`;
+    const line2 =
+      tool === 'price_range' || tool === 'date_range' ? '' : `${barCount} bars · ${formatElapsed(dt)}`;
 
     ctx.font = '600 10.5px "JetBrains Mono", monospace';
     const tw = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 18;
@@ -285,19 +348,20 @@ export function renderForecastingDrawing(
     const by = y1 + h + 8 > plotH - bh ? Math.max(8, y1 - bh - 8) : y1 + h + 8;
 
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.roundRect(bx, by, tw, bh, 4);
+    drawRoundedRectPath(ctx, bx, by, tw, bh, 4);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
-    ctx.fillText(line1, bx + tw / 2, by + 14.5);
-    if (line2) ctx.fillText(line2, bx + tw / 2, by + 29);
-  } else if ((tool === 'bars_pattern' || tool === 'ghost_feed') && p1) {
+    ctx.textBaseline = 'middle';
+    ctx.fillText(line1, bx + tw / 2, line2 ? by + 11.5 : by + bh / 2 + 0.5);
+    if (line2) ctx.fillText(line2, bx + tw / 2, by + 25.5);
+  } else if ((tool === 'bars_pattern' || tool === 'ghost_feed') && p1 && drawing.points[0] && drawing.points[1]) {
     const tMin = Math.min(drawing.points[0].time, drawing.points[1].time);
     const tMax = Math.max(drawing.points[0].time, drawing.points[1].time);
     const slice = mapper.candles.filter((c) => c.time >= tMin && c.time <= tMax);
 
-    ctx.strokeStyle = hexToRgba(style.strokeColor, 0.7);
+    ctx.strokeStyle = hexToRgba(style.strokeColor, Math.max(0.2, strokeAlpha * 0.7));
+    ctx.lineWidth = Math.max(1, style.lineWidth);
     ctx.setLineDash([4, 3]);
     ctx.strokeRect(
       Math.min(p0.x, p1.x),
@@ -310,12 +374,14 @@ export function renderForecastingDrawing(
     if (slice.length > 1) {
       const originPrice = slice[0].close;
       const targetPrice = drawing.points[1].price;
-      const scaleX = Math.max(4, Math.abs(p1.x - p0.x) / slice.length);
+      const scaleX = Math.max(2, Math.abs(p1.x - p0.x) / slice.length);
       const startX = Math.max(p0.x, p1.x) + 6;
 
       for (let i = 0; i < slice.length; i++) {
-        const c = slice[i];
         const x = startX + i * scaleX;
+        if (x > plotW + 20) break;
+        if (x < -20) continue;
+        const c = slice[i];
         const offsetO = targetPrice + (c.open - originPrice);
         const offsetH = targetPrice + (c.high - originPrice);
         const offsetL = targetPrice + (c.low - originPrice);
@@ -341,9 +407,9 @@ export function renderForecastingDrawing(
         ctx.lineTo(x, yL);
         ctx.stroke();
         ctx.fillRect(
-          x - Math.max(1.5, scaleX * 0.35),
+          x - Math.max(1.2, scaleX * 0.35),
           Math.min(yO, yC),
-          Math.max(3, scaleX * 0.7),
+          Math.max(2.4, scaleX * 0.7),
           Math.max(1.5, Math.abs(yC - yO))
         );
       }

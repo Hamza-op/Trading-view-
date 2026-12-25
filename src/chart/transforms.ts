@@ -38,32 +38,46 @@ export function toHeikinAshi(candles: Candle[]): Candle[] {
 export function toRenko(candles: Candle[], customBrickSize = 0): Candle[] {
   if (candles.length < 2) return candles;
 
-  let brickSize = customBrickSize;
+  let brickSize = Number.isFinite(customBrickSize) ? customBrickSize : 0;
   if (brickSize <= 0) {
     // Compute mean True Range over available candles (capped at last 50)
     let trSum = 0;
+    let trCount = 0;
     const start = Math.max(1, candles.length - 50);
     for (let i = start; i < candles.length; i++) {
       const c = candles[i];
       const prevClose = candles[i - 1].close;
+      if (
+        !Number.isFinite(c.high) ||
+        !Number.isFinite(c.low) ||
+        !Number.isFinite(prevClose)
+      ) {
+        continue;
+      }
       const tr = Math.max(c.high - c.low, Math.abs(c.high - prevClose), Math.abs(c.low - prevClose));
       trSum += tr;
+      trCount += 1;
     }
-    const avgTr = trSum / Math.max(1, candles.length - start);
-    brickSize = Math.max(avgTr * 0.85, candles[0].close * 0.0005);
+    const avgTr = trCount > 0 ? trSum / trCount : 0;
+    const baseClose = Number.isFinite(candles[0].close) ? Math.abs(candles[0].close) : 0;
+    brickSize = Math.max(avgTr * 0.85, baseClose * 0.0005);
   }
+  if (!Number.isFinite(brickSize) || brickSize <= 0) return candles;
 
+  const MAX_RENKO_BRICKS = 2000;
   const bricks: Candle[] = [];
   let lastBrickClose = Math.round(candles[0].close / brickSize) * brickSize;
   let lastDir: 1 | -1 | 0 = 0;
   let lastTime = candles[0].time;
 
   for (let i = 1; i < candles.length; i++) {
+    if (bricks.length >= MAX_RENKO_BRICKS) break;
     const c = candles[i];
     const price = c.close;
+    if (!Number.isFinite(price)) continue;
     let diff = price - lastBrickClose;
 
-    while (Math.abs(diff) >= brickSize) {
+    while (Math.abs(diff) >= brickSize && bricks.length < MAX_RENKO_BRICKS) {
       const dir: 1 | -1 = diff > 0 ? 1 : -1;
       // Standard Renko reversal requires 2x brick size move from previous brick close
       if (lastDir !== 0 && dir !== lastDir && Math.abs(diff) < brickSize * 2) {
@@ -86,7 +100,6 @@ export function toRenko(candles: Candle[], customBrickSize = 0): Candle[] {
       lastDir = dir;
       lastTime = brickTime;
       diff = price - lastBrickClose;
-      if (bricks.length > 2000) break;
     }
   }
 
@@ -106,6 +119,7 @@ export function formatTimestampInTz(
   tz: TimezoneId,
   includeSeconds = false
 ): string {
+  if (!Number.isFinite(unixSec)) return '';
   try {
     return new Intl.DateTimeFormat('en-GB', {
       timeZone: tz,
@@ -118,12 +132,18 @@ export function formatTimestampInTz(
       hour12: false,
     }).format(new Date(unixSec * 1000));
   } catch {
-    return new Date(unixSec * 1000).toISOString().replace('T', ' ').slice(0, 16);
+    return new Date(unixSec * 1000)
+      .toISOString()
+      .replace('T', ' ')
+      .slice(0, includeSeconds ? 19 : 16);
   }
 }
 
 export function formatBarCountdown(lastBarTimeSec: number, tfSec: number, nowSec: number): string {
-  const nextClose = lastBarTimeSec + tfSec;
+  if (!Number.isFinite(lastBarTimeSec) || !Number.isFinite(tfSec) || !Number.isFinite(nowSec)) {
+    return '00:00';
+  }
+  const nextClose = lastBarTimeSec + Math.max(1, tfSec);
   const rem = Math.max(0, nextClose - nowSec);
   const h = Math.floor(rem / 3600);
   const m = Math.floor((rem % 3600) / 60);

@@ -200,12 +200,25 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     windowEndSec: null,
   }));
   const isExpandingHistoryRef = useRef(false);
+  const rangeUpdateTimerRef = useRef<number | null>(null);
   const pendingRangeAnchorRef = useRef<{
     anchorTime: number;
     oldIdx: number;
     prevFrom: number;
     visibleSpan: number;
+    prevFirstTime: number;
   } | null>(null);
+  const olderFetchAbortRef = useRef<AbortController | null>(null);
+  const exhaustedOlderMapRef = useRef<Map<string, number>>(new Map());
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+  const lastFreehandScreenRef = useRef<{ x: number; y: number } | null>(null);
+  const lastMarkersSigRef = useRef<string>('');
+  const lastIndMetaRef = useRef<{
+    len: number;
+    firstTime: number;
+    lastTime: number;
+    paramsKey: string;
+  }>({ len: 0, firstTime: 0, lastTime: 0, paramsKey: '' });
 
   // Drawing interaction refs (avoiding React re-renders during 60fps pointer drags)
   const draftDrawingRef = useRef<DrawingObject | null>(null);
@@ -260,7 +273,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const [indicatorsExpanded, setIndicatorsExpanded] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
-  const [clockText, setClockText] = useState<string>('');
+  const [sessionMinuteTick, setSessionMinuteTick] = useState<number>(() => Math.floor(Date.now() / 60000));
   const [activeRangePreset, setActiveRangePreset] = useState<string | null>(null);
   const [realCandlesState, setRealCandlesState] = useState<{
     symbol: ChartPaneState['symbol'];
@@ -308,6 +321,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const liveTick = useTradingStore((s) => s.liveTicks[pane.symbol]);
   const symbolSyncedAt = serverDataset?.syncedAt ?? 0;
   const lastProcessedStepSeqRef = useRef(0);
+  const htfPatchSeqRef = useRef(0);
   const lastLive1mRef = useRef<{ time: number; volume: number } | null>(null);
   const forceFullSeriesSyncRef = useRef(false);
   const lastRenderedSeriesMetaRef = useRef<{
@@ -435,9 +449,29 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     activeWindowEndSec,
   };
 
+  const scheduleRangeUpdateClear = useCallback((delayMs = 40) => {
+    if (rangeUpdateTimerRef.current != null) {
+      window.clearTimeout(rangeUpdateTimerRef.current);
+    }
+    rangeUpdateTimerRef.current = window.setTimeout(() => {
+      rangeUpdateTimerRef.current = null;
+      isUpdatingRangeRef.current = false;
+      isExpandingHistoryRef.current = false;
+    }, delayMs);
+  }, []);
+
   // Fetch real candles from SQLite Market API ONLY on initial load, symbol/TF switch, or explicit replay jump
   // (Normal replay Play / Step Forward merges 1m execution bars incrementally in memory with zero HTTP fetches!)
   useEffect(() => {
+    // Cancel any in-flight left-edge range fetch from previous symbol/timeframe/replay state
+    if (olderFetchAbortRef.current) {
+      olderFetchAbortRef.current.abort();
+      olderFetchAbortRef.current = null;
+    }
+    realLoadingOlderRef.current = false;
+    pendingRangeAnchorRef.current = null;
+    exhaustedOlderMapRef.current.delete(`${pane.symbol}_${pane.timeframe}`);
+
     if (provenance !== 'real') {
       setIsLoadingCandles(false);
       setCandleLoadError(null);
@@ -557,28 +591,38 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
     if (replayStepEvent.direction === 'backward') {
       const targetTs = replayStepEvent.asOf;
-      let needsFullReload = false;
-      setRealCandlesState((prev) => {
-        if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || prev.candles.length === 0) {
-          return prev;
-        }
-        // Fast tail trim without allocating/blinking when stepping back within loaded buffer
-        let endIdx = prev.candles.length;
-        while (endIdx > 0 && prev.candles[endIdx - 1].time > targetTs) {
-          endIdx -= 1;
-        }
-        if (endIdx === 0) {
-          needsFullReload = true;
-          return prev;
-        }
-        if (endIdx === prev.candles.length) {
-          return prev;
-        }
-        return {
-          ...prev,
-          candles: prev.candles.slice(0, endIdx),
-        };
-      });
+      const curCandles = realCandlesState.candles;
+      let syncEndIdx = curCandles.length;
+      while (syncEndIdx > 0 && curCandles[syncEndIdx - 1].time > targetTs) {
+        syncEndIdx -= 1;
+      }
+      const needsFullReload = curCandles.length > 0 && syncEndIdx === 0;
+
+      if (!needsFullReload && syncEndIdx < curCandles.length) {
+        setRealCandlesState((prev) => {
+          if (
+            prev.symbol !== pane.symbol ||
+            prev.timeframe !== pane.timeframe ||
+            prev.replayActive !== replayActive ||
+            prev.replayJumpSeq !== replayJumpSeq ||
+            prev.candles.length === 0
+          ) {
+            return prev;
+          }
+          // Fast tail trim without allocating/blinking when stepping back within loaded buffer
+          let endIdx = prev.candles.length;
+          while (endIdx > 0 && prev.candles[endIdx - 1].time > targetTs) {
+            endIdx -= 1;
+          }
+          if (endIdx === 0 || endIdx === prev.candles.length) {
+            return prev;
+          }
+          return {
+            ...prev,
+            candles: prev.candles.slice(0, endIdx),
+          };
+        });
+      }
 
       const stepTf = replayStepEvent.stepTf;
       const isHtfPartial =
@@ -586,6 +630,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
       if (needsFullReload) {
         // Rare edge case: rewound past entire loaded buffer — silently reload without blanking existing chart
+        const patchSeq = ++htfPatchSeqRef.current;
         void fetchChartCandlesWindow({
           symbol: pane.symbol,
           tf: pane.timeframe,
@@ -593,9 +638,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           limit: computeJumpFetchLimit(pane.timeframe, replayContextHours),
         })
           .then((res) => {
+            if (patchSeq !== htfPatchSeqRef.current) return;
             if (res.candles.length > 0) {
               setRealCandlesState((prev) => {
-                if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || !prev.replayActive) {
+                if (
+                  prev.symbol !== pane.symbol ||
+                  prev.timeframe !== pane.timeframe ||
+                  !prev.replayActive ||
+                  prev.replayJumpSeq !== replayJumpSeq
+                ) {
                   return prev;
                 }
                 return { ...prev, candles: res.candles };
@@ -605,6 +656,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           .catch(() => {});
       } else if (isHtfPartial) {
         // On a higher-timeframe pane during a smaller-TF step back, silently patch just the partial tail candle
+        const patchSeq = ++htfPatchSeqRef.current;
         void fetchChartCandlesWindow({
           symbol: pane.symbol,
           tf: pane.timeframe,
@@ -612,6 +664,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           limit: 2,
         })
           .then((res) => {
+            if (patchSeq !== htfPatchSeqRef.current) return;
             if (res.candles.length === 0) return;
             const tail = res.candles[res.candles.length - 1];
             setRealCandlesState((prev) => {
@@ -619,6 +672,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 prev.symbol !== pane.symbol ||
                 prev.timeframe !== pane.timeframe ||
                 !prev.replayActive ||
+                prev.replayJumpSeq !== replayJumpSeq ||
                 prev.candles.length === 0
               ) {
                 return prev;
@@ -647,7 +701,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     if (replayStepEvent.bars.length === 0) return;
 
     setRealCandlesState((prev) => {
-      if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe) {
+      if (
+        prev.symbol !== pane.symbol ||
+        prev.timeframe !== pane.timeframe ||
+        prev.replayActive !== replayActive ||
+        prev.replayJumpSeq !== replayJumpSeq
+      ) {
         return prev;
       }
       const merged = mergeExecBarsIntoChartCandles(prev.candles, replayStepEvent.bars, pane.timeframe, pane.symbol);
@@ -662,6 +721,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     replayActive,
     provenance,
     replayStepEvent,
+    replayContextHours,
     pane.symbol,
     pane.timeframe,
     replayJumpSeq,
@@ -669,6 +729,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     realCandlesState.timeframe,
     realCandlesState.replayActive,
     realCandlesState.replayJumpSeq,
+    realCandlesState.candles,
   ]);
 
   // Real-time live candle updates from /api/live/stream (strictly disabled during Bar Replay)
@@ -678,7 +739,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const recentBars = liveTick.recentBars;
     const tfCandles = liveTick.tfCandles;
     setRealCandlesState((prev) => {
-      if (prev.symbol !== pane.symbol || prev.timeframe !== pane.timeframe || prev.candles.length === 0) {
+      if (
+        prev.replayActive ||
+        prev.symbol !== pane.symbol ||
+        prev.timeframe !== pane.timeframe ||
+        prev.candles.length === 0
+      ) {
         return prev;
       }
       const { candles, changed, reconciledPastBar, nextLive1m } = applyLiveCandleTick(
@@ -777,13 +843,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const lastCandle = baseLastCandle;
   const prevCandle = displayCandles[displayCandles.length - 2] ?? lastCandle;
 
-  // Countdown to bar close timer
+  // Countdown to bar close timer (static during Bar Replay so paused replay does zero idle re-renders)
   useEffect(() => {
     if (!chartSettings.showCountdown || !lastCandle) {
       setCountdownText('');
       return;
     }
-    const tfSec = TIMEFRAME_SECONDS[pane.timeframe];
     const update = () => {
       if (replayActive && replayTimestamp != null) {
         const range = getBucketSessionRange(
@@ -807,6 +872,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
     };
     update();
+    if (replayActive) return;
     const id = setInterval(update, 1000);
     return () => clearInterval(id);
   }, [chartSettings.showCountdown, lastCandle, pane.timeframe, pane.symbol, replayActive, replayTimestamp]);
@@ -829,21 +895,22 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       );
 
     const xToTime = (x: number): number | null => {
+      if (!Number.isFinite(x)) return null;
       const direct = timeScale.coordinateToTime(x);
-      if (typeof direct === 'number') return direct;
+      if (typeof direct === 'number' && Number.isFinite(direct)) return direct;
       if (candles.length === 0) return null;
       const first = candles[0];
       const last = candles[candles.length - 1];
       const xFirst = timeScale.timeToCoordinate(first.time as Time);
       const xLast = timeScale.timeToCoordinate(last.time as Time);
-      if (xFirst != null && x <= xFirst) {
+      if (xFirst != null && Number.isFinite(xFirst) && x <= xFirst) {
         return Math.round(first.time + ((x - xFirst) / barSpacing) * tfSec);
       }
-      if (xLast != null && x >= xLast) {
+      if (xLast != null && Number.isFinite(xLast) && x >= xLast) {
         return Math.round(last.time + ((x - xLast) / barSpacing) * tfSec);
       }
       const logical = timeScale.coordinateToLogical(x);
-      if (logical == null) return null;
+      if (logical == null || !Number.isFinite(logical)) return null;
       const idx = Math.round(logical);
       if (idx >= 0 && idx < candles.length) return candles[idx].time;
       if (idx < 0) return first.time + idx * tfSec;
@@ -1191,7 +1258,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         const ctx = out.getContext('2d');
         if (!ctx) return null;
         ctx.drawImage(baseCanvas, 0, 0);
-        if (overlay) {
+        if (overlay && overlay.width > 0 && overlay.height > 0) {
           ctx.drawImage(overlay, 0, 0, overlay.clientWidth * (baseCanvas.width / Math.max(1, chartHostRef.current?.clientWidth || overlay.clientWidth)), overlay.clientHeight * (baseCanvas.height / Math.max(1, chartHostRef.current?.clientHeight || overlay.clientHeight)));
         }
         return out.toDataURL('image/png');
@@ -1330,58 +1397,142 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const bounds = getDatasetTimeBounds(ctx.symbol, ctx.customDataset);
 
       // Seamless Left-Edge Historical Expansion (real market data range fetch)
-      if (logicalRange.from < 30 && candles[0].time > bounds.minTime + tfSec) {
-        const oldIdx = Math.min(candles.length - 1, Math.max(0, Math.round(logicalRange.from) + 12));
-        const anchorTime = candles[oldIdx].time;
-        const visibleSpan = logicalRange.to - logicalRange.from;
+      const MAX_LEFT_EXPAND_BARS = 8000;
+      if (
+        logicalRange.from < 80 &&
+        candles.length < MAX_LEFT_EXPAND_BARS &&
+        candles[0].time > bounds.minTime + tfSec
+      ) {
+        const oldestLoaded = candles[0].time;
+        const exhaustedKey = `${ctx.symbol}_${ctx.timeframe}`;
+        const exhaustedTs = exhaustedOlderMapRef.current.get(exhaustedKey);
+        if (exhaustedTs != null && oldestLoaded <= exhaustedTs) return;
 
         if (ctx.provenance === 'real') {
           if (realLoadingOlderRef.current) return;
-          realLoadingOlderRef.current = true;
-          const oldestLoaded = candles[0].time;
-          const fetchSpanSec = Math.max(86400 * 3, tfSec * 1200);
-          const fetchFrom = Math.max(bounds.minTime, oldestLoaded - fetchSpanSec);
+          const prevFrom = logicalRange.from;
+          const visibleSpan = logicalRange.to - logicalRange.from;
+          const oldIdx = Math.min(candles.length - 1, Math.max(0, Math.round(prevFrom) + 12));
+          const anchorTime = candles[oldIdx].time;
+          const reqReplayActive = ctx.replayActive;
+          const reqReplayJumpSeq = useTradingStore.getState().replayJumpSeq;
+
+          // Tighter chunk span for fast loads (especially 1m: 800 bars instead of 4,320!)
+          const baseSpanSec = tfSec * 800;
           const fetchTo = oldestLoaded - 1;
+          const fetchFrom = Math.max(bounds.minTime, oldestLoaded - baseSpanSec);
           if (fetchTo <= fetchFrom) {
-            realLoadingOlderRef.current = false;
+            exhaustedOlderMapRef.current.set(exhaustedKey, oldestLoaded);
             return;
           }
+
+          if (olderFetchAbortRef.current) {
+            olderFetchAbortRef.current.abort();
+          }
+          const ac = new AbortController();
+          olderFetchAbortRef.current = ac;
+          realLoadingOlderRef.current = true;
           setIsLoadingCandles(true);
-          pendingRangeAnchorRef.current = {
-            anchorTime,
-            oldIdx,
-            prevFrom: logicalRange.from,
-            visibleSpan,
-          };
-          void fetchChartCandlesRange({
-            symbol: ctx.symbol,
-            tf: ctx.timeframe,
-            from: fetchFrom,
-            to: fetchTo,
-          })
-            .then((res) => {
-              if (res.candles.length > 0) {
-                setRealCandlesState((prev) => {
-                  if (prev.symbol !== ctx.symbol || prev.timeframe !== ctx.timeframe) return prev;
-                  const seen = new Set(prev.candles.map((c) => c.time));
-                  const older = res.candles.filter((c) => !seen.has(c.time));
-                  if (older.length === 0) return prev;
-                  const merged = [...older, ...prev.candles];
-                  // Keep RAM capped smoothly around 5,000 bars
-                  const capped = merged.length > 5500 ? merged.slice(0, 5500) : merged;
-                  return { ...prev, candles: capped };
+
+          const loadOlderChunk = async () => {
+            try {
+              let spanSec = baseSpanSec;
+              let cursorTo = fetchTo;
+              let collected: Candle[] = [];
+              // Step across empty weekend/holiday gaps (up to 3 expanding attempts) before giving up
+              for (let attempt = 0; attempt < 3; attempt++) {
+                if (ac.signal.aborted) return;
+                const chunkFrom = Math.max(bounds.minTime, cursorTo - spanSec + 1);
+                if (cursorTo < chunkFrom) break;
+                const res = await fetchChartCandlesRange({
+                  symbol: ctx.symbol,
+                  tf: ctx.timeframe,
+                  from: chunkFrom,
+                  to: cursorTo,
+                  signal: ac.signal,
                 });
-              } else {
+                if (ac.signal.aborted) return;
+                if (res.candles.length > 0) {
+                  collected = res.candles;
+                  break;
+                }
+                if (chunkFrom <= bounds.minTime) {
+                  exhaustedOlderMapRef.current.set(exhaustedKey, oldestLoaded);
+                  return;
+                }
+                cursorTo = chunkFrom - 1;
+                spanSec = Math.min(86400 * 30, spanSec * 3);
+              }
+
+              if (ac.signal.aborted) return;
+              if (collected.length === 0) {
+                exhaustedOlderMapRef.current.set(exhaustedKey, oldestLoaded);
+                return;
+              }
+
+              // Fast O(m) dedupe & strict ordering strictly before oldestLoaded
+              const older: Candle[] = [];
+              let prevT = -Infinity;
+              for (let i = 0; i < collected.length; i++) {
+                const c = collected[i];
+                if (c.time < oldestLoaded && c.time > prevT) {
+                  older.push(c);
+                  prevT = c.time;
+                }
+              }
+              if (older.length === 0) {
+                exhaustedOlderMapRef.current.set(exhaustedKey, oldestLoaded);
+                return;
+              }
+
+              // Re-read live viewport right before committing so scroll/zoom during fetch is preserved!
+              const liveLr = chart.timeScale().getVisibleLogicalRange();
+              const liveCandles = candlesRef.current;
+              const liveFrom = liveLr ? liveLr.from : prevFrom;
+              const liveSpan = liveLr ? liveLr.to - liveLr.from : visibleSpan;
+              const liveOldIdx =
+                liveCandles.length > 0
+                  ? Math.min(liveCandles.length - 1, Math.max(0, Math.round(liveFrom) + 12))
+                  : oldIdx;
+              const liveAnchorTime = liveCandles[liveOldIdx]?.time ?? anchorTime;
+              const liveFirstTime = liveCandles[0]?.time ?? oldestLoaded;
+
+              setRealCandlesState((prev) => {
+                if (
+                  prev.symbol !== ctx.symbol ||
+                  prev.timeframe !== ctx.timeframe ||
+                  prev.replayActive !== reqReplayActive ||
+                  prev.replayJumpSeq !== reqReplayJumpSeq
+                ) {
+                  return prev;
+                }
+                const prevFirst = prev.candles[0]?.time ?? Infinity;
+                const filteredOlder = older.filter((c) => c.time < prevFirst);
+                if (filteredOlder.length === 0) return prev;
+                pendingRangeAnchorRef.current = {
+                  anchorTime: liveAnchorTime,
+                  oldIdx: liveOldIdx,
+                  prevFrom: liveFrom,
+                  visibleSpan: liveSpan,
+                  prevFirstTime: liveFirstTime,
+                };
+                // Preserve right-hand replay/live tail strictly (never slice off the tail!)
+                return { ...prev, candles: [...filteredOlder, ...prev.candles] };
+              });
+            } catch {
+              if (!ac.signal.aborted) {
                 pendingRangeAnchorRef.current = null;
               }
-            })
-            .catch(() => {
-              pendingRangeAnchorRef.current = null;
-            })
-            .finally(() => {
-              realLoadingOlderRef.current = false;
-              setIsLoadingCandles(false);
-            });
+            } finally {
+              if (olderFetchAbortRef.current === ac) {
+                olderFetchAbortRef.current = null;
+                realLoadingOlderRef.current = false;
+                setIsLoadingCandles(false);
+              }
+            }
+          };
+
+          void loadOlderChunk();
         }
         return;
       }
@@ -1590,12 +1741,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
           const base = zoomTargetRef.current ?? liveRange;
           const curSpan = base.to - base.from;
+          if (!(curSpan > 0) || !Number.isFinite(curSpan)) return;
           const zoomFactor = Math.pow(1.0018, clampedDelta);
           const nextSpan = Math.max(5, Math.min(4000, curSpan * zoomFactor));
           const isTrackpad = Math.abs(rawDeltaY) < 30;
           const clampedX = Math.max(0, Math.min(plotW, x));
           const anchor = ts.coordinateToLogical(clampedX) ?? (base.from + base.to) / 2;
-          const ratio = curSpan > 0 ? nextSpan / curSpan : 1;
+          const ratio = nextSpan / curSpan;
           animateZoomTo(
             anchor - (anchor - base.from) * ratio,
             anchor + (base.to - anchor) * ratio,
@@ -1995,8 +2147,11 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       startLiveOverlaySyncRef.current(550);
     };
     const onHostDblClick = () => {
-      const ps = chart.priceScale('right');
-      syncStoreAutoScale(Boolean(ps.options().autoScale));
+      requestAnimationFrame(() => {
+        if (chartApiRef.current !== chart) return;
+        const ps = chart.priceScale('right');
+        syncStoreAutoScale(Boolean(ps.options().autoScale));
+      });
       startLiveOverlaySyncRef.current(500);
     };
 
@@ -2245,6 +2400,18 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         cancelAnimationFrame(liveSyncRafRef.current);
         liveSyncRafRef.current = null;
       }
+      if (olderFetchAbortRef.current) {
+        olderFetchAbortRef.current.abort();
+        olderFetchAbortRef.current = null;
+      }
+      if (rangeUpdateTimerRef.current != null) {
+        window.clearTimeout(rangeUpdateTimerRef.current);
+        rangeUpdateTimerRef.current = null;
+      }
+      if (activeDragCleanupRef.current) {
+        activeDragCleanupRef.current();
+        activeDragCleanupRef.current = null;
+      }
       ro.disconnect();
       chart.remove();
       chartApiRef.current = null;
@@ -2359,11 +2526,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     } catch {
       // Range may be outside current pane bounds
     } finally {
-      setTimeout(() => {
-        isUpdatingRangeRef.current = false;
-      }, 30);
+      scheduleRangeUpdateClear(30);
     }
-  }, [syncTime, syncedTimeRange, pane.id]);
+  }, [syncTime, syncedTimeRange, pane.id, scheduleRangeUpdateClear]);
 
   // 6. Rebuild main series when chartType, colors, or symbol decimals change
   useEffect(() => {
@@ -2379,6 +2544,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       mainSeriesRef.current = null;
       markersPluginRef.current = null;
       bidAskLinesRef.current = [];
+      lastMarkersSigRef.current = '';
     }
 
     const priceFormat = {
@@ -2432,7 +2598,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         lineWidth: 2,
       });
     } else if (pane.chartType === 'baseline') {
-      const mid = lastCandle?.close ?? spec.basePrice;
+      const mid = candlesRef.current[candlesRef.current.length - 1]?.close ?? spec.basePrice;
       series = chart.addSeries(BaselineSeries, {
         ...commonSeriesOpts,
         baseValue: { type: 'price', price: mid },
@@ -2459,8 +2625,42 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
     mainSeriesRef.current = series;
     markersPluginRef.current = createSeriesMarkers(series, []);
+    // Immediately repopulate the rebuilt series so changing theme/color/wick/border NEVER blanks the chart!
+    const currentBars = candlesRef.current;
+    if (currentBars.length > 0) {
+      const isScalar =
+        pane.chartType === 'line' || pane.chartType === 'area' || pane.chartType === 'baseline';
+      if (isScalar) {
+        series.setData(currentBars.map((c) => ({ time: c.time as Time, value: c.close })));
+      } else {
+        series.setData(
+          currentBars.map((c) => ({
+            time: c.time as Time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+          }))
+        );
+      }
+      lastRenderedSeriesMetaRef.current = {
+        series,
+        symbol: pane.symbol,
+        timeframe: candlesTimeframeRef.current,
+        chartType: pane.chartType,
+        len: currentBars.length,
+        firstTime: currentBars[0].time,
+        lastTime: currentBars[currentBars.length - 1].time,
+      };
+      // Trigger Effect 7 to re-attach Bid/Ask lines & markers
+      forceFullSeriesSyncRef.current = true;
+    } else {
+      lastRenderedSeriesMetaRef.current.series = null;
+    }
+    scheduleOverlayRedrawRef.current();
   }, [
     pane.chartType,
+    pane.symbol,
     decimals,
     chartSettings.bullColor,
     chartSettings.bearColor,
@@ -2482,7 +2682,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const chart = chartApiRef.current;
     if (!series || !chart) return;
 
-    const anchor = pendingRangeAnchorRef.current;
+    const rawAnchor = pendingRangeAnchorRef.current;
+    // Only consume a left-edge anchor when the prepended older bars actually arrived!
+    const anchor =
+      rawAnchor &&
+      displayCandles.length > 0 &&
+      displayCandles[0].time < rawAnchor.prevFirstTime
+        ? rawAnchor
+        : null;
     if (anchor) {
       isUpdatingRangeRef.current = true;
     }
@@ -2492,19 +2699,36 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       pane.chartType === 'line' || pane.chartType === 'area' || pane.chartType === 'baseline';
     const forceFullSync = forceFullSeriesSyncRef.current;
     forceFullSeriesSyncRef.current = false;
+
     const canIncrementalUpdate =
       !anchor &&
       !forceFullSync &&
+      displayCandles.length > 0 &&
       meta.series === series &&
       meta.symbol === pane.symbol &&
       meta.timeframe === activeCandlesTimeframe &&
       meta.chartType === pane.chartType &&
-      pane.chartType !== 'heikin_ashi' &&
       pane.chartType !== 'renko' &&
       meta.len > 0 &&
       displayCandles.length >= meta.len &&
       displayCandles.length <= meta.len + 6 &&
-      displayCandles[0].time === meta.firstTime;
+      displayCandles[0].time === meta.firstTime &&
+      displayCandles[displayCandles.length - 1].time >= meta.lastTime;
+
+    // Update baseline anchor once real candles load (avoids stale spec.basePrice)
+    if (
+      pane.chartType === 'baseline' &&
+      meta.len === 0 &&
+      displayCandles.length > 0
+    ) {
+      try {
+        series.applyOptions({
+          baseValue: { type: 'price', price: displayCandles[displayCandles.length - 1].close },
+        });
+      } catch {
+        // ignore if unsupported
+      }
+    }
 
     if (canIncrementalUpdate) {
       // Update only the developing tail candle and any newly appended candle(s) -> 60fps zero-flicker replay!
@@ -2547,7 +2771,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       lastTime: displayCandles[displayCandles.length - 1]?.time ?? 0,
     };
 
-    // Restore exact screen coordinate immediately after prepending/sliding 3-year history chunks (zero viewport jump!)
+    // Restore exact screen coordinate immediately after prepending historical chunks (zero viewport jump!)
     if (anchor && displayCandles.length > 0) {
       pendingRangeAnchorRef.current = null;
       const newIdx = findNearestCandleIndexByTime(displayCandles, anchor.anchorTime);
@@ -2562,24 +2786,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           // ignore if out of bounds
         }
       }
-      setTimeout(() => {
-        isUpdatingRangeRef.current = false;
-        isExpandingHistoryRef.current = false;
-      }, 40);
-    } else {
+      scheduleRangeUpdateClear(40);
+    } else if (!rawAnchor) {
       isExpandingHistoryRef.current = false;
     }
 
-    // Bid/Ask lines
-    for (const line of bidAskLinesRef.current) {
-      try {
-        series.removePriceLine(line);
-      } catch {
-        // ignore
-      }
-    }
-    bidAskLinesRef.current = [];
-
+    // Bid/Ask lines (reuse existing IPriceLine instances via applyOptions to avoid remove/create churn every tick)
     if (chartSettings.showBidAsk && baseLastCandle) {
       const halfSpread = pipsToPrice(frictions[pane.symbol].spreadPips / 2, pane.symbol);
       const effectiveHalf = pane.symbol === 'USDJPY' && pane.invertJpyUsd ? halfSpread * 0.00004 : halfSpread;
@@ -2592,24 +2804,47 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const askLinePrice = useLiveSpread ? liveTick!.ask! : baseLastCandle.close + effectiveHalf;
       const bidLinePrice = useLiveSpread ? liveTick!.bid! : baseLastCandle.close - effectiveHalf;
       const isCompact = (chartHostRef.current?.clientWidth ?? 800) < 520;
-      bidAskLinesRef.current.push(
-        series.createPriceLine({
-          price: askLinePrice,
-          color: hexToRgba(chartSettings.askColor ?? '#F23645', 0.72),
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: isCompact ? '' : 'Ask',
-        }),
-        series.createPriceLine({
-          price: bidLinePrice,
-          color: hexToRgba(chartSettings.bidColor ?? '#089981', 0.72),
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: isCompact ? '' : 'Bid',
-        })
-      );
+      const askOpts = {
+        price: askLinePrice,
+        color: hexToRgba(chartSettings.askColor ?? '#F23645', 0.72),
+        lineWidth: 1 as const,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: isCompact ? '' : 'Ask',
+      };
+      const bidOpts = {
+        price: bidLinePrice,
+        color: hexToRgba(chartSettings.bidColor ?? '#089981', 0.72),
+        lineWidth: 1 as const,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: isCompact ? '' : 'Bid',
+      };
+      if (bidAskLinesRef.current.length === 2) {
+        bidAskLinesRef.current[0].applyOptions(askOpts);
+        bidAskLinesRef.current[1].applyOptions(bidOpts);
+      } else {
+        for (const line of bidAskLinesRef.current) {
+          try {
+            series.removePriceLine(line);
+          } catch {
+            // ignore
+          }
+        }
+        bidAskLinesRef.current = [
+          series.createPriceLine(askOpts),
+          series.createPriceLine(bidOpts),
+        ];
+      }
+    } else if (bidAskLinesRef.current.length > 0) {
+      for (const line of bidAskLinesRef.current) {
+        try {
+          series.removePriceLine(line);
+        } catch {
+          // ignore
+        }
+      }
+      bidAskLinesRef.current = [];
     }
 
     // Trade Markers (Manual closed trades + Automated Strategy Tester results)
@@ -2617,11 +2852,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const markers: SeriesMarker<Time>[] = [];
       const minTime = displayCandles[0]?.time ?? 0;
       const maxTime = displayCandles[displayCandles.length - 1]?.time ?? Infinity;
+      const tfSec = TIMEFRAME_SECONDS[pane.timeframe];
 
       if (Boolean(chartSettings.showTradeMarkers) && !hidePositions && displayCandles.length > 0) {
         for (const t of closedTrades) {
           if (t.symbol !== pane.symbol) continue;
-          if (t.entryTime >= minTime && t.entryTime <= maxTime + TIMEFRAME_SECONDS[pane.timeframe]) {
+          if (t.entryTime >= minTime && t.entryTime <= maxTime + tfSec) {
             const snappedEntry = snapMarkerTimeToCandles(displayCandles, t.entryTime);
             if (snappedEntry != null) {
               markers.push({
@@ -2633,7 +2869,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
               });
             }
           }
-          if (t.exitTime >= minTime && t.exitTime <= maxTime + TIMEFRAME_SECONDS[pane.timeframe]) {
+          if (t.exitTime >= minTime && t.exitTime <= maxTime + tfSec) {
             const snappedExit = snapMarkerTimeToCandles(displayCandles, t.exitTime);
             if (snappedExit != null) {
               markers.push({
@@ -2649,8 +2885,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
 
       if (activeStrategyResult && activeStrategyResult.symbol === pane.symbol && displayCandles.length > 0) {
+        const stratMaxTime =
+          replayActive && replayTimestamp != null
+            ? Math.min(maxTime + tfSec, replayTimestamp)
+            : maxTime + tfSec;
         for (const m of activeStrategyResult.markers) {
-          if (m.time < minTime || m.time > maxTime + TIMEFRAME_SECONDS[pane.timeframe]) continue;
+          if (m.time < minTime || m.time > stratMaxTime) continue;
           const snappedM = snapMarkerTimeToCandles(displayCandles, m.time);
           if (snappedM == null) continue;
           const markerColor =
@@ -2677,12 +2917,17 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         }
       }
 
-      if (activeStrategyResult && activeStrategyResult.symbol === pane.symbol && activeStrategyResult.timeframe === pane.timeframe) {
-        // strategy markers already handled above
-      }
-
       markers.sort((a, b) => Number(a.time) - Number(b.time));
-      markersPluginRef.current.setMarkers(markers);
+      const markersSig =
+        markers.length === 0
+          ? ''
+          : `${markers.length}:${markers[0].time}:${markers[markers.length - 1].time}:${markers
+              .map((m) => `${m.time}_${m.text}_${m.color}`)
+              .join('|')}`;
+      if (markersSig !== lastMarkersSigRef.current) {
+        lastMarkersSigRef.current = markersSig;
+        markersPluginRef.current.setMarkers(markers);
+      }
     }
 
     scheduleOverlayRedraw(true);
@@ -2692,7 +2937,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     pane.symbol,
     pane.timeframe,
     pane.invertJpyUsd,
+    activeCandlesTimeframe,
     replayActive,
+    replayTimestamp,
     liveTick?.bid,
     liveTick?.ask,
     chartSettings.showBidAsk,
@@ -2702,29 +2949,40 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     frictions,
     closedTrades,
     hidePositions,
-    hideIndicators,
-    indicators,
     activeStrategyResult,
     baseLastCandle,
     scheduleOverlayRedraw,
+    scheduleRangeUpdateClear,
   ]);
 
   // 8. Frame viewport cleanly on symbol/timeframe/chartType/DB sync/replay jump AND smoothly glide forward on replay step
   const lastViewKeyRef = useRef('');
   const prevCandlesLenRef = useRef(0);
+  const prevFirstCandleTimeRef = useRef(0);
   const prevLastCandleTimeRef = useRef(0);
+  const firstCandleTime = displayCandles[0]?.time ?? 0;
   const latestCandleTime = displayCandles[displayCandles.length - 1]?.time ?? 0;
   useEffect(() => {
     const chart = chartApiRef.current;
     if (!chart || displayCandles.length === 0) return;
-    // Wait until realCandlesState has actually loaded the new timeframe before framing
-    if (provenance === 'real' && realCandlesState.timeframe !== pane.timeframe) return;
+    // Wait until realCandlesState has actually loaded the matching symbol/timeframe/replay state before framing
+    if (
+      provenance === 'real' &&
+      (realCandlesState.symbol !== pane.symbol ||
+        realCandlesState.timeframe !== pane.timeframe ||
+        realCandlesState.replayActive !== replayActive ||
+        realCandlesState.replayJumpSeq !== replayJumpSeq)
+    ) {
+      return;
+    }
 
     const viewKey = `${pane.symbol}_${pane.timeframe}_${pane.chartType}_${replayActive ? 1 : 0}_${replayJumpSeq}_${replayContextHours}_${symbolSyncedAt}`;
     const total = displayCandles.length;
     const prevTotal = prevCandlesLenRef.current;
+    const prevFirstTime = prevFirstCandleTimeRef.current;
     const prevLastTime = prevLastCandleTimeRef.current;
     prevCandlesLenRef.current = total;
+    prevFirstCandleTimeRef.current = firstCandleTime;
     prevLastCandleTimeRef.current = latestCandleTime;
 
     if (viewKey !== lastViewKeyRef.current) {
@@ -2733,7 +2991,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       lastHoveredCloseRef.current = null;
       pendingHoveredCandleRef.current = null;
       chart.priceScale('right').applyOptions({ autoScale: true });
-      setPaneAutoScale(pane.id, true);
+      if (!useTradingStore.getState().panes.find((p) => p.id === pane.id)?.autoScale) {
+        setPaneAutoScale(pane.id, true);
+      }
       const hostW = chartHostRef.current?.clientWidth || 900;
       const targetRange = replayActive
         ? computeJumpVisibleRange(displayCandles, pane.timeframe, replayContextHours, hostW)
@@ -2743,24 +3003,25 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           };
       isUpdatingRangeRef.current = true;
       chart.timeScale().setVisibleLogicalRange(targetRange);
-      setTimeout(() => {
-        isUpdatingRangeRef.current = false;
-      }, 40);
+      scheduleRangeUpdateClear(40);
       scheduleOverlayRedraw(true);
       startLiveOverlaySync(500, true);
-    } else if (replayActive && latestCandleTime !== prevLastTime && prevTotal > 0) {
+    } else if (
+      replayActive &&
+      latestCandleTime !== prevLastTime &&
+      prevTotal > 0 &&
+      firstCandleTime === prevFirstTime
+    ) {
       // Smooth forward/backward glide during Bar Replay Step without resetting user zoom or autoScale
       const range = chart.timeScale().getVisibleLogicalRange();
       const delta = total - prevTotal;
-      if (range && range.to >= prevTotal - 12 && delta !== 0) {
+      if (range && range.to >= prevTotal - 12 && delta !== 0 && Math.abs(delta) <= 20) {
         isUpdatingRangeRef.current = true;
         chart.timeScale().setVisibleLogicalRange({
           from: range.from + delta,
           to: range.to + delta,
         });
-        setTimeout(() => {
-          isUpdatingRangeRef.current = false;
-        }, 30);
+        scheduleRangeUpdateClear(30);
       }
     }
   }, [
@@ -2768,22 +3029,27 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     pane.timeframe,
     pane.chartType,
     provenance,
+    realCandlesState.symbol,
     realCandlesState.timeframe,
+    realCandlesState.replayActive,
+    realCandlesState.replayJumpSeq,
     replayActive,
     replayJumpSeq,
     replayContextHours,
     symbolSyncedAt,
     displayCandles,
     displayCandles.length,
+    firstCandleTime,
     latestCandleTime,
     pane.id,
     setPaneAutoScale,
     scheduleOverlayRedraw,
+    scheduleRangeUpdateClear,
     startLiveOverlaySync,
   ]);
 
   // 9. Render Technical Indicators across Pane 0 (overlays) and Sub-Panes (oscillators & volume)
-  // Reuses existing series instances in-place when only `displayCandles` advances during Replay (zero flicker!)
+  // Reuses existing series instances in-place and updates ONLY tail point(s) during Replay (zero flicker & layout thrash!)
   useEffect(() => {
     const chart = chartApiRef.current;
     if (!chart) return;
@@ -2804,11 +3070,30 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             .filter((i) => i.visible)
             .map((i) => `${i.id}:${i.type}:${JSON.stringify(i.colors)}`)
             .join('|');
+    const paramsKey =
+      visibleKey === 'none'
+        ? 'none'
+        : indicators
+            .filter((i) => i.visible)
+            .map((i) => `${i.id}:${JSON.stringify(i.params)}`)
+            .join('|');
 
     const canReuseSeries =
       visibleKey !== 'none' &&
       visibleKey === indicatorStructKeyRef.current &&
       indicatorSeriesRef.current.length > 0;
+
+    const prevIndMeta = lastIndMetaRef.current;
+    const firstT = displayCandles[0]?.time ?? 0;
+    const lastT = displayCandles[displayCandles.length - 1]?.time ?? 0;
+    const canIncrementalInd =
+      canReuseSeries &&
+      prevIndMeta.paramsKey === paramsKey &&
+      prevIndMeta.len > 0 &&
+      displayCandles.length >= prevIndMeta.len &&
+      displayCandles.length <= prevIndMeta.len + 6 &&
+      firstT === prevIndMeta.firstTime &&
+      lastT >= prevIndMeta.lastTime;
 
     if (!canReuseSeries) {
       for (const s of indicatorSeriesRef.current) {
@@ -2822,11 +3107,39 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       indicatorStructKeyRef.current = visibleKey;
     }
 
-    if (visibleKey === 'none') return;
+    if (visibleKey === 'none') {
+      lastIndMetaRef.current = { len: 0, firstTime: 0, lastTime: 0, paramsKey: 'none' };
+      return;
+    }
 
     const closes = displayCandles.map((c) => c.close);
     let nextSubPaneIndex = 1;
     let slot = 0;
+
+    const updateTailOrSet = (
+      existing: ISeriesApi<SeriesType, Time>,
+      formatted: Array<LineData<Time> | WhitespaceData<Time>>,
+      isHist = false
+    ) => {
+      if (canIncrementalInd && formatted.length > 0) {
+        const minTailTime = prevIndMeta.lastTime;
+        let tailIdx = formatted.length - 1;
+        while (tailIdx > 0 && Number(formatted[tailIdx - 1].time) >= minTailTime) {
+          tailIdx -= 1;
+        }
+        // Cap fallback so unusual gaps still sync cleanly
+        if (formatted.length - tailIdx <= 8) {
+          for (let i = tailIdx; i < formatted.length; i++) {
+            const pt = formatted[i];
+            if (!isHist || ('value' in pt && Number.isFinite(pt.value))) {
+              existing.update(pt);
+            }
+          }
+          return;
+        }
+      }
+      existing.setData(formatted);
+    };
 
     const addLine = (
       data: Array<{ time: number; value?: number; color?: string }>,
@@ -2846,8 +3159,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           : { time: d.time as Time }
       );
       if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-        const existing = indicatorSeriesRef.current[slot++];
-        existing.setData(formatted);
+        updateTailOrSet(indicatorSeriesRef.current[slot++], formatted, false);
         return;
       }
       const s = chart.addSeries(
@@ -2872,10 +3184,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       paneIndex: number,
       useMarketPrecision = false
     ) => {
-      const formatted = data.map((d) => ({ time: d.time as Time, value: d.value, color: d.color }));
+      const formatted: Array<LineData<Time> | WhitespaceData<Time>> = data.map((d) =>
+        Number.isFinite(d.value)
+          ? { time: d.time as Time, value: d.value, ...(d.color ? { color: d.color } : {}) }
+          : { time: d.time as Time }
+      );
       if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-        const existing = indicatorSeriesRef.current[slot++];
-        existing.setData(formatted);
+        updateTailOrSet(indicatorSeriesRef.current[slot++], formatted, true);
         return;
       }
       const s = chart.addSeries(
@@ -2941,33 +3256,49 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         addLine(pts, ind.colors.up || '#089981', 0, 2);
       } else if (ind.type === 'volume') {
         // Authentic TradingView bottom-overlay Volume inside Pane 0 (preserves 100% candlestick height!)
-        const volData = displayCandles.map((c) => ({
-          time: c.time as Time,
-          value: c.volume,
-          color:
-            c.close >= c.open
-              ? 'rgba(38, 166, 154, 0.32)'
-              : 'rgba(239, 83, 80, 0.32)',
-        }));
-        if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-          indicatorSeriesRef.current[slot++].setData(volData);
+        if (canIncrementalInd && slot < indicatorSeriesRef.current.length) {
+          const existingVol = indicatorSeriesRef.current[slot++];
+          const startIdx = Math.max(0, prevIndMeta.len - 1);
+          for (let i = startIdx; i < displayCandles.length; i++) {
+            const c = displayCandles[i];
+            existingVol.update({
+              time: c.time as Time,
+              value: Number.isFinite(c.volume) ? c.volume : 0,
+              color:
+                c.close >= c.open
+                  ? 'rgba(38, 166, 154, 0.32)'
+                  : 'rgba(239, 83, 80, 0.32)',
+            });
+          }
         } else {
-          const volHist = chart.addSeries(
-            HistogramSeries,
-            {
-              priceScaleId: 'volume',
-              priceFormat: { type: 'volume' },
-              priceLineVisible: false,
-              lastValueVisible: false,
-            },
-            0
-          );
-          volHist.priceScale().applyOptions({
-            scaleMargins: { top: 0.82, bottom: 0 },
-          });
-          volHist.setData(volData);
-          indicatorSeriesRef.current.push(volHist);
-          slot++;
+          const volData = displayCandles.map((c) => ({
+            time: c.time as Time,
+            value: Number.isFinite(c.volume) ? c.volume : 0,
+            color:
+              c.close >= c.open
+                ? 'rgba(38, 166, 154, 0.32)'
+                : 'rgba(239, 83, 80, 0.32)',
+          }));
+          if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
+            indicatorSeriesRef.current[slot++].setData(volData);
+          } else {
+            const volHist = chart.addSeries(
+              HistogramSeries,
+              {
+                priceScaleId: 'volume',
+                priceFormat: { type: 'volume' },
+                priceLineVisible: false,
+                lastValueVisible: false,
+              },
+              0
+            );
+            volHist.priceScale().applyOptions({
+              scaleMargins: { top: 0.82, bottom: 0 },
+            });
+            volHist.setData(volData);
+            indicatorSeriesRef.current.push(volHist);
+            slot++;
+          }
         }
 
         const volMa = calcSMA(
@@ -2975,10 +3306,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           Number(ind.params.maLength) || 20
         );
         const maPts = volMa
-          .map((v, i) => (v != null ? { time: displayCandles[i].time as Time, value: v } : null))
+          .map((v, i) => (v != null && Number.isFinite(v) ? { time: displayCandles[i].time as Time, value: v } : null))
           .filter((x): x is { time: Time; value: number } => x != null);
         if (canReuseSeries && slot < indicatorSeriesRef.current.length) {
-          indicatorSeriesRef.current[slot++].setData(maPts);
+          updateTailOrSet(indicatorSeriesRef.current[slot++], maPts, false);
         } else {
           const volMaSeries = chart.addSeries(
             LineSeries,
@@ -3024,18 +3355,27 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
     }
 
-    // Set balanced pane stretch factors (main pane dominates)
-    const chartPanes = chart.panes();
-    if (chartPanes.length > 1) {
-      chartPanes[0].setStretchFactor(3.4);
-      for (let i = 1; i < chartPanes.length; i++) {
-        chartPanes[i].setStretchFactor(1.0);
+    lastIndMetaRef.current = {
+      len: displayCandles.length,
+      firstTime: firstT,
+      lastTime: lastT,
+      paramsKey,
+    };
+
+    // Only set pane stretch factors when series structure changed (avoids layout thrash on every replay tick!)
+    if (!canReuseSeries) {
+      const chartPanes = chart.panes();
+      if (chartPanes.length > 1) {
+        chartPanes[0].setStretchFactor(3.4);
+        for (let i = 1; i < chartPanes.length; i++) {
+          chartPanes[i].setStretchFactor(1.0);
+        }
       }
+      startLiveOverlaySync(350);
     }
 
-    requestAnimationFrame(() => redrawOverlay());
-    startLiveOverlaySync(350);
-  }, [pane.symbol, pane.invertJpyUsd, indicators, hideIndicators, displayCandles, redrawOverlay, startLiveOverlaySync]);
+    scheduleOverlayRedrawRef.current();
+  }, [pane.symbol, pane.invertJpyUsd, indicators, hideIndicators, displayCandles, startLiveOverlaySync]);
 
   // 9b. Render Strategy Backtest Overlays (Donchian channels, 200 SMA, active Trailing Stop) using Lightweight Charts v5
   useEffect(() => {
@@ -3136,11 +3476,17 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
   // Clear abandoned in-progress draft when switching drawing tools
   useEffect(() => {
-    if (draftDrawingRef.current || magnetSnapRef.current || zoomBoxRef.current) {
+    const hadFreehand = dragStateRef.current?.type === 'freehand';
+    if (hadFreehand) {
+      dragStateRef.current = null;
+      lastFreehandScreenRef.current = null;
+    }
+    if (hadFreehand || draftDrawingRef.current || magnetSnapRef.current || zoomBoxRef.current) {
       draftDrawingRef.current = null;
       draftClickStartRef.current = null;
       magnetSnapRef.current = null;
       zoomBoxRef.current = null;
+      lastFreehandScreenRef.current = null;
       redrawOverlay();
     }
   }, [activeTool, redrawOverlay]);
@@ -3149,6 +3495,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        let needsRedraw = false;
+        if (dragStateRef.current?.type === 'freehand') {
+          dragStateRef.current = null;
+          lastFreehandScreenRef.current = null;
+          needsRedraw = true;
+        }
         if (draftDrawingRef.current) {
           const d = draftDrawingRef.current;
           const def = ALL_DRAWING_TOOLS[d.tool];
@@ -3158,21 +3510,34 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           if (def?.requiredPoints === -1 && d.points.length >= 3) {
             addDrawing({ ...d, points: d.points.slice(0, -1) });
           }
-          redrawOverlay();
+          needsRedraw = true;
+        }
+        if (
+          measureDraftRef.current ||
+          zoomBoxRef.current ||
+          selectionBoxRef.current ||
+          magnetSnapRef.current ||
+          draftClickStartRef.current
+        ) {
+          needsRedraw = true;
         }
         measureDraftRef.current = null;
         measureLockedRef.current = false;
         zoomBoxRef.current = null;
+        selectionBoxRef.current = null;
         magnetSnapRef.current = null;
         draftClickStartRef.current = null;
-        redrawOverlay();
+        if (needsRedraw) {
+          setHoverCursor('');
+          redrawOverlay();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [addDrawing, redrawOverlay]);
 
-  // Helper to get pointer coordinates relative to overlay canvas (supports Ctrl/Cmd temp magnet toggle)
+  // Helper to get pointer coordinates relative to overlay canvas (uses cached rect to avoid reflow thrash)
   const getPointerInfo = (
     e: React.PointerEvent | React.MouseEvent | PointerEvent | MouseEvent,
     options?: { allowTempMagnet?: boolean }
@@ -3180,12 +3545,23 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const canvas = overlayCanvasRef.current;
     const mapper = createMapper();
     if (!canvas || !mapper) return null;
-    const rect = canvas.getBoundingClientRect();
+    const cached = hostRectCacheRef.current;
+    const rect = cached ?? canvas.getBoundingClientRect();
+    if (!cached) {
+      hostRectCacheRef.current = {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      };
+    }
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const rawTime = mapper.xToTime(x);
     const rawPrice = mapper.yToPrice(y);
-    if (rawTime == null || rawPrice == null) return null;
+    if (rawTime == null || rawPrice == null || !Number.isFinite(rawTime) || !Number.isFinite(rawPrice)) {
+      return null;
+    }
     const storeMagnet = useTradingStore.getState().magnetMode;
     const effectiveMagnet =
       options?.allowTempMagnet !== false && (e.ctrlKey || e.metaKey)
@@ -3234,6 +3610,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     preDragSnapshot: DrawingObject[],
     startScreenX?: number
   ) => {
+    if (activeDragCleanupRef.current) {
+      activeDragCleanupRef.current();
+    }
     isCursorDraggingRef.current = true;
     const startCandles = candlesRef.current;
     const startTfSec = TIMEFRAME_SECONDS[candlesTimeframeRef.current];
@@ -3303,13 +3682,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         }
         magnetSnapRef.current = null;
         updateDrawing(current.drawingId, patch, false);
-        redrawOverlay();
+        scheduleOverlayRedrawRef.current();
         return;
       }
 
       if (current.type === 'anchor' && current.drawingId && current.origPoints && current.anchorIndex != null) {
         const liveDrawing = useTradingStore.getState().drawings.find((d) => d.id === current.drawingId);
-        if (!liveDrawing) return;
+        if (!liveDrawing || liveDrawing.locked) return;
 
         let targetPt = info.point;
         magnetSnapRef.current = info.snapRes.snapped && info.snapRes.screen
@@ -3319,8 +3698,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         // TradingView Shift constraint during anchor resize (0°/45°/90° lines or 1:1 square for corner handles)
         const isRectEdgeHandle = liveDrawing.tool === 'rectangle' && current.anchorIndex >= 4;
         if (ev.shiftKey && !isRectEdgeHandle && current.origPoints.length >= 2) {
-          const refIdx = current.anchorIndex === 0 ? 1 : 0;
-          const refPoint = current.origPoints[refIdx];
+          let refPoint: DrawingPoint | undefined;
+          if (liveDrawing.tool === 'rectangle' && current.anchorIndex === 2) {
+            refPoint = { time: current.origPoints[1].time, price: current.origPoints[0].price };
+          } else if (liveDrawing.tool === 'rectangle' && current.anchorIndex === 3) {
+            refPoint = { time: current.origPoints[0].time, price: current.origPoints[1].price };
+          } else {
+            const refIdx = current.anchorIndex === 0 ? 1 : 0;
+            refPoint = current.origPoints[refIdx];
+          }
           if (refPoint) {
             const constrained = applyShiftConstraint(liveDrawing.tool, refPoint, { x: info.x, y: info.y }, info.mapper);
             if (constrained) {
@@ -3340,13 +3726,21 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           decimals
         );
         updateDrawing(current.drawingId, patch, false);
-        redrawOverlay();
+        scheduleOverlayRedrawRef.current();
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
       }
     };
 
     const onWinUp = () => {
-      window.removeEventListener('pointermove', onWinMove);
-      window.removeEventListener('pointerup', onWinUp);
+      cleanup();
       const finished = dragStateRef.current;
       dragStateRef.current = null;
       isCursorDraggingRef.current = false;
@@ -3355,11 +3749,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         pushDrawingUndoSnapshot(finished.preDragSnapshot);
       }
       setHoverCursor('');
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onWinMove);
     window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
   };
 
   // Multi-drawing drag session: dragging any selected drawing moves all unlocked selected drawings together
@@ -3371,6 +3767,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   ) => {
     const unlocked = targetDrawings.filter((d) => !d.locked);
     if (unlocked.length === 0) return;
+    if (activeDragCleanupRef.current) {
+      activeDragCleanupRef.current();
+    }
     isCursorDraggingRef.current = true;
     const startCandles = candlesRef.current;
     const startTfSec = TIMEFRAME_SECONDS[candlesTimeframeRef.current];
@@ -3447,12 +3846,20 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         },
         false
       );
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
     };
 
     const onWinUp = () => {
-      window.removeEventListener('pointermove', onWinMove);
-      window.removeEventListener('pointerup', onWinUp);
+      cleanup();
       const finished = dragStateRef.current;
       dragStateRef.current = null;
       isCursorDraggingRef.current = false;
@@ -3460,11 +3867,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         pushDrawingUndoSnapshot(finished.preDragSnapshot);
       }
       setHoverCursor('');
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onWinMove);
     window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
   };
 
   // TradingView Ctrl + Left-Click & Drag marquee multi-selection + Ctrl + Click toggle
@@ -3475,6 +3884,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     initialSelectedIds: string[],
     clickedDrawingId: string | null
   ) => {
+    if (activeDragCleanupRef.current) {
+      activeDragCleanupRef.current();
+    }
     isCursorDraggingRef.current = true;
     let didDrag = false;
     setHoverCursor('crosshair');
@@ -3483,7 +3895,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const canvas = overlayCanvasRef.current;
       const mapper = createMapper();
       if (!canvas || !mapper) return;
-      const rect = canvas.getBoundingClientRect();
+      const rect = hostRectCacheRef.current ?? canvas.getBoundingClientRect();
       const cx = Math.max(0, Math.min(mapper.plotWidth ?? rect.width, ev.clientX - rect.left));
       const cy = Math.max(0, Math.min(mapper.plotHeight ?? rect.height, ev.clientY - rect.top));
 
@@ -3499,12 +3911,20 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         .map((d) => d.id);
 
       selectDrawings(additive ? [...initialSelectedIds, ...matchedIds] : matchedIds);
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
     };
 
     const onWinUp = () => {
-      window.removeEventListener('pointermove', onWinMove);
-      window.removeEventListener('pointerup', onWinUp);
+      cleanup();
       selectionBoxRef.current = null;
       isCursorDraggingRef.current = false;
       setHoverCursor('');
@@ -3516,11 +3936,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           selectDrawings([]);
         }
       }
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onWinMove);
     window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
   };
 
   // Should canvas intercept pointer events?
@@ -3604,8 +4026,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const toolDef = ALL_DRAWING_TOOLS[activeTool];
     if (!toolDef || toolDef.requiredPoints === 0) return;
 
-    const maxZ = drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
     const storeDefaults = useTradingStore.getState();
+    const maxZ = storeDefaults.drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
     const rememberedStyle = storeDefaults.toolDefaultStyles[activeTool];
     const rememberedVis = storeDefaults.toolDefaultVisibility[activeTool];
     const activeAccent = getActiveDrawingAccent(storeDefaults.chartSettings);
@@ -3627,8 +4049,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       );
       draftDrawingRef.current = draft;
       dragStateRef.current = { type: 'freehand', startPoint: info.rawPoint };
-      e.currentTarget.setPointerCapture(e.pointerId);
-      redrawOverlay();
+      lastFreehandScreenRef.current = { x: info.x, y: info.y };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic or detached pointer events may throw
+      }
+      scheduleOverlayRedrawRef.current();
       return;
     }
 
@@ -3658,7 +4085,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
               stopPrice,
               targetPrice,
               riskPercent: 1,
-              accountSize: useTradingStore.getState().balance,
+              accountSize: storeDefaults.balance,
             },
           },
           rememberedStyle,
@@ -3697,7 +4124,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         isLightBg
       );
       draftClickStartRef.current = { x: info.x, y: info.y };
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
     } else {
       const draft = draftDrawingRef.current;
       let commitPt = info.point;
@@ -3716,7 +4143,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         draftDrawingRef.current = { ...draft, points: [...committedPoints, commitPt] };
         draftClickStartRef.current = null;
       }
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
     }
   };
 
@@ -3726,11 +4153,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
     if (replayPickingBar) {
       replayHoverXRef.current = info.x;
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
       return;
     }
 
     // Live Magnet snap ring feedback while drawing
+    const hadMagnet = magnetSnapRef.current != null;
     if (activeTool !== 'eraser' && activeTool !== 'zoom_in') {
       magnetSnapRef.current =
         info.snapRes.snapped && info.snapRes.screen
@@ -3745,22 +4173,27 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         ...measureDraftRef.current,
         points: [measureDraftRef.current.points[0], info.point],
       };
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
       return;
     }
 
     if (zoomBoxRef.current) {
       zoomBoxRef.current = { ...zoomBoxRef.current, x2: info.x, y2: info.y };
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
       return;
     }
 
     if (dragStateRef.current?.type === 'freehand' && draftDrawingRef.current) {
+      const lastScreen = lastFreehandScreenRef.current;
+      if (lastScreen && Math.hypot(info.x - lastScreen.x, info.y - lastScreen.y) < 2.5) {
+        return;
+      }
+      lastFreehandScreenRef.current = { x: info.x, y: info.y };
       draftDrawingRef.current = {
         ...draftDrawingRef.current,
         points: [...draftDrawingRef.current.points, info.rawPoint],
       };
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
       return;
     }
 
@@ -3780,13 +4213,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         ...draft,
         points: [...pts.slice(0, -1), nextPt],
       };
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
       return;
     }
 
-    // Even before first click, redraw if magnet snap ring changed
-    if (magnetSnapRef.current || useTradingStore.getState().magnetMode !== 'off') {
-      redrawOverlay();
+    // Even before first click, redraw if magnet snap ring appeared, moved, or disappeared
+    if (hadMagnet || magnetSnapRef.current != null || useTradingStore.getState().magnetMode !== 'off') {
+      scheduleOverlayRedrawRef.current();
     }
   };
 
@@ -3801,20 +4234,26 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         if (t1 != null && t2 != null && t2 > t1) {
           try {
             chartApiRef.current.timeScale().setVisibleRange({ from: t1 as Time, to: t2 as Time });
+            startLiveOverlaySyncRef.current(300, true);
           } catch {
             // ignore
           }
         }
       }
       setActiveTool('crosshair');
-      redrawOverlay();
+      scheduleOverlayRedrawRef.current();
       return;
     }
 
     if (dragStateRef.current?.type === 'freehand') {
       dragStateRef.current = null;
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+      lastFreehandScreenRef.current = null;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore if pointer already released
       }
       if (draftDrawingRef.current) {
         const completed = draftDrawingRef.current;
@@ -3822,7 +4261,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         if (completed.points.length >= 2) {
           addDrawing(completed);
         }
-        redrawOverlay();
+        scheduleOverlayRedrawRef.current();
       }
       return;
     }
@@ -3845,7 +4284,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           draftDrawingRef.current = null;
           magnetSnapRef.current = null;
           addDrawing({ ...draft, points: [draft.points[0], endPt] });
-          redrawOverlay();
+          scheduleOverlayRedrawRef.current();
         }
       }
     }
@@ -3854,12 +4293,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const handleCanvasDoubleClick = () => {
     if (draftDrawingRef.current) {
       const completed = draftDrawingRef.current;
-      draftDrawingRef.current = null;
-      draftClickStartRef.current = null;
-      if (completed.points.length >= 2) {
+      const def = ALL_DRAWING_TOOLS[completed.tool];
+      // Only open-ended multi-point tools (path/polyline/curve) finish on double-click with >= 2 placed vertices
+      if (def?.requiredPoints === -1 && completed.points.length >= 3) {
+        draftDrawingRef.current = null;
+        draftClickStartRef.current = null;
         addDrawing({ ...completed, points: completed.points.slice(0, -1) });
+        scheduleOverlayRedrawRef.current();
       }
-      redrawOverlay();
     }
   };
 
@@ -3919,7 +4360,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     if (e.button !== 0 || isDrawingMode || replayPickingBar) return;
 
     const target = e.target as HTMLElement | null;
-    if (target && target.closest('button, input, select, a')) return;
+    if (target && target.closest('button, input, select, a, [data-chart-popover="true"]')) return;
 
     const info = getPointerInfo(e, { allowTempMagnet: false });
     if (!info) return;
@@ -3950,18 +4391,25 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       return;
     }
 
+    const stNow = useTradingStore.getState();
+    const currentSelectedIds =
+      stNow.selectedDrawingIds.length > 0
+        ? stNow.selectedDrawingIds
+        : stNow.selectedDrawingId
+        ? [stNow.selectedDrawingId]
+        : [];
+    const selectedSet = new Set(currentSelectedIds);
+
     // 2. Plain Shift+Click starts Measure Ruler in Crosshair/Cursor mode
     //    (ignore Ctrl+Shift additive marquee select, Alt+Shift, or Shift+Drag on a selected drawing's anchor handle)
     if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const stNow = useTradingStore.getState();
-      const selectedSet = new Set(stNow.selectedDrawingIds);
       const hitTol = e.pointerType === 'touch' ? 16 : 8;
       let hitSelectedAnchor = false;
       if (selectedSet.size > 0) {
         const symbolDrawings = getInteractiveSymbolDrawings();
         for (const d of symbolDrawings) {
           if (!selectedSet.has(d.id) || d.locked) continue;
-          const res = hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol);
+          const res = hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol, true);
           if (res.hit && res.anchorIndex >= 0) {
             hitSelectedAnchor = true;
             break;
@@ -3986,75 +4434,96 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const hitTol = e.pointerType === 'touch' ? 16 : 8;
       let clickedId: string | null = null;
       for (const d of symbolDrawings) {
-        if (hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol).hit) {
+        if (hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol, selectedSet.has(d.id)).hit) {
           clickedId = d.id;
           break;
         }
       }
-      const existingSelected = useTradingStore.getState().selectedDrawingIds;
-      beginMarqueeSelection(info.x, info.y, e.shiftKey, existingSelected, clickedId);
+      beginMarqueeSelection(info.x, info.y, e.shiftKey, currentSelectedIds, clickedId);
       return;
     }
 
-    // 4. Hit-test existing drawings (selected drawings checked first so their handles win)
+    // 4. Two-pass hit-testing priority: selected handles ALWAYS win over bodies
     const symbolDrawings = getInteractiveSymbolDrawings();
-    const stNow = useTradingStore.getState();
-    const currentSelectedIds = stNow.selectedDrawingIds;
-    const selectedSet = new Set(currentSelectedIds);
 
     if (symbolDrawings.length === 0) {
       if (currentSelectedIds.length > 0) selectDrawings([]);
       return;
     }
 
-    const ordered =
-      selectedSet.size > 0
-        ? [
-            ...symbolDrawings.filter((d) => selectedSet.has(d.id)),
-            ...symbolDrawings.filter((d) => !selectedSet.has(d.id)),
-          ]
-        : symbolDrawings;
-
     const hitTol = e.pointerType === 'touch' ? 16 : 8;
-    for (const d of ordered) {
-      const isAlreadySelected = selectedSet.has(d.id);
-      const hit = hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol, isAlreadySelected);
-      if (hit.hit) {
-        // Intercept BEFORE Lightweight Charts receives the pointerdown so the chart does NOT pan!
-        e.stopPropagation();
-        e.preventDefault();
+    let matchedDrawing: DrawingObject | null = null;
+    let matchedAnchor = -1;
 
-        const preDragSnapshot = stNow.drawings;
-
-        // If clicking the body of a drawing that is already part of a multi-selection, drag ALL selected drawings together!
-        if (isAlreadySelected && currentSelectedIds.length > 1 && hit.anchorIndex === -1) {
-          const selectedObjs = symbolDrawings.filter((item) => selectedSet.has(item.id));
-          beginMultiDrawingDragSession(selectedObjs, info.rawPoint, preDragSnapshot, info.x);
-          return;
+    // Pass 1: Selected unlocked drawing anchor handles (highest priority)
+    if (selectedSet.size > 0) {
+      for (const d of symbolDrawings) {
+        if (!selectedSet.has(d.id) || d.locked) continue;
+        const hit = hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol, true);
+        if (hit.hit && hit.anchorIndex >= 0) {
+          matchedDrawing = d;
+          matchedAnchor = hit.anchorIndex;
+          break;
         }
+      }
+    }
 
-        selectDrawing(d.id);
-
-        if (d.locked) {
-          redrawOverlay();
-          return;
+    // Pass 2: Any drawing body (selected drawings checked before unselected)
+    if (!matchedDrawing) {
+      const ordered =
+        selectedSet.size > 0
+          ? [
+              ...symbolDrawings.filter((d) => selectedSet.has(d.id)),
+              ...symbolDrawings.filter((d) => !selectedSet.has(d.id)),
+            ]
+          : symbolDrawings;
+      for (const d of ordered) {
+        const isAlreadySelected = selectedSet.has(d.id);
+        const hit = hitTestDrawing(d, { x: info.x, y: info.y }, info.mapper, hitTol, isAlreadySelected);
+        if (hit.hit) {
+          matchedDrawing = d;
+          matchedAnchor = hit.anchorIndex;
+          break;
         }
+      }
+    }
 
-        // Alt+Drag clones drawing in-place and immediately drags the clone
-        if (e.altKey) {
-          const cloneId = duplicateDrawing(d.id, { offset: false });
-          const cloned = cloneId
-            ? useTradingStore.getState().drawings.find((item) => item.id === cloneId)
-            : null;
-          if (cloned) {
-            beginDrawingDragSession(cloned, -1, info.rawPoint, preDragSnapshot, info.x);
-          }
-          return;
-        }
+    if (matchedDrawing) {
+      // Intercept BEFORE Lightweight Charts receives the pointerdown so the chart does NOT pan!
+      e.stopPropagation();
+      e.preventDefault();
 
-        beginDrawingDragSession(d, hit.anchorIndex, info.rawPoint, preDragSnapshot, info.x);
+      const preDragSnapshot = stNow.drawings;
+      const isAlreadySelected = selectedSet.has(matchedDrawing.id);
+
+      // If clicking the body of a drawing that is already part of a multi-selection, drag ALL selected drawings together!
+      if (isAlreadySelected && currentSelectedIds.length > 1 && matchedAnchor === -1) {
+        const selectedObjs = symbolDrawings.filter((item) => selectedSet.has(item.id));
+        beginMultiDrawingDragSession(selectedObjs, info.rawPoint, preDragSnapshot, info.x);
         return;
       }
+
+      selectDrawing(matchedDrawing.id);
+
+      if (matchedDrawing.locked) {
+        redrawOverlay();
+        return;
+      }
+
+      // Alt+Drag clones drawing in-place and immediately drags the clone
+      if (e.altKey) {
+        const cloneId = duplicateDrawing(matchedDrawing.id, { offset: false });
+        const cloned = cloneId
+          ? useTradingStore.getState().drawings.find((item) => item.id === cloneId)
+          : null;
+        if (cloned) {
+          beginDrawingDragSession(cloned, -1, info.rawPoint, preDragSnapshot, info.x);
+        }
+        return;
+      }
+
+      beginDrawingDragSession(matchedDrawing, matchedAnchor, info.rawPoint, preDragSnapshot, info.x);
+      return;
     }
 
     if (currentSelectedIds.length > 0) {
@@ -4197,38 +4666,24 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     chart.priceScale('right').applyOptions({ autoScale: true });
     setPaneAutoScale(pane.id, true);
     const total = displayCandles.length;
+    isUpdatingRangeRef.current = true;
     chart.timeScale().setVisibleLogicalRange({
       from: Math.max(0, total - Math.min(total, 130)),
       to: total + 10,
     });
+    scheduleRangeUpdateClear(40);
     startLiveOverlaySync(500, true);
     setActiveRangePreset(null);
     setContextMenu(null);
   };
 
-  // Live TradingView bottom-right UTC / Timezone clock
+  // Lightweight 30s tick for the Session status pill (the 1s bottom-right clock ticks inside ChartBottomStrip)
   useEffect(() => {
-    const updateClock = () => {
-      const tz = chartSettings.timezone || 'UTC';
-      try {
-        const now = new Date();
-        const timeStr = new Intl.DateTimeFormat('en-GB', {
-          timeZone: tz,
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: false,
-        }).format(now);
-        const shortTz = tz === 'UTC' ? 'UTC' : tz.split('/').pop()?.replace('_', ' ') ?? tz;
-        setClockText(`${timeStr} (${shortTz})`);
-      } catch {
-        setClockText(`${new Date().toISOString().slice(11, 19)} (UTC)`);
-      }
-    };
-    updateClock();
-    const id = window.setInterval(updateClock, 1000);
+    const id = window.setInterval(() => {
+      setSessionMinuteTick(Math.floor(Date.now() / 60000));
+    }, 30_000);
     return () => window.clearInterval(id);
-  }, [chartSettings.timezone]);
+  }, []);
 
   // Listen to global Reset Chart View shortcut (Shift+R / Command Palette) for the active pane
   const prevResetSeqRef = useRef(resetChartSeq);
@@ -4287,7 +4742,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         ? replayTimestamp
         : Math.floor(Date.now() / 1000);
     return getSessionStatus(ts);
-  }, [replayActive, replayTimestamp, clockText]);
+  }, [replayActive, replayTimestamp, sessionMinuteTick]);
 
   const sessionsInd = indicators.find((i) => i.type === 'sessions');
   const sessionsOverlayActive = Boolean(sessionsInd?.visible);
@@ -4441,8 +4896,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     }
     const targetSpanSec = cfg.days * 86400;
     const neededLookback = Math.min(1120, Math.max(cfg.days + 5, DEFAULT_LOOKBACK_DAYS[cfg.tf]));
+    const targetHistoryKey = `${pane.symbol}_${cfg.tf}_${replayActive ? 1 : 0}_${replayJumpSeq}_${symbolSyncedAt}_${provenance}`;
     setHistoryWindow({
-      key: historyBaseKey,
+      key: targetHistoryKey,
       lookbackDays: neededLookback,
       windowEndSec: null,
     });
@@ -4460,75 +4916,52 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     }
   };
 
+  // Shared helper for draggable position/order/alert price lines (prevents listener leaks on pointercancel/unmount)
+  const beginPriceLineDrag = (e: React.PointerEvent, onPrice: (price: number) => void) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (activeDragCleanupRef.current) {
+      activeDragCleanupRef.current();
+    }
+    const startMove = (ev: PointerEvent) => {
+      const canvas = overlayCanvasRef.current;
+      const series = mainSeriesRef.current;
+      if (!canvas || !series) return;
+      const rect = hostRectCacheRef.current ?? canvas.getBoundingClientRect();
+      const y = ev.clientY - rect.top;
+      const price = series.coordinateToPrice(y);
+      if (price != null && Number.isFinite(price) && price > 0) {
+        onPrice(Number(price.toFixed(decimals)));
+      }
+    };
+    const endMove = () => {
+      window.removeEventListener('pointermove', startMove);
+      window.removeEventListener('pointerup', endMove);
+      window.removeEventListener('pointercancel', endMove);
+      if (activeDragCleanupRef.current === endMove) {
+        activeDragCleanupRef.current = null;
+      }
+    };
+    activeDragCleanupRef.current = endMove;
+    window.addEventListener('pointermove', startMove);
+    window.addEventListener('pointerup', endMove);
+    window.addEventListener('pointercancel', endMove);
+  };
+
   // Interactive draggable SL/TP line handler on chart overlay
   const startDraggingPositionLine = (
     e: React.PointerEvent,
     pos: OpenPosition,
     field: 'stopLoss' | 'takeProfit'
-  ) => {
-    e.stopPropagation();
-    const startMove = (ev: PointerEvent) => {
-      const canvas = overlayCanvasRef.current;
-      const series = mainSeriesRef.current;
-      if (!canvas || !series) return;
-      const rect = canvas.getBoundingClientRect();
-      const y = ev.clientY - rect.top;
-      const price = series.coordinateToPrice(y);
-      if (price != null && Number.isFinite(price)) {
-        modifyPositionLevels(pos.id, { [field]: Number(price.toFixed(decimals)) });
-      }
-    };
-    const endMove = () => {
-      window.removeEventListener('pointermove', startMove);
-      window.removeEventListener('pointerup', endMove);
-    };
-    window.addEventListener('pointermove', startMove);
-    window.addEventListener('pointerup', endMove);
-  };
+  ) => beginPriceLineDrag(e, (price) => modifyPositionLevels(pos.id, { [field]: price }));
 
   // Interactive draggable pending order line handler
-  const startDraggingPendingOrder = (e: React.PointerEvent, ord: PendingOrder) => {
-    e.stopPropagation();
-    const startMove = (ev: PointerEvent) => {
-      const canvas = overlayCanvasRef.current;
-      const series = mainSeriesRef.current;
-      if (!canvas || !series) return;
-      const rect = canvas.getBoundingClientRect();
-      const y = ev.clientY - rect.top;
-      const price = series.coordinateToPrice(y);
-      if (price != null && Number.isFinite(price)) {
-        modifyPendingOrder(ord.id, { entryPrice: Number(price.toFixed(decimals)) });
-      }
-    };
-    const endMove = () => {
-      window.removeEventListener('pointermove', startMove);
-      window.removeEventListener('pointerup', endMove);
-    };
-    window.addEventListener('pointermove', startMove);
-    window.addEventListener('pointerup', endMove);
-  };
+  const startDraggingPendingOrder = (e: React.PointerEvent, ord: PendingOrder) =>
+    beginPriceLineDrag(e, (price) => modifyPendingOrder(ord.id, { entryPrice: price }));
 
   // Interactive draggable price alert line handler
-  const startDraggingAlertLine = (e: React.PointerEvent, alert: PriceAlert) => {
-    e.stopPropagation();
-    const startMove = (ev: PointerEvent) => {
-      const canvas = overlayCanvasRef.current;
-      const series = mainSeriesRef.current;
-      if (!canvas || !series) return;
-      const rect = canvas.getBoundingClientRect();
-      const y = ev.clientY - rect.top;
-      const price = series.coordinateToPrice(y);
-      if (price != null && Number.isFinite(price)) {
-        updateAlert(alert.id, { price: Number(price.toFixed(decimals)), active: true });
-      }
-    };
-    const endMove = () => {
-      window.removeEventListener('pointermove', startMove);
-      window.removeEventListener('pointerup', endMove);
-    };
-    window.addEventListener('pointermove', startMove);
-    window.addEventListener('pointerup', endMove);
-  };
+  const startDraggingAlertLine = (e: React.PointerEvent, alert: PriceAlert) =>
+    beginPriceLineDrag(e, (price) => updateAlert(alert.id, { price, active: true }));
 
   // Open positions, pending orders & active alerts for this symbol
   const symbolPositions = useMemo(
@@ -4583,6 +5016,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   // Compute y-coordinates for on-chart position management lines
   const seriesApi = mainSeriesRef.current;
   const currentPrice = lastCandle?.close ?? spec.basePrice;
+  const maxOverlayY = Math.max(1000, overlaySizeRef.current.height || 1000);
   void overlayVersion; // subscribe to pan/zoom coordinate updates when positions exist
 
   const halfSpreadPx = pipsToPrice(frictions[pane.symbol].spreadPips / 2, pane.symbol);
@@ -4610,6 +5044,26 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       data-last-close={lastCandle?.close ?? ''}
       onContextMenu={(e) => {
         e.preventDefault();
+        // TradingView behavior: right-click cancels active unfinished drawing draft / measure / zoom box first
+        if (
+          draftDrawingRef.current ||
+          measureDraftRef.current ||
+          zoomBoxRef.current ||
+          dragStateRef.current?.type === 'freehand'
+        ) {
+          draftDrawingRef.current = null;
+          draftClickStartRef.current = null;
+          measureDraftRef.current = null;
+          measureLockedRef.current = false;
+          zoomBoxRef.current = null;
+          magnetSnapRef.current = null;
+          if (dragStateRef.current?.type === 'freehand') {
+            dragStateRef.current = null;
+            lastFreehandScreenRef.current = null;
+          }
+          scheduleOverlayRedrawRef.current();
+          return;
+        }
         const info = getPointerInfo(e, { allowTempMagnet: false });
         let hitDrawingId: string | null = null;
         if (info) {
@@ -4669,8 +5123,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
               <div className="flex items-center gap-2 text-[#F2F2F2] font-semibold text-sm">
                 <AlertTriangle className="w-4 h-4 text-[#FBC02D] shrink-0" />
                 {candleLoadError
-                  ? `Unable to load ${displayTicker}`
-                  : `No local historical data for ${displayTicker}`}
+                  ? `Unable to load ${isBlindMasked ? 'Blind Replay' : displayTicker}`
+                  : `No local historical data for ${isBlindMasked ? 'Blind Replay' : displayTicker}`}
               </div>
               <p className="text-xs text-[#9598A1] leading-relaxed">
                 {candleLoadError ? (
@@ -4736,6 +5190,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           onPointerDown={handleCanvasPointerDown}
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
+          onPointerCancel={handleCanvasPointerUp}
           onDoubleClick={handleCanvasDoubleClick}
           className={`chart-gpu-layer absolute inset-0 w-full h-full z-[5] touch-none ${
             isDrawingMode ? 'pointer-events-auto' : 'pointer-events-none'
@@ -5264,7 +5719,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
             return (
               <React.Fragment key={pos.id}>
                 {/* Entry Price Line + TradingView Inline Controls (Qty | P&L | Drag TP | Drag SL | BE | Rev | Close) */}
-                {entryY != null && entryY > 12 && entryY < 1000 && (
+                {entryY != null && entryY > 12 && entryY < maxOverlayY && (
                   <div
                     style={{ transform: `translateY(${entryY - 12}px)` }}
                     className="absolute left-0 right-16 z-[8] hover:z-[15] flex items-center pointer-events-none"
@@ -5338,7 +5793,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 )}
 
                 {/* Draggable Stop Loss Line (dashed at exact price; pill de-collided vertically) */}
-                {slY != null && slBadgeY != null && slY > 8 && slY < 1000 && (
+                {slY != null && slBadgeY != null && slY > 8 && slY < maxOverlayY && (
                   <>
                     <div
                       style={{ transform: `translateY(${slY}px)` }}
@@ -5379,7 +5834,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 )}
 
                 {/* Draggable Take Profit Line (dashed at exact price; pill de-collided vertically) */}
-                {tpY != null && tpBadgeY != null && tpY > 8 && tpY < 1000 && (
+                {tpY != null && tpBadgeY != null && tpY > 8 && tpY < maxOverlayY && (
                   <>
                     <div
                       style={{ transform: `translateY(${tpY}px)` }}
@@ -5425,7 +5880,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           {/* Draggable Pending Limit / Stop Order Lines with Inline Cancel */}
           {symbolPending.map((ord) => {
             const y = seriesApi.priceToCoordinate(ord.entryPrice);
-            if (y == null || y < 8 || y > 1000) return null;
+            if (y == null || y < 8 || y > maxOverlayY) return null;
             const ordColor = ord.side === 'buy' ? '#2962FF' : '#F23645';
             return (
               <div
@@ -5475,7 +5930,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           {/* Draggable Price Alert Lines */}
           {symbolAlerts.map((alrt) => {
             const y = seriesApi.priceToCoordinate(alrt.price);
-            if (y == null || y < 8 || y > 1000) return null;
+            if (y == null || y < 8 || y > maxOverlayY) return null;
             return (
               <div
                 key={alrt.id}
@@ -5567,7 +6022,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
                 >
                   <div className="px-3.5 py-1.5 text-[11px] text-[#9598A1] border-b border-[#2E2E2E] tabular-nums space-y-0.5">
                     <div className="flex items-center justify-between">
-                      <span>{displayTicker}</span>
+                      <span>{isBlindMasked ? 'Hidden' : displayTicker}</span>
                       <span className="text-[#F2F2F2] font-medium">
                         {formatPrice(axisMenu.price, pane.symbol, pane.invertJpyUsd)}
                       </span>
@@ -5664,7 +6119,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       <ChartBottomStrip
         paneId={pane.id}
         activeRangePreset={activeRangePreset}
-        clockText={clockText}
+        timezone={chartSettings.timezone}
         sessionStatus={isBlindMasked ? undefined : sessionStatus}
         sessionsOverlayActive={sessionsOverlayActive}
         priceScaleMode={pane.priceScaleMode}

@@ -37,6 +37,19 @@ export function formatDuration(sec?: number): string {
   return `${days}d ${hrs % 24}h`;
 }
 
+function safeMinMax(values: number[], seed?: number): [number, number] {
+  let min = seed != null && Number.isFinite(seed) ? seed : Infinity;
+  let max = seed != null && Number.isFinite(seed) ? seed : -Infinity;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (!Number.isFinite(v)) continue;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
+  return [min, max];
+}
+
 export const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: number; title?: string }> = ({
   curve,
   startingBalance,
@@ -50,25 +63,25 @@ export const EquityChartSvg: React.FC<{ curve: EquityPoint[]; startingBalance: n
     );
   }
 
+  const safeStart = Number.isFinite(startingBalance) ? startingBalance : 0;
   const W = 520;
   const H = 128;
   const pad = 12;
-  const equities = curve.map((p) => p.equity);
-  const minEq = Math.min(startingBalance, ...equities);
-  const maxEq = Math.max(startingBalance, ...equities);
+  const equities = curve.map((p) => (Number.isFinite(p.equity) ? p.equity : safeStart));
+  const [minEq, maxEq] = safeMinMax(equities, safeStart);
   const span = Math.max(1, maxEq - minEq);
 
   const xAt = (i: number) => pad + (i / (curve.length - 1)) * (W - pad * 2);
   const yAt = (eq: number) => H - pad - ((eq - minEq) / span) * (H - pad * 2);
-  const baseY = yAt(startingBalance);
+  const baseY = yAt(safeStart);
 
-  const eqLine = curve
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.equity).toFixed(1)}`)
+  const eqLine = equities
+    .map((eq, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(eq).toFixed(1)}`)
     .join(' ');
-  const eqArea = `${eqLine} L ${xAt(curve.length - 1).toFixed(1)} ${H - pad} L ${xAt(0).toFixed(1)} ${H - pad} Z`;
+  const eqArea = `${eqLine} L ${xAt(equities.length - 1).toFixed(1)} ${H - pad} L ${xAt(0).toFixed(1)} ${H - pad} Z`;
 
-  const finalEq = curve[curve.length - 1].equity;
-  const isProfit = finalEq >= startingBalance;
+  const finalEq = equities[equities.length - 1];
+  const isProfit = finalEq >= safeStart;
 
   return (
     <div className="border border-[#2E2E2E] rounded bg-[#0F0F0F] p-2">
@@ -112,21 +125,23 @@ export const DrawdownChartSvg: React.FC<{ curve: EquityPoint[] }> = ({ curve }) 
   const W = 520;
   const H = 128;
   const pad = 12;
-  const maxDd = Math.max(1, ...curve.map((p) => p.drawdownPct));
-  const xAt = (i: number) => pad + (i / (curve.length - 1)) * (W - pad * 2);
-  const yAt = (dd: number) => pad + (dd / maxDd) * (H - pad * 2);
+  const dds = curve.map((p) => (Number.isFinite(p.drawdownPct) ? Math.max(0, p.drawdownPct) : 0));
+  const [, actualMaxDd] = safeMinMax(dds, 0);
+  const scaleMaxDd = Math.max(1, actualMaxDd);
+  const xAt = (i: number) => pad + (i / (dds.length - 1)) * (W - pad * 2);
+  const yAt = (dd: number) => pad + (dd / scaleMaxDd) * (H - pad * 2);
 
-  const ddLine = curve
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(p.drawdownPct).toFixed(1)}`)
+  const ddLine = dds
+    .map((dd, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(dd).toFixed(1)}`)
     .join(' ');
-  const ddArea = `M ${xAt(0).toFixed(1)} ${pad} ${ddLine.slice(1)} L ${xAt(curve.length - 1).toFixed(1)} ${pad} Z`;
+  const ddArea = `M ${xAt(0).toFixed(1)} ${pad} ${ddLine.slice(1)} L ${xAt(dds.length - 1).toFixed(1)} ${pad} Z`;
 
   return (
     <div className="border border-[#2E2E2E] rounded bg-[#0F0F0F] p-2">
       <div className="flex items-center justify-between text-[11px] mb-1">
         <span className="text-[#9598A1] font-medium">Drawdown Curve (%)</span>
         <span className="font-mono font-semibold tabular-nums text-[#F23645]">
-          Max -{maxDd.toFixed(2)}%
+          Max -{actualMaxDd.toFixed(2)}%
         </span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-28 block">
@@ -139,8 +154,13 @@ export const DrawdownChartSvg: React.FC<{ curve: EquityPoint[] }> = ({ curve }) 
 };
 
 export const RHistogramSvg: React.FC<{ buckets: RDistributionBucket[] }> = ({ buckets }) => {
-  const maxCount = Math.max(1, ...buckets.map((b) => b.count));
-  const total = buckets.reduce((a, b) => a + b.count, 0);
+  let maxCount = 1;
+  let total = 0;
+  for (const b of buckets) {
+    const c = Number.isFinite(b.count) ? Math.max(0, b.count) : 0;
+    if (c > maxCount) maxCount = c;
+    total += c;
+  }
 
   if (total === 0) {
     return (
@@ -196,12 +216,15 @@ export const RunCompareSvg: React.FC<{ runA: SavedRun; runB: SavedRun }> = ({ ru
   );
 
   // Normalize to % return from starting balance so runs with different balances compare cleanly
-  const pctA = curveA.map((p) => ((p.equity - runA.startingBalance) / Math.max(1, runA.startingBalance)) * 100);
-  const pctB = curveB.map((p) => ((p.equity - runB.startingBalance) / Math.max(1, runB.startingBalance)) * 100);
+  const startA = Number.isFinite(runA.startingBalance) && runA.startingBalance > 0 ? runA.startingBalance : 1;
+  const startB = Number.isFinite(runB.startingBalance) && runB.startingBalance > 0 ? runB.startingBalance : 1;
+  const pctA = curveA.map((p) => (Number.isFinite(p.equity) ? ((p.equity - startA) / startA) * 100 : 0));
+  const pctB = curveB.map((p) => (Number.isFinite(p.equity) ? ((p.equity - startB) / startB) * 100 : 0));
 
-  const all = [0, ...pctA, ...pctB];
-  const minV = Math.min(...all);
-  const maxV = Math.max(...all);
+  const [minA, maxA] = safeMinMax(pctA, 0);
+  const [minB, maxB] = safeMinMax(pctB, 0);
+  const minV = Math.min(minA, minB);
+  const maxV = Math.max(maxA, maxB);
   const span = Math.max(0.5, maxV - minV);
   const maxLen = Math.max(2, pctA.length, pctB.length);
   const W = 600;
@@ -213,10 +236,10 @@ export const RunCompareSvg: React.FC<{ runA: SavedRun; runB: SavedRun }> = ({ ru
   const yAt = (v: number) => H - pad - ((v - minV) / span) * (H - pad * 2);
 
   const pathA = pctA
-    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i, Math.max(2, maxLen)).toFixed(1)} ${yAt(v).toFixed(1)}`)
+    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i, maxLen).toFixed(1)} ${yAt(v).toFixed(1)}`)
     .join(' ');
   const pathB = pctB
-    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i, Math.max(2, maxLen)).toFixed(1)} ${yAt(v).toFixed(1)}`)
+    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i, maxLen).toFixed(1)} ${yAt(v).toFixed(1)}`)
     .join(' ');
 
   return (

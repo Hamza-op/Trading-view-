@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { DrawingStyle } from '../data/types';
 import { TIMEFRAMES } from '../data/instruments';
+import { cloneDrawingStyle } from '../drawings/catalog';
+import { normalizeHexColor } from '../drawings/math';
 import { useTradingStore } from '../store/useTradingStore';
 
 const SWATCHES = [
@@ -58,6 +60,7 @@ export const FloatingPropertiesBar: React.FC = () => {
   const [templateName, setTemplateName] = useState('');
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -65,8 +68,30 @@ export const FloatingPropertiesBar: React.FC = () => {
         setPopover(null);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopover(null);
+    };
+    const onResize = () => {
+      setPos((prev) => {
+        if (!prev) return prev;
+        const rect = barRef.current?.getBoundingClientRect();
+        const w = rect?.width ?? 480;
+        const h = rect?.height ?? 44;
+        return {
+          x: Math.max(8, Math.min(Math.max(8, window.innerWidth - w - 8), prev.x)),
+          y: Math.max(44, Math.min(Math.max(44, window.innerHeight - h - 12), prev.y)),
+        };
+      });
+    };
     document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+      dragCleanupRef.current?.();
+    };
   }, []);
 
   const effectiveSelectedIds =
@@ -109,6 +134,10 @@ export const FloatingPropertiesBar: React.FC = () => {
       'disjoint_channel',
       'fib_retracement',
       'gann_box',
+      'xabcd_pattern',
+      'abcd_pattern',
+      'head_shoulders',
+      'triangle_pattern',
       'price_range',
       'date_range',
       'date_price_range',
@@ -121,7 +150,8 @@ export const FloatingPropertiesBar: React.FC = () => {
       isChannel ||
       isRect ||
       isFib ||
-      drawing.tool === 'fib_extension');
+      drawing.tool === 'fib_extension' ||
+      drawing.tool === 'fib_channel');
   const isAnnotation =
     !isMulti &&
     (drawing.tool === 'text' ||
@@ -137,16 +167,33 @@ export const FloatingPropertiesBar: React.FC = () => {
   const allLocked = selectedDrawings.every((d) => d.locked);
   const strokeAlpha = drawing.style.showBorder === false ? 0 : (drawing.style.strokeOpacity ?? 1);
   const fillAlpha = drawing.style.showFill === false ? 0 : drawing.style.fillOpacity;
+  const midlineOn = isRect ? Boolean(drawing.style.showMidline) : drawing.style.showMidline !== false;
+  const openPopUp =
+    typeof window !== 'undefined' && pos != null && pos.y > window.innerHeight - 280;
+  const popDirCls = openPopUp
+    ? 'sm:bottom-full sm:mb-2 sm:top-auto'
+    : 'sm:top-full sm:mt-2 sm:bottom-auto';
 
-  const patchStyle = (partial: Partial<DrawingStyle>) => {
+  const patchStyle = (partial: Partial<DrawingStyle>, recordHistory = true) => {
     if (isMulti) {
-      updateDrawings(targetIds, (d) => ({ style: { ...d.style, ...partial } }), true);
+      updateDrawings(
+        targetIds,
+        (d) => ({ style: cloneDrawingStyle({ ...d.style, ...partial }) }),
+        recordHistory
+      );
     } else {
-      updateDrawing(drawing.id, { style: { ...drawing.style, ...partial } }, true);
+      updateDrawing(
+        drawing.id,
+        { style: cloneDrawingStyle({ ...drawing.style, ...partial }) },
+        recordHistory
+      );
     }
   };
 
   const handleDragStart = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    dragCleanupRef.current?.();
     const rect = barRef.current?.getBoundingClientRect();
     const startX = pos?.x ?? rect?.left ?? window.innerWidth / 2 - 240;
     const startY = pos?.y ?? rect?.top ?? 86;
@@ -157,20 +204,24 @@ export const FloatingPropertiesBar: React.FC = () => {
 
     const onMove = (ev: PointerEvent) => {
       setPos({
-        x: Math.max(52, Math.min(window.innerWidth - Math.min(w, 320) - 8, ev.clientX - dx)),
-        y: Math.max(44, Math.min(window.innerHeight - h - 12, ev.clientY - dy)),
+        x: Math.max(8, Math.min(Math.max(8, window.innerWidth - w - 8), ev.clientX - dx)),
+        y: Math.max(44, Math.min(Math.max(44, window.innerHeight - h - 12), ev.clientY - dy)),
       });
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
   const handleCreateOrderFromDrawing = () => {
-    if (!isPositionTool || !drawing.positionMeta) return;
+    if (!isPositionTool || !drawing.positionMeta || !drawing.points[0]) return;
     const side = drawing.tool === 'long_position' ? 'buy' : 'sell';
     placeOrder({
       symbol: drawing.symbol,
@@ -211,7 +262,7 @@ export const FloatingPropertiesBar: React.FC = () => {
       <div
         onPointerDown={handleDragStart}
         title="Drag toolbar"
-        className="hidden sm:flex items-center justify-center cursor-grab active:cursor-grabbing px-[2px] text-[#787B86] hover:text-[#DBDBDB] shrink-0"
+        className="hidden sm:flex items-center justify-center cursor-grab active:cursor-grabbing touch-none px-[2px] text-[#787B86] hover:text-[#DBDBDB] shrink-0"
       >
         <GripVertical className="w-[18px] h-[18px]" strokeWidth={1.75} />
       </div>
@@ -247,7 +298,7 @@ export const FloatingPropertiesBar: React.FC = () => {
         </button>
 
         {popover === 'stroke' && (
-          <div className="fixed left-2 right-2 bottom-[calc(var(--fpb-mobile-bottom)+56px)] sm:absolute sm:left-0 sm:right-auto sm:bottom-auto sm:top-full sm:mt-2 sm:w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3">
+          <div className={`fixed left-2 right-2 bottom-[calc(var(--fpb-mobile-bottom)+56px)] sm:absolute sm:left-0 sm:right-auto ${popDirCls} sm:w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3`}>
             <div className="flex items-center justify-between text-[12px] text-[#DBDBDB]">
               <span className="font-medium">Line / Border</span>
               <label className="flex items-center gap-1.5 text-[11px] text-[#9598A1] cursor-pointer">
@@ -276,6 +327,7 @@ export const FloatingPropertiesBar: React.FC = () => {
                       strokeColor: col,
                       showBorder: true,
                       strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
+                      lineWidth: Math.max(1, drawing.style.lineWidth || 1),
                     });
                   }}
                   aria-label={`Border color ${col}`}
@@ -302,7 +354,11 @@ export const FloatingPropertiesBar: React.FC = () => {
                 value={strokeAlpha}
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  patchStyle({ strokeOpacity: v, showBorder: v > 0 });
+                  patchStyle({
+                    strokeOpacity: v,
+                    showBorder: v > 0,
+                    lineWidth: v > 0 ? Math.max(1, drawing.style.lineWidth || 1) : drawing.style.lineWidth,
+                  }, false);
                 }}
                 className="w-full accent-[#2962FF]"
               />
@@ -312,14 +368,14 @@ export const FloatingPropertiesBar: React.FC = () => {
               <input
                 type="color"
                 aria-label="Custom Stroke Color"
-                value={drawing.style.strokeColor}
+                value={normalizeHexColor(drawing.style.strokeColor)}
                 onChange={(e) =>
                   patchStyle({
                     strokeColor: e.target.value,
                     showBorder: true,
                     strokeOpacity: strokeAlpha === 0 ? 1 : strokeAlpha,
                     lineWidth: Math.max(1, drawing.style.lineWidth || 1),
-                  })
+                  }, false)
                 }
                 className="w-7 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
               />
@@ -350,7 +406,7 @@ export const FloatingPropertiesBar: React.FC = () => {
           </button>
 
           {popover === 'fill' && (
-            <div className="fixed left-2 right-2 bottom-[calc(var(--fpb-mobile-bottom)+56px)] sm:absolute sm:left-0 sm:right-auto sm:bottom-auto sm:top-full sm:mt-2 sm:w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3">
+            <div className={`fixed left-2 right-2 bottom-[calc(var(--fpb-mobile-bottom)+56px)] sm:absolute sm:left-0 sm:right-auto ${popDirCls} sm:w-56 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-3 z-50 space-y-3`}>
               <div className="flex items-center justify-between text-[12px] text-[#DBDBDB]">
                 <span className="font-medium">Background</span>
                 <label className="flex items-center gap-1.5 text-[11px] text-[#9598A1] cursor-pointer">
@@ -404,7 +460,7 @@ export const FloatingPropertiesBar: React.FC = () => {
                   value={fillAlpha}
                   onChange={(e) => {
                     const v = Number(e.target.value);
-                    patchStyle({ fillOpacity: v, showFill: v > 0 });
+                    patchStyle({ fillOpacity: v, showFill: v > 0 }, false);
                   }}
                   className="w-full accent-[#2962FF]"
                 />
@@ -414,8 +470,14 @@ export const FloatingPropertiesBar: React.FC = () => {
                 <input
                   type="color"
                   aria-label="Custom Fill Color"
-                  value={drawing.style.fillColor}
-                  onChange={(e) => patchStyle({ fillColor: e.target.value, showFill: true })}
+                  value={normalizeHexColor(drawing.style.fillColor)}
+                  onChange={(e) =>
+                    patchStyle({
+                      fillColor: e.target.value,
+                      showFill: true,
+                      fillOpacity: fillAlpha === 0 ? 0.18 : fillAlpha,
+                    }, false)
+                  }
                   className="w-7 h-6 rounded border border-[#2E2E2E] bg-transparent cursor-pointer"
                 />
               </label>
@@ -427,7 +489,7 @@ export const FloatingPropertiesBar: React.FC = () => {
       {/* Thickness (None/0px for boxes + 1px - 4px) */}
       <select
         aria-label="Line Thickness"
-        value={drawing.style.showBorder === false || strokeAlpha === 0 ? 0 : drawing.style.lineWidth}
+        value={drawing.style.showBorder === false || strokeAlpha === 0 ? 0 : Math.min(4, Math.max(1, drawing.style.lineWidth || 1))}
         onChange={(e) => {
           const w = Number(e.target.value);
           if (w === 0) {
@@ -484,7 +546,7 @@ export const FloatingPropertiesBar: React.FC = () => {
                 strokeOpacity: v,
                 showBorder: v > 0,
                 lineWidth: v > 0 ? Math.max(1, drawing.style.lineWidth || 1) : drawing.style.lineWidth,
-              });
+              }, false);
             }}
             className="w-[68px] sm:w-[76px] accent-[#2962FF] cursor-pointer"
           />
@@ -532,10 +594,10 @@ export const FloatingPropertiesBar: React.FC = () => {
         <button
           type="button"
           data-testid="fpb-midline-toggle"
-          onClick={() => patchStyle({ showMidline: !drawing.style.showMidline })}
+          onClick={() => patchStyle({ showMidline: !midlineOn })}
           title="Toggle 50% Middle Line"
           className={`h-[34px] px-[10px] rounded-md text-[13px] font-medium whitespace-nowrap transition-colors ${
-            drawing.style.showMidline
+            midlineOn
               ? 'bg-[#2962FF] text-white'
               : 'bg-[#2A2E39] text-[#DBDBDB] hover:bg-[#363A45]'
           }`}
@@ -685,10 +747,12 @@ export const FloatingPropertiesBar: React.FC = () => {
           </button>
 
           {popover === 'templates' && (
-            <div className="absolute right-0 bottom-full mb-2 sm:bottom-auto sm:top-full sm:mt-2 w-60 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-2.5 z-50">
+            <div className={`absolute right-0 ${openPopUp ? 'bottom-full mb-2' : 'bottom-full mb-2 sm:bottom-auto sm:top-full sm:mt-2'} w-60 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-2.5 z-50`}>
               <div className="text-[12px] font-semibold text-[#9598A1] mb-1.5">Apply Preset</div>
               <div className="space-y-0.5 max-h-44 overflow-y-auto">
-                {drawingTemplates.map((tpl) => (
+                {drawingTemplates
+                  .filter((tpl) => !tpl.tool || tpl.tool === drawing.tool)
+                  .map((tpl) => (
                   <button
                     key={tpl.id}
                     type="button"
@@ -712,6 +776,14 @@ export const FloatingPropertiesBar: React.FC = () => {
                   type="text"
                   value={templateName}
                   onChange={(e) => setTemplateName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && templateName.trim()) {
+                      e.preventDefault();
+                      saveDrawingTemplate(templateName, drawing.style, drawing.tool);
+                      setTemplateName('');
+                      setPopover(null);
+                    }
+                  }}
                   placeholder="Save preset name..."
                   className="flex-1 bg-[#0F0F0F] border border-[#363A45] rounded px-2 py-1 text-[12px] text-[#DBDBDB]"
                 />
@@ -747,7 +819,7 @@ export const FloatingPropertiesBar: React.FC = () => {
           </button>
 
           {popover === 'mtf' && (
-            <div className="absolute right-0 bottom-full mb-2 sm:bottom-auto sm:top-full sm:mt-2 w-52 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-2.5 z-50">
+            <div className={`absolute right-0 ${openPopUp ? 'bottom-full mb-2' : 'bottom-full mb-2 sm:bottom-auto sm:top-full sm:mt-2'} w-52 bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl p-2.5 z-50`}>
               <div className="text-[12px] font-semibold text-[#9598A1] mb-2">Visible on Timeframes</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {TIMEFRAMES.map((tf) => {

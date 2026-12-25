@@ -546,3 +546,138 @@ test('Indicator catalog contains only >=50% working-avg indicators plus utilitie
     );
   }
 });
+
+test('regression: broker, analytics, indicators, csvParser, and store handle edge cases cleanly', async () => {
+  const { parseHistoricalData } = await import('../data/csvParser');
+  const { calcATR, calcRSI, calcADX, calcStochastic, calcMarketStructure } = await import('../indicators/calculations');
+  const { computePerformanceAnalytics } = await import('./analytics');
+  const { getPositionUnrealized } = await import('./broker');
+  const { useTradingStore } = await import('../store/useTradingStore');
+
+  // 1. Broker skips NaN OHLC bars without poisoning MAE/MFE
+  const friction = getDefaultFriction('EURUSD');
+  const pos = createMarketPosition({
+    symbol: 'EURUSD',
+    side: 'buy',
+    midPrice: 1.1,
+    time: 1700000000,
+    lots: 0.1,
+    stopLoss: 1.09,
+    takeProfit: 1.12,
+    timeframe: '15m',
+    friction,
+  });
+  const nanRes = processBarForBroker({
+    symbol: 'EURUSD',
+    bar: { time: 1700000900, open: NaN, high: NaN, low: NaN, close: NaN, volume: 0 },
+    pendingOrders: [],
+    positions: [pos],
+    friction,
+  });
+  assert.equal(nanRes.positions.length, 1);
+  assert.ok(Number.isFinite(nanRes.positions[0].maePrice));
+  assert.deepEqual(getPositionUnrealized(pos, NaN), { pnlUsd: 0, pnlPips: 0, rMultiple: 0 });
+
+  // 2. Analytics survives NaN pnl/timestamps
+  const stats = computePerformanceAnalytics(
+    [
+      {
+        id: 't1',
+        symbol: 'EURUSD',
+        side: 'buy',
+        entryPrice: 1.1,
+        exitPrice: 1.11,
+        entryTime: NaN,
+        exitTime: NaN,
+        lots: 0.1,
+        pnlUsd: NaN,
+        pnlPips: 0,
+        rMultiple: NaN,
+        commissionUsd: 0,
+        exitReason: 'manual',
+        timeframe: '15m',
+        tags: [],
+        notes: '',
+        session: 'London',
+        followedPlan: true,
+        mistakes: [],
+      },
+    ],
+    10000
+  );
+  assert.ok(Number.isFinite(stats.netProfitUsd));
+  assert.ok(Number.isFinite(stats.sharpeRatio));
+  assert.equal(stats.byDayOfWeek[0].key, 'Unknown');
+
+  // 3. Indicator length <= 0 guards never divide by zero
+  const sampleBars = makeTestCandles('BTCUSD', '15m', 40);
+  assert.ok(calcATR(sampleBars, 0).every((v) => v === null));
+  assert.deepEqual(calcRSI(sampleBars, 0).rsi, []);
+  assert.deepEqual(calcADX(sampleBars, 0).adx, []);
+  assert.deepEqual(calcStochastic(sampleBars, 0).kLine, []);
+  assert.deepEqual(calcMarketStructure(sampleBars, 0).swings, []);
+
+  // 4. CSV parser handles quoted fields, ignores empty OHLC cells, and preserves explicit timezone offsets
+  const csv = [
+    'time,open,high,low,close,volume',
+    '"2026-11-24 14:30:00+02:00","1.0800","1.0850","1.0790","1.0820","120"',
+    '"2026-11-24 14:45:00Z","","","","","10"',
+  ].join('\n');
+  const parsed = parseHistoricalData(csv);
+  assert.equal(parsed.candles.length, 1);
+  assert.equal(parsed.candles[0].time, Math.floor(Date.parse('2026-11-24T12:30:00Z') / 1000));
+  assert.equal(parsed.candles[0].close, 1.082);
+
+  // 5. Store: updateDrawing on missing ID does not push undo; reorderDrawing swaps equal zIndex; setStartingBalance ignores NaN
+  const makeDrw = (id: string, zIndex: number) => ({
+    id,
+    tool: 'trend_line' as const,
+    symbol: 'EURUSD' as const,
+    name: id,
+    points: [
+      { time: 1700000000, price: 1.1 },
+      { time: 1700003600, price: 1.11 },
+    ],
+    style: {
+      strokeColor: '#2962FF',
+      fillColor: '#2962FF',
+      fillOpacity: 0.2,
+      lineWidth: 2,
+      lineStyle: 'solid' as const,
+      fontSize: 12,
+    },
+    locked: false,
+    visible: true,
+    visibleTimeframes: [],
+    zIndex,
+    createdAt: 1700000000,
+  });
+  useTradingStore.setState({
+    drawings: [makeDrw('d1', 5), makeDrw('d2', 5)],
+    undoStack: [],
+    redoStack: [],
+    startingBalance: 10000,
+    balance: 10000,
+    closedTrades: [],
+    positions: [],
+    pendingOrders: [],
+    alerts: [],
+  });
+  useTradingStore.getState().updateDrawing('missing', { name: 'noop' }, true);
+  assert.equal(useTradingStore.getState().undoStack.length, 0);
+  useTradingStore.getState().reorderDrawing('d1', 'up');
+  const afterReorder = useTradingStore.getState().drawings;
+  assert.equal(afterReorder[0].id, 'd2');
+  assert.equal(afterReorder[1].id, 'd1');
+  assert.ok(afterReorder[1].zIndex > afterReorder[0].zIndex);
+  useTradingStore.getState().setStartingBalance(NaN);
+  assert.equal(useTradingStore.getState().startingBalance, 10000);
+  useTradingStore.getState().addAlert({ symbol: 'EURUSD', price: NaN });
+  assert.equal(useTradingStore.getState().alerts.length, 0);
+  useTradingStore.getState().setLayoutMode('4');
+  useTradingStore.getState().setActivePaneId('pane-4');
+  useTradingStore.getState().setLayoutMode('1');
+  assert.equal(useTradingStore.getState().activePaneId, 'pane-1');
+  useTradingStore.getState().setQuickOrderLots('EURUSD', NaN);
+  assert.ok(Number.isFinite(useTradingStore.getState().quickOrderLotsBySymbol.EURUSD));
+});

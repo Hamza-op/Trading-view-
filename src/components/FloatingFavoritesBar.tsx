@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { GripVertical, X } from 'lucide-react';
 import { ALL_DRAWING_TOOLS } from '../drawings/catalog';
 import { useTradingStore } from '../store/useTradingStore';
@@ -14,53 +14,80 @@ export const FloatingFavoritesBar: React.FC = () => {
   const setFavoritesBarPos = useTradingStore((s) => s.setFavoritesBarPos);
 
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
+  const barRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<{ dx: number; dy: number } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      dragCleanupRef.current?.();
+    };
+  }, []);
 
   if (!showFavoritesBar || favoriteTools.length === 0) return null;
 
   const currentPos = dragPos ?? pos;
 
+  const clampToViewport = (next: { x: number; y: number }) => {
+    const rect = barRef.current?.getBoundingClientRect();
+    const barW = Math.min(rect?.width ?? 220, Math.max(120, viewport.w - 60));
+    const barH = rect?.height ?? 42;
+    return {
+      x: Math.max(50, Math.min(Math.max(50, viewport.w - barW - 8), next.x)),
+      y: Math.max(46, Math.min(Math.max(46, viewport.h - barH - 8), next.y)),
+    };
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    dragCleanupRef.current?.();
     draggingRef.current = { dx: e.clientX - currentPos.x, dy: e.clientY - currentPos.y };
-    let latestPos = currentPos;
+    let latestPos = clampToViewport(currentPos);
     const onMove = (ev: PointerEvent) => {
       if (!draggingRef.current) return;
-      latestPos = {
-        x: Math.max(52, Math.min(window.innerWidth - 200, ev.clientX - draggingRef.current.dx)),
-        y: Math.max(46, Math.min(window.innerHeight - 54, ev.clientY - draggingRef.current.dy)),
-      };
+      latestPos = clampToViewport({
+        x: ev.clientX - draggingRef.current.dx,
+        y: ev.clientY - draggingRef.current.dy,
+      });
       setDragPos(latestPos);
     };
-    const onUp = () => {
+    const cleanup = () => {
+      if (!draggingRef.current) return;
       draggingRef.current = null;
       setDragPos(null);
       setFavoritesBarPos(latestPos);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
-  const clampedLeft =
-    typeof window !== 'undefined'
-      ? Math.max(50, Math.min(currentPos.x, Math.max(50, window.innerWidth - 220)))
-      : currentPos.x;
-  const clampedTop =
-    typeof window !== 'undefined'
-      ? Math.max(46, Math.min(currentPos.y, Math.max(46, window.innerHeight - 64)))
-      : currentPos.y;
+  const clamped = clampToViewport(currentPos);
 
   return (
     <div
+      ref={barRef}
       data-testid="floating-favorites-bar"
-      style={{ left: clampedLeft, top: clampedTop }}
+      style={{ left: clamped.x, top: clamped.y }}
       className="fixed z-20 flex items-center gap-0.5 bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-[0_2px_8px_rgba(0,0,0,0.45)] px-1 py-1 select-none max-w-[calc(100vw-68px)] overflow-x-auto no-scrollbar"
     >
       <div
         onPointerDown={onPointerDown}
         title="Drag Favorites Toolbar"
-        className="cursor-grab active:cursor-grabbing px-0.5 text-[#787B86] hover:text-[#DBDBDB] shrink-0"
+        className="cursor-grab active:cursor-grabbing touch-none px-0.5 text-[#787B86] hover:text-[#DBDBDB] shrink-0"
       >
         <GripVertical className="w-3.5 h-3.5" />
       </div>

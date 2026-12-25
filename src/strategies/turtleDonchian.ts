@@ -403,14 +403,14 @@ export function turtleConfigToParamMap(config: TurtleConfig): Record<string, num
 
 function sanitizeConfig(cfg: TurtleConfig): TurtleConfig {
   return {
-    entryPeriod: Math.max(2, Math.round(cfg.entryPeriod)),
-    exitPeriod: Math.max(2, Math.round(cfg.exitPeriod)),
-    smaPeriod: Math.max(2, Math.round(cfg.smaPeriod)),
-    atrPeriod: Math.max(2, Math.round(cfg.atrPeriod)),
-    atrMult: Math.max(0.25, Number(cfg.atrMult) || 2.0),
+    entryPeriod: Number.isFinite(cfg.entryPeriod) ? Math.max(2, Math.round(cfg.entryPeriod)) : 20,
+    exitPeriod: Number.isFinite(cfg.exitPeriod) ? Math.max(2, Math.round(cfg.exitPeriod)) : 10,
+    smaPeriod: Number.isFinite(cfg.smaPeriod) ? Math.max(2, Math.round(cfg.smaPeriod)) : 200,
+    atrPeriod: Number.isFinite(cfg.atrPeriod) ? Math.max(2, Math.round(cfg.atrPeriod)) : 14,
+    atrMult: Number.isFinite(cfg.atrMult) ? Math.max(0.25, cfg.atrMult) : 2.0,
     longOnly: Boolean(cfg.longOnly),
     useAtrTrail: Boolean(cfg.useAtrTrail),
-    riskPct: Math.max(0.1, Number(cfg.riskPct) || 1.0),
+    riskPct: Number.isFinite(cfg.riskPct) ? Math.max(0.1, cfg.riskPct) : 1.0,
   };
 }
 

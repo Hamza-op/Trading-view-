@@ -68,13 +68,22 @@ export default function App() {
   const removeAllIndicators = useTradingStore((s) => s.removeAllIndicators);
 
   const captureCallbacksRef = useRef<Record<string, () => string | null>>({});
+  const commandPaletteOpenRef = useRef(commandPaletteOpen);
+  const quickIntervalValueRef = useRef(quickIntervalValue);
+  commandPaletteOpenRef.current = commandPaletteOpen;
+  quickIntervalValueRef.current = quickIntervalValue;
 
   const registerCapture = useCallback((paneId: string, fn: () => string | null) => {
     captureCallbacksRef.current[paneId] = fn;
   }, []);
 
   const captureActiveChart = useCallback((): string | null => {
-    const id = useTradingStore.getState().activePaneId;
+    const st = useTradingStore.getState();
+    const id = st.activePaneId;
+    const validIds = new Set(st.panes.map((p) => p.id));
+    for (const key of Object.keys(captureCallbacksRef.current)) {
+      if (!validIds.has(key)) delete captureCallbacksRef.current[key];
+    }
     const fn = captureCallbacksRef.current[id] ?? Object.values(captureCallbacksRef.current)[0];
     return fn ? fn() : null;
   }, []);
@@ -87,10 +96,14 @@ export default function App() {
         return;
       }
       if (mode === 'download') {
+        const st = useTradingStore.getState();
+        const activePane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
+        if (!activePane) return;
+        const isBlindHidden = st.replayActive && st.blindMode && !st.blindRevealed;
+        const fileSymbol = isBlindHidden ? 'BLIND_SESSION' : activePane.symbol.replace(':', '_');
         const a = document.createElement('a');
-        const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
         a.href = dataUrl;
-        a.download = `${activePane.symbol.replace(':', '_')}_${activePane.timeframe}_${Date.now()}.png`;
+        a.download = `${fileSymbol}_${activePane.timeframe}_${Date.now()}.png`;
         a.click();
         showToast('Chart PNG snapshot downloaded');
       } else {
@@ -108,7 +121,7 @@ export default function App() {
         }
       }
     },
-    [captureActiveChart, panes, activePaneId, showToast]
+    [captureActiveChart, showToast]
   );
 
   // Hydrate IndexedDB, connect live market feed stream, & handle responsive sidebar on mobile
@@ -141,27 +154,39 @@ export default function App() {
     };
   }, [hydrateFromIndexedDB]);
 
-  // Global Keyboard Shortcuts (forward-only replay, no ArrowLeft step backward)
+  // Global Keyboard Shortcuts (Space/Arrows drive replay when active)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       const target = e.target as HTMLElement | null;
       const isEditable =
-        target &&
+        target != null &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable);
+          target.isContentEditable ||
+          Boolean(
+            target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]')
+          ));
 
       const st = useTradingStore.getState();
+      const isPaletteOpen = commandPaletteOpenRef.current;
+      const isQuickIntervalOpen = quickIntervalValueRef.current != null;
+      const hasOverlayOpen =
+        isPaletteOpen ||
+        isQuickIntervalOpen ||
+        Boolean(st.confirmDialog) ||
+        Boolean(st.editingDrawingSettingsId) ||
+        Boolean(st.activeModal);
 
       // Esc closes dialogs/modals or resets tool to crosshair
       if (e.key === 'Escape') {
-        if (commandPaletteOpen) {
+        if (isPaletteOpen) {
           e.preventDefault();
           setCommandPaletteOpen(false);
           return;
         }
-        if (quickIntervalValue != null) {
+        if (isQuickIntervalOpen) {
           e.preventDefault();
           setQuickIntervalValue(null);
           return;
@@ -195,7 +220,8 @@ export default function App() {
       }
 
       // Ctrl+K / Cmd+K -> Symbol Search (respects Blind Mode lock)
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        if (st.confirmDialog) return;
         e.preventDefault();
         if (st.replayActive && st.blindMode && !st.blindRevealed) {
           st.showToast('Blind Mode active — reveal session before switching symbols');
@@ -207,6 +233,7 @@ export default function App() {
 
       // Ctrl+/ / Cmd+/ -> Keyboard Shortcuts (official TradingView shortcut!)
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === '/' || e.code === 'Slash')) {
+        if (st.confirmDialog) return;
         e.preventDefault();
         st.setActiveModal(st.activeModal === 'shortcuts' ? null : 'shortcuts');
         return;
@@ -220,7 +247,7 @@ export default function App() {
       }
 
       // Ctrl+Alt+S -> Download PNG chart snapshot (official TradingView shortcut!)
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 's') {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void handleSnapshot('download');
         return;
@@ -228,13 +255,16 @@ export default function App() {
 
       // Ctrl+Shift+C -> Copy chart snapshot image to clipboard
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
-        e.preventDefault();
-        void handleSnapshot('clipboard');
-        return;
+        if (!isEditable) {
+          e.preventDefault();
+          void handleSnapshot('clipboard');
+          return;
+        }
       }
 
       // Ctrl+Shift+I -> Open Indicators & Strategies modal
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i') {
+        if (st.confirmDialog) return;
         e.preventDefault();
         st.setActiveModal(st.activeModal === 'indicators' ? null : 'indicators');
         return;
@@ -242,15 +272,16 @@ export default function App() {
 
       // Ctrl+Shift+P -> Command Palette
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
+        if (st.confirmDialog) return;
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
         return;
       }
 
-      if (isEditable) return;
+      if (isEditable || hasOverlayOpen) return;
 
       // Ctrl+Alt+H -> Hide / Show all drawings (official TradingView shortcut!)
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'h') {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'h') {
         e.preventDefault();
         const next = !st.hideDrawings;
         st.setVisibilityFlags({ hideDrawings: next });
@@ -259,7 +290,7 @@ export default function App() {
       }
 
       // Ctrl+Alt+I -> Hide / Show all indicators
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'i') {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         const next = !st.hideIndicators;
         st.setVisibilityFlags({ hideIndicators: next });
@@ -268,7 +299,7 @@ export default function App() {
       }
 
       // Ctrl+Alt+L -> Lock / Unlock selected (or all) drawings
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'l') {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         st.toggleLockSelectedOrAllDrawings();
         return;
@@ -276,11 +307,9 @@ export default function App() {
 
       // Ctrl+A -> Select all drawings on active chart
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
-        if (!st.activeModal) {
-          e.preventDefault();
-          st.selectAllDrawingsForActiveSymbol();
-          return;
-        }
+        e.preventDefault();
+        st.selectAllDrawingsForActiveSymbol();
+        return;
       }
 
       // Ctrl+C / Ctrl+V -> Copy & Paste selected drawing(s)
@@ -292,7 +321,7 @@ export default function App() {
         }
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
-        if (st.drawingClipboard.length > 0 && !st.activeModal) {
+        if (st.drawingClipboard.length > 0) {
           e.preventDefault();
           st.pasteDrawings();
           return;
@@ -300,7 +329,7 @@ export default function App() {
       }
 
       // Tab / Shift+Tab -> Cycle active pane in multi-chart layouts (official TradingView shortcut!)
-      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !st.activeModal && st.layoutMode !== '1') {
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && st.layoutMode !== '1') {
         e.preventDefault();
         st.cycleActivePane(e.shiftKey ? -1 : 1);
         return;
@@ -314,14 +343,14 @@ export default function App() {
       }
 
       // / -> Command Palette (when not typing in an input or modal)
-      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !st.activeModal) {
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setCommandPaletteOpen(true);
         return;
       }
 
       // , (Comma) -> Open Quick Interval Switcher (official TradingView shortcut!)
-      if (e.key === ',' && !e.ctrlKey && !e.metaKey && !e.altKey && !st.activeModal && !commandPaletteOpen) {
+      if (e.key === ',' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setQuickIntervalValue('');
         return;
@@ -331,6 +360,7 @@ export default function App() {
       if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
         const k = e.key.toLowerCase();
         const pane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
+        if (!pane) return;
         if (k === 'l') {
           e.preventDefault();
           const nextMode = pane.priceScaleMode === 'logarithmic' ? 'normal' : 'logarithmic';
@@ -389,13 +419,7 @@ export default function App() {
       }
 
       // TradingView Quick Type-to-Switch Interval (typing digits / d / w / m / h on chart)
-      if (
-        !commandPaletteOpen &&
-        quickIntervalValue == null &&
-        !st.activeModal &&
-        !st.editingDrawingSettingsId &&
-        isQuickIntervalStartKey(e)
-      ) {
+      if (isQuickIntervalStartKey(e)) {
         e.preventDefault();
         setQuickIntervalValue(e.key);
         return;
@@ -416,14 +440,15 @@ export default function App() {
       }
 
       // Undo / Redo
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         st.undo();
         return;
       }
       if (
-        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        ((e.key.toLowerCase() === 'y' && !e.shiftKey) || (e.shiftKey && e.key.toLowerCase() === 'z'))
       ) {
         e.preventDefault();
         st.redo();
@@ -431,7 +456,7 @@ export default function App() {
       }
 
       // Clone selected drawing(s) (Ctrl+D / Cmd+D)
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
         const selIds =
           st.selectedDrawingIds.length > 0
             ? st.selectedDrawingIds
@@ -445,7 +470,7 @@ export default function App() {
         }
       }
 
-      // TradingView Drawing & Panel Hotkeys: Alt+T/H/J/V/C/F/R/P/L/S/N/B/M/I/D/W
+      // TradingView Drawing & Panel Hotkeys: Alt+T/H/J/V/C/F/R/P/L/S/N/B/M/I/D/W/G/A
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         const k = e.key.toLowerCase();
         const altToolMap: Record<string, Parameters<typeof st.setActiveTool>[0]> = {
@@ -497,24 +522,21 @@ export default function App() {
           }
           return;
         }
-      }
-      // Go-to-Date shortcut (Alt+G)
-      if (e.altKey && e.key.toLowerCase() === 'g') {
-        e.preventDefault();
-        if (st.replayActive && st.blindMode && !st.blindRevealed) {
-          st.showToast('Blind Mode active — date picker is hidden until revealed');
+        if (k === 'g') {
+          e.preventDefault();
+          if (st.replayActive && st.blindMode && !st.blindRevealed) {
+            st.showToast('Blind Mode active — date picker is hidden until revealed');
+            return;
+          }
+          st.openGoToDate();
           return;
         }
-        st.openGoToDate();
-        return;
-      }
-
-      // Price Alerts shortcut (Alt+A)
-      if (e.altKey && e.key.toLowerCase() === 'a') {
-        e.preventDefault();
-        st.setRightSidebarTab('alerts');
-        st.setRightSidebarOpen(true);
-        return;
+        if (k === 'a') {
+          e.preventDefault();
+          st.setRightSidebarTab('alerts');
+          st.setRightSidebarOpen(true);
+          return;
+        }
       }
 
       // Delete selected drawing(s)
@@ -555,84 +577,82 @@ export default function App() {
       }
 
       // Chart Zoom & Navigation Shortcuts (Ctrl+Arrows, +/-, End, Arrow scroll, Drawing Nudge, Watchlist Space/Up/Down)
-      if (!st.activeModal && !commandPaletteOpen) {
-        // Ctrl+ArrowUp / Ctrl+ArrowDown or + / - -> Horizontal Zoom In / Out
-        if (
-          ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowUp') ||
-          (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '+' || e.key === '='))
-        ) {
-          e.preventDefault();
-          st.dispatchChartNav('zoom_in');
-          return;
-        }
-        if (
-          ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowDown') ||
-          (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '-')
-        ) {
-          e.preventDefault();
-          st.dispatchChartNav('zoom_out');
-          return;
-        }
-        // Ctrl+ArrowLeft / Ctrl+ArrowRight -> Jump Further Left / Right
-        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowLeft') {
-          e.preventDefault();
-          st.dispatchChartNav('jump_left');
-          return;
-        }
-        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowRight') {
-          e.preventDefault();
-          st.dispatchChartNav('jump_right');
-          return;
-        }
-        // End key -> Jump to latest bar
-        if (e.key === 'End' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          e.preventDefault();
-          st.dispatchChartNav('jump_last');
-          return;
-        }
+      // Ctrl+ArrowUp / Ctrl+ArrowDown or + / - -> Horizontal Zoom In / Out
+      if (
+        ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowUp') ||
+        (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '+' || e.key === '='))
+      ) {
+        e.preventDefault();
+        st.dispatchChartNav('zoom_in');
+        return;
+      }
+      if (
+        ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowDown') ||
+        (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '-')
+      ) {
+        e.preventDefault();
+        st.dispatchChartNav('zoom_out');
+        return;
+      }
+      // Ctrl+ArrowLeft / Ctrl+ArrowRight -> Jump Further Left / Right
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        st.dispatchChartNav('jump_left');
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        st.dispatchChartNav('jump_right');
+        return;
+      }
+      // End key -> Jump to latest bar
+      if (e.key === 'End' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        st.dispatchChartNav('jump_last');
+        return;
+      }
 
-        const hasSelectedDrawings =
-          st.selectedDrawingIds.length > 0 || Boolean(st.selectedDrawingId);
+      const hasSelectedDrawings =
+        st.selectedDrawingIds.length > 0 || Boolean(st.selectedDrawingId);
 
-        // Nudge selected drawing(s) with Arrow keys (Shift = 5x)
-        if (
-          hasSelectedDrawings &&
-          !e.ctrlKey &&
-          !e.metaKey &&
-          !e.altKey &&
-          (e.key === 'ArrowLeft' ||
-            e.key === 'ArrowRight' ||
-            e.key === 'ArrowUp' ||
-            e.key === 'ArrowDown')
-        ) {
+      // Nudge selected drawing(s) with Arrow keys (Shift = 5x)
+      if (
+        hasSelectedDrawings &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight' ||
+          e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown')
+      ) {
+        e.preventDefault();
+        const mult = e.shiftKey ? 5 : 1;
+        if (e.key === 'ArrowLeft') st.nudgeSelectedDrawings(-mult, 0);
+        else if (e.key === 'ArrowRight') st.nudgeSelectedDrawings(mult, 0);
+        else if (e.key === 'ArrowUp') st.nudgeSelectedDrawings(0, mult);
+        else if (e.key === 'ArrowDown') st.nudgeSelectedDrawings(0, -mult);
+        return;
+      }
+
+      // Scroll chart Left / Right with Arrow keys (when not in Replay & no drawing selected)
+      if (!st.replayActive && !hasSelectedDrawings && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === 'ArrowLeft') {
           e.preventDefault();
-          const mult = e.shiftKey ? 5 : 1;
-          if (e.key === 'ArrowLeft') st.nudgeSelectedDrawings(-mult, 0);
-          else if (e.key === 'ArrowRight') st.nudgeSelectedDrawings(mult, 0);
-          else if (e.key === 'ArrowUp') st.nudgeSelectedDrawings(0, mult);
-          else if (e.key === 'ArrowDown') st.nudgeSelectedDrawings(0, -mult);
+          st.dispatchChartNav('scroll_left');
           return;
         }
-
-        // Scroll chart Left / Right with Arrow keys (when not in Replay & no drawing selected)
-        if (!st.replayActive && !hasSelectedDrawings && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          if (e.key === 'ArrowLeft') {
-            e.preventDefault();
-            st.dispatchChartNav('scroll_left');
-            return;
-          }
-          if (e.key === 'ArrowRight') {
-            e.preventDefault();
-            st.dispatchChartNav('scroll_right');
-            return;
-          }
-          // Watchlist quick-cycle: Space / ArrowDown = next symbol, Shift+Space / ArrowUp = prev symbol
-          if (e.code === 'Space' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            const dir = e.key === 'ArrowUp' || (e.code === 'Space' && e.shiftKey) ? -1 : 1;
-            st.cycleWatchlistSymbol(dir);
-            return;
-          }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          st.dispatchChartNav('scroll_right');
+          return;
+        }
+        // Watchlist quick-cycle: Space / ArrowDown = next symbol, Shift+Space / ArrowUp = prev symbol
+        if (e.code === 'Space' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const dir = e.key === 'ArrowUp' || (e.code === 'Space' && e.shiftKey) ? -1 : 1;
+          st.cycleWatchlistSymbol(dir);
+          return;
         }
       }
 
@@ -641,17 +661,25 @@ export default function App() {
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
+        !e.shiftKey &&
         (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 's')
       ) {
         e.preventDefault();
         const side = e.key.toLowerCase() === 'b' ? 'buy' : 'sell';
         const pane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
+        if (!pane) return;
+        const spec = INSTRUMENTS[pane.symbol];
+        if (!spec) return;
+        const isBlindHidden = st.replayActive && st.blindMode && !st.blindRevealed;
         const activeQuote = st.activePrices[pane.symbol];
-        if (!activeQuote || !Number.isFinite(activeQuote.price)) {
-          st.showToast(`No market data loaded for ${INSTRUMENTS[pane.symbol].ticker} yet`);
+        if (!activeQuote || !Number.isFinite(activeQuote.price) || activeQuote.price <= 0) {
+          st.showToast(
+            isBlindHidden
+              ? 'No market data loaded for active session yet'
+              : `No market data loaded for ${spec.ticker} yet`
+          );
           return;
         }
-        const spec = INSTRUMENTS[pane.symbol];
         const px = activeQuote.price;
         if (st.quickOrderMode === 'risk') {
           const slDist = pipsToPrice(20, pane.symbol);
@@ -693,7 +721,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [captureActiveChart, commandPaletteOpen, quickIntervalValue, handleSnapshot]);
+  }, [captureActiveChart, handleSnapshot]);
 
   // Visible panes according to split layout (or single maximized pane)
   const baseVisiblePanes =
@@ -850,7 +878,7 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className={`fixed top-[50px] left-1/2 -translate-x-1/2 sm:top-auto sm:translate-x-0 sm:bottom-12 sm:left-16 z-40 max-w-[92vw] bg-[#1E1E1E]/95 border text-[#DBDBDB] px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-[12px] sm:text-[13px] flex items-center gap-2 ${
+          className={`fixed top-[50px] left-1/2 -translate-x-1/2 sm:top-auto sm:translate-x-0 sm:bottom-12 sm:left-16 z-[65] max-w-[92vw] bg-[#1E1E1E]/95 border text-[#DBDBDB] px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-md shadow-[0_4px_16px_rgba(0,0,0,0.5)] text-[12px] sm:text-[13px] flex items-center gap-2 ${
             toastTone === 'success'
               ? 'border-[#089981]/60'
               : toastTone === 'error'

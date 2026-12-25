@@ -262,7 +262,7 @@ export function isValidIndicatorType(type: string): type is IndicatorType {
 }
 
 export function filterValidIndicators(list: IndicatorInstance[]): IndicatorInstance[] {
-  return list.filter((i) => isValidIndicatorType(i.type));
+  return list.filter((i) => Boolean(i) && typeof i === 'object' && isValidIndicatorType(i.type));
 }
 
 export function createIndicatorInstance(type: IndicatorType): IndicatorInstance {

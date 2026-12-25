@@ -66,8 +66,21 @@ export const LeftDrawingToolbar: React.FC = () => {
         setOpenFlyout(null);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenFlyout(null);
+        setMobileOpen(false);
+      }
+    };
+    const onResize = () => setOpenFlyout(null);
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   const selectToolFromFlyout = (cat: DrawingCategory, toolId: DrawingToolId) => {
@@ -79,7 +92,8 @@ export const LeftDrawingToolbar: React.FC = () => {
 
   const openMenuAt = (key: DrawingCategory | 'visibility' | 'trash', e: React.MouseEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setFlyoutTop(Math.min(window.innerHeight - 320, Math.max(46, rect.top)));
+    const estH = Math.min(window.innerHeight * 0.65, 420);
+    setFlyoutTop(Math.min(Math.max(46, window.innerHeight - estH - 12), Math.max(46, rect.top)));
     setOpenFlyout((prev) => (prev === key ? null : key));
   };
 

@@ -33,21 +33,57 @@ const HANDLED_MODALS = new Set([
 export const Modals: React.FC = () => {
   const activeModal = useTradingStore((s) => s.activeModal);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
+  const isBlindHidden = useTradingStore((s) => s.replayActive && s.blindMode && !s.blindRevealed);
+  const settingsCancelRef = useRef<(() => void) | null>(null);
 
   if (!activeModal || !HANDLED_MODALS.has(activeModal)) return null;
+
+  const handleBackdropClose = () => {
+    if (activeModal === 'settings' && settingsCancelRef.current) {
+      settingsCancelRef.current();
+    } else {
+      setActiveModal(null);
+    }
+  };
 
   return (
     <div
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setActiveModal(null);
+        if (e.target === e.currentTarget) handleBackdropClose();
       }}
       className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       {activeModal === 'symbol_search' && <SymbolSearchModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'indicators' && <IndicatorsModal onClose={() => setActiveModal(null)} />}
-      {activeModal === 'settings' && <ChartSettingsModal onClose={() => setActiveModal(null)} />}
+      {activeModal === 'settings' && (
+        <ChartSettingsModal
+          onClose={() => setActiveModal(null)}
+          onRegisterCancel={(fn) => {
+            settingsCancelRef.current = fn;
+          }}
+        />
+      )}
       {activeModal === 'data_importer' && <DataImporterModal onClose={() => setActiveModal(null)} />}
-      {activeModal === 'go_to_date' && <GoToDateModal onClose={() => setActiveModal(null)} />}
+      {activeModal === 'go_to_date' &&
+        (isBlindHidden ? (
+          <div
+            role="dialog"
+            aria-label="Go to Date Locked"
+            className="w-full max-w-sm bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl p-6 text-center space-y-2 text-xs text-[#9598A1]"
+          >
+            <div className="text-[#F59E0B] font-semibold">Blind Mode Active</div>
+            <p>Date jumping is locked while Blind Mode is active so the session timestamp stays hidden. Click Reveal on the Replay bar first.</p>
+            <button
+              type="button"
+              onClick={() => setActiveModal(null)}
+              className="mt-2 px-3 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] font-medium"
+            >
+              Close
+            </button>
+          </div>
+        ) : (
+          <GoToDateModal onClose={() => setActiveModal(null)} />
+        ))}
     </div>
   );
 };
@@ -387,7 +423,9 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#2E2E2E]/60 pb-[env(safe-area-inset-bottom)]">
-            {filtered.map((item) => (
+            {filtered.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[#787B86]">No matching indicators</div>
+            ) : filtered.map((item) => (
               <div
                 key={item.type}
                 className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 hover:bg-[#2E2E2E]/50 gap-2"
@@ -519,11 +557,14 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                               : 1
                           }
                           value={val}
-                          onChange={(e) =>
-                            updateIndicator(ind.id, {
-                              params: { ...ind.params, [key]: Number(e.target.value) },
-                            })
-                          }
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              updateIndicator(ind.id, {
+                                params: { ...ind.params, [key]: v },
+                              });
+                            }
+                          }}
                           className="w-16 bg-[#1E1E1E] border border-[#2E2E2E] rounded px-1.5 py-0.5 font-mono text-[#DBDBDB]"
                         />
                       )}
@@ -535,7 +576,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       <span>{ckey}</span>
                       <input
                         type="color"
-                        value={cval.startsWith('#') ? cval : '#2962FF'}
+                        value={/^#[0-9a-fA-F]{6}$/.test(cval) ? cval : '#2962FF'}
                         onChange={(e) =>
                           updateIndicator(ind.id, {
                             colors: { ...ind.colors, [ckey]: e.target.value },
@@ -566,7 +607,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const showToast = useTradingStore((s) => s.showToast);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
-  const [targetSymbol, setTargetSymbol] = useState<SymbolId>(activePane.symbol);
+  const [targetSymbol, setTargetSymbol] = useState<SymbolId>(activePane?.symbol ?? 'OANDA:XAUUSD');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fetchingBinance, setFetchingBinance] = useState(false);
@@ -576,6 +617,8 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     void getHistoryChunkStats().then(setIdbStats);
   }, [customDatasets]);
 
+  if (!activePane) return null;
+
   const syncedRealCount = INSTRUMENT_LIST.filter(
     (inst) => (serverDatasets[inst.id]?.barCount ?? 0) > 0
   ).length;
@@ -583,16 +626,20 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const handleFile = async (file: File) => {
     setErrorMsg(null);
     setStatusMsg(null);
-    const text = await file.text();
-    const parsed = parseHistoricalData(text);
-    if (parsed.error || parsed.candles.length === 0) {
-      setErrorMsg(parsed.error || 'Could not parse file.');
-      return;
+    try {
+      const text = await file.text();
+      const parsed = parseHistoricalData(text);
+      if (parsed.error || parsed.candles.length === 0) {
+        setErrorMsg(parsed.error || 'Could not parse file.');
+        return;
+      }
+      setCustomDataset(targetSymbol, parsed.candles);
+      setStatusMsg(
+        `Loaded ${parsed.candles.length.toLocaleString()} bars (${parsed.format}) into ${INSTRUMENTS[targetSymbol]?.ticker ?? targetSymbol} & saved to IndexedDB.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to read file.');
     }
-    setCustomDataset(targetSymbol, parsed.candles);
-    setStatusMsg(
-      `Loaded ${parsed.candles.length.toLocaleString()} bars (${parsed.format}) into ${INSTRUMENTS[targetSymbol].ticker} & saved to IndexedDB.`
-    );
   };
 
   const handleExportCurrentCsv = async () => {
@@ -626,8 +673,8 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       a.href = url;
       a.download = `${activePane.symbol.replace(':', '_')}_${activePane.timeframe}_spot.csv`;
       a.click();
-      URL.revokeObjectURL(url);
-      setStatusMsg(`Exported ${candles.length.toLocaleString()} Spot candles (${INSTRUMENTS[activePane.symbol].ticker} ${activePane.timeframe}).`);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatusMsg(`Exported ${candles.length.toLocaleString()} Spot candles (${INSTRUMENTS[activePane.symbol]?.ticker ?? activePane.symbol} ${activePane.timeframe}).`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to export Spot candles.');
     }
@@ -668,7 +715,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         </button>
       </div>
 
-      <div className="p-4 space-y-4 max-h-[78vh] overflow-y-auto">
+      <div className="p-4 space-y-4 max-h-[78dvh] overflow-y-auto">
         {/* Link to Real SQLite Market Data Manager */}
         <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -748,6 +795,7 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) void handleFile(f);
+                e.target.value = '';
               }}
               className="hidden"
             />

@@ -57,7 +57,8 @@ const CONTEXT_WINDOWS: Array<{ hours: number; label: string }> = [
 ];
 
 function secToUtcParts(sec: number): { dateStr: string; timeStr: string; year: number; month: number } {
-  const d = new Date(sec * 1000);
+  const safeSec = Number.isFinite(sec) && sec > 0 ? sec : Math.floor(Date.now() / 1000);
+  const d = new Date(safeSec * 1000);
   const year = d.getUTCFullYear();
   const month = d.getUTCMonth();
   const day = d.getUTCDate();
@@ -81,15 +82,29 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
   const marketDataRevision = useTradingStore((s) => s.marketDataRevision);
   const startReplayAtTimestamp = useTradingStore((s) => s.startReplayAtTimestamp);
+  const showToast = useTradingStore((s) => s.showToast);
 
   void marketDataRevision;
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
-  const spec = INSTRUMENTS[activePane.symbol];
-  const isCrypto247 = spec.assetClass === 'Crypto';
-  const bounds = getDatasetTimeBounds(activePane.symbol, customDatasets[activePane.symbol]);
+  const fallbackBounds = useMemo(() => {
+    const now = Math.floor(Date.now() / 1000);
+    return { minTime: now - 365 * 86400, maxTime: now };
+  }, []);
+  const spec = activePane ? INSTRUMENTS[activePane.symbol] : undefined;
+  const isCrypto247 = spec?.assetClass === 'Crypto';
+  const rawBounds = activePane
+    ? getDatasetTimeBounds(activePane.symbol, customDatasets[activePane.symbol])
+    : fallbackBounds;
+  const bounds =
+    Number.isFinite(rawBounds.minTime) &&
+    Number.isFinite(rawBounds.maxTime) &&
+    rawBounds.minTime > 0 &&
+    rawBounds.maxTime >= rawBounds.minTime
+      ? rawBounds
+      : fallbackBounds;
 
   const initialSec = useMemo(() => {
-    if (replayActive && replayTimestamp != null) {
+    if (replayActive && replayTimestamp != null && Number.isFinite(replayTimestamp)) {
       return Math.max(bounds.minTime, Math.min(bounds.maxTime, replayTimestamp));
     }
     // Default to 24 hours ago so pressing Go immediately opens a clean historical view
@@ -111,7 +126,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     if (m) {
       const y = Number(m[1]);
       const mo = Number(m[2]) - 1;
-      if (y >= 2000 && y <= 2100 && mo >= 0 && mo <= 11) {
+      if (y >= 1970 && y <= 2100 && mo >= 0 && mo <= 11) {
         setViewYear(y);
         setViewMonth(mo);
       }
@@ -123,10 +138,12 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const minYear = minDate.getUTCFullYear();
   const maxYear = maxDate.getUTCFullYear();
   const yearOptions = useMemo(() => {
+    const lo = Math.min(minYear, viewYear);
+    const hi = Math.max(maxYear, viewYear);
     const out: number[] = [];
-    for (let y = minYear; y <= maxYear; y++) out.push(y);
+    for (let y = lo; y <= hi; y++) out.push(y);
     return out;
-  }, [minYear, maxYear]);
+  }, [minYear, maxYear, viewYear]);
 
   const cells = useMemo(() => buildCalendarMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
   const todayStr = useMemo(() => secToUtcParts(Math.floor(Date.now() / 1000)).dateStr, []);
@@ -163,10 +180,14 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     try {
       await startReplayAtTimestamp(clampedTargetSec, { contextHours });
       onClose();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to jump to date', 'error');
     } finally {
       setJumping(false);
     }
   };
+
+  if (!activePane || !spec) return null;
 
   const minDateStr = secToUtcParts(bounds.minTime).dateStr;
   const maxDateStr = secToUtcParts(bounds.maxTime).dateStr;
@@ -198,7 +219,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
         </button>
       </div>
 
-      <div className="p-3.5 space-y-3 max-h-[82vh] overflow-y-auto">
+      <div className="p-3.5 space-y-3 max-h-[82dvh] overflow-y-auto">
         {/* Quick Relative Lookback Chips */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px] text-[#787B86]">

@@ -320,7 +320,9 @@ export function validateProfilePayload(
     updatedAt: typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : Date.now(),
     orderPanelPrefs: {
       ...DEFAULT_ORDER_PANEL_PREFS,
-      ...(obj.orderPanelPrefs ?? {}),
+      ...(obj.orderPanelPrefs && typeof obj.orderPanelPrefs === 'object' && !Array.isArray(obj.orderPanelPrefs)
+        ? obj.orderPanelPrefs
+        : {}),
     },
     alerts: Array.isArray(obj.alerts) ? obj.alerts : [],
     drawings: Array.isArray(obj.drawings) ? obj.drawings : [],

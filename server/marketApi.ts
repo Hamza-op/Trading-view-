@@ -114,42 +114,56 @@ function getSqlBucketExpression(tf: Timeframe): string {
   }
 }
 
+const stmtCache = new WeakMap<Database.Database, Map<string, Database.Statement>>();
+
+function getStmt(db: Database.Database, sql: string): Database.Statement {
+  let map = stmtCache.get(db);
+  if (!map) {
+    map = new Map();
+    stmtCache.set(db, map);
+  }
+  let stmt = map.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    map.set(sql, stmt);
+  }
+  return stmt;
+}
+
+const HOURLY_BARS_SQL = `
+  WITH agg AS (
+    SELECT
+      (ts / 3600) * 3600 AS bucket,
+      MIN(ts) AS first_ts,
+      MAX(ts) AS last_ts,
+      MAX(h) AS high,
+      MIN(l) AS low,
+      SUM(v) AS volume
+    FROM candles_1m
+    WHERE symbol = ? AND ts >= ? AND ts <= ?
+    GROUP BY bucket
+    ORDER BY bucket ASC
+  )
+  SELECT
+    agg.bucket AS time,
+    c_open.o AS open,
+    agg.high AS high,
+    agg.low AS low,
+    c_close.c AS close,
+    agg.volume AS volume
+  FROM agg
+  JOIN candles_1m c_open ON c_open.symbol = ? AND c_open.ts = agg.first_ts
+  JOIN candles_1m c_close ON c_close.symbol = ? AND c_close.ts = agg.last_ts
+  ORDER BY agg.bucket ASC
+`;
+
 function queryHourlyBarsFromDb(
   db: Database.Database,
   symbol: SymbolId,
   fromTs: number,
   toTs: number
 ): ApiCandle[] {
-  return db
-    .prepare(
-      `
-      WITH agg AS (
-        SELECT
-          (ts / 3600) * 3600 AS bucket,
-          MIN(ts) AS first_ts,
-          MAX(ts) AS last_ts,
-          MAX(h) AS high,
-          MIN(l) AS low,
-          SUM(v) AS volume
-        FROM candles_1m
-        WHERE symbol = ? AND ts >= ? AND ts <= ?
-        GROUP BY bucket
-        ORDER BY bucket ASC
-      )
-      SELECT
-        agg.bucket AS time,
-        c_open.o AS open,
-        agg.high AS high,
-        agg.low AS low,
-        c_close.c AS close,
-        agg.volume AS volume
-      FROM agg
-      JOIN candles_1m c_open ON c_open.symbol = ? AND c_open.ts = agg.first_ts
-      JOIN candles_1m c_close ON c_close.symbol = ? AND c_close.ts = agg.last_ts
-      ORDER BY agg.bucket ASC
-    `
-    )
-    .all(symbol, fromTs, toTs, symbol, symbol) as ApiCandle[];
+  return getStmt(db, HOURLY_BARS_SQL).all(symbol, fromTs, toTs, symbol, symbol) as ApiCandle[];
 }
 
 /**
@@ -168,16 +182,14 @@ export function queryAggregatedRange(
   if (toTs < fromTs) return [];
 
   if (tf === '1m') {
-    const rows = db
-      .prepare(
-        `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
-         FROM candles_1m
-         WHERE symbol = ? AND ts >= ? AND ts <= ?
-         ORDER BY ts ASC
-         LIMIT ?`
-      )
-      .all(symbol, fromTs, toTs, safeLimit) as ApiCandle[];
-    return rows;
+    return getStmt(
+      db,
+      `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
+       FROM candles_1m
+       WHERE symbol = ? AND ts >= ? AND ts <= ?
+       ORDER BY ts ASC
+       LIMIT ?`
+    ).all(symbol, fromTs, toTs, safeLimit) as ApiCandle[];
   }
 
   if (
@@ -222,9 +234,14 @@ export function queryAggregatedRange(
     ORDER BY agg.bucket ASC
   `;
 
-  return db
-    .prepare(sql)
-    .all(symbol, bucketAlignedFrom, toTs, safeLimit, symbol, symbol) as ApiCandle[];
+  return getStmt(db, sql).all(
+    symbol,
+    bucketAlignedFrom,
+    toTs,
+    safeLimit,
+    symbol,
+    symbol
+  ) as ApiCandle[];
 }
 
 /**
@@ -241,15 +258,14 @@ export function queryLatestCandlesAsOf(
   const safeLimit = Math.min(MAX_CHART_CANDLES, Math.max(1, Math.floor(limit)));
 
   if (tf === '1m') {
-    const rows = db
-      .prepare(
-        `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
-         FROM candles_1m
-         WHERE symbol = ? AND ts <= ?
-         ORDER BY ts DESC
-         LIMIT ?`
-      )
-      .all(symbol, asOf, safeLimit) as ApiCandle[];
+    const rows = getStmt(
+      db,
+      `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
+       FROM candles_1m
+       WHERE symbol = ? AND ts <= ?
+       ORDER BY ts DESC
+       LIMIT ?`
+    ).all(symbol, asOf, safeLimit) as ApiCandle[];
     rows.reverse();
     return rows;
   }
@@ -289,44 +305,40 @@ export function queryLatestCandlesAsOf(
   const effectiveMin = minTs ?? 0;
   let scanFrom = Math.max(effectiveMin, getUtcBucketStart(Math.max(0, asOf - estSpan), tf, symbol));
 
-  const runWindowQuery = (fromBound: number): ApiCandle[] => {
-    const sql = `
-      WITH agg AS (
-        SELECT
-          ${bucketExpr} AS bucket,
-          MIN(ts) AS first_ts,
-          MAX(ts) AS last_ts,
-          MAX(h) AS high,
-          MIN(l) AS low,
-          SUM(v) AS volume
-        FROM candles_1m
-        WHERE symbol = ? AND ts >= ? AND ts <= ?
-        GROUP BY bucket
-        ORDER BY bucket DESC
-        LIMIT ?
-      )
+  const sql = `
+    WITH agg AS (
       SELECT
-        agg.bucket AS time,
-        c_open.o AS open,
-        agg.high AS high,
-        agg.low AS low,
-        c_close.c AS close,
-        agg.volume AS volume
-      FROM agg
-      JOIN candles_1m c_open ON c_open.symbol = ? AND c_open.ts = agg.first_ts
-      JOIN candles_1m c_close ON c_close.symbol = ? AND c_close.ts = agg.last_ts
-      ORDER BY agg.bucket ASC
-    `;
-    return db
-      .prepare(sql)
-      .all(symbol, fromBound, asOf, safeLimit, symbol, symbol) as ApiCandle[];
-  };
+        ${bucketExpr} AS bucket,
+        MIN(ts) AS first_ts,
+        MAX(ts) AS last_ts,
+        MAX(h) AS high,
+        MIN(l) AS low,
+        SUM(v) AS volume
+      FROM candles_1m
+      WHERE symbol = ? AND ts >= ? AND ts <= ?
+      GROUP BY bucket
+      ORDER BY bucket DESC
+      LIMIT ?
+    )
+    SELECT
+      agg.bucket AS time,
+      c_open.o AS open,
+      agg.high AS high,
+      agg.low AS low,
+      c_close.c AS close,
+      agg.volume AS volume
+    FROM agg
+    JOIN candles_1m c_open ON c_open.symbol = ? AND c_open.ts = agg.first_ts
+    JOIN candles_1m c_close ON c_close.symbol = ? AND c_close.ts = agg.last_ts
+    ORDER BY agg.bucket ASC
+  `;
+  const stmt = getStmt(db, sql);
 
-  let rows = runWindowQuery(scanFrom);
+  let rows = stmt.all(symbol, scanFrom, asOf, safeLimit, symbol, symbol) as ApiCandle[];
 
   // If market holidays/closures reduced bucket count below limit and earlier data exists, widen once to min_ts
   if (rows.length < safeLimit && scanFrom > effectiveMin) {
-    rows = runWindowQuery(effectiveMin);
+    rows = stmt.all(symbol, effectiveMin, asOf, safeLimit, symbol, symbol) as ApiCandle[];
   }
 
   return rows;
@@ -336,6 +348,7 @@ class ReadOnlyMarketDbManager {
   private db: Database.Database | null = null;
   private lastIno = 0;
   private lastMtimeMs = 0;
+  private lastStatCheckAt = 0;
   private dbPath: string;
 
   constructor(dbPath = MARKET_DB_PATH) {
@@ -343,6 +356,13 @@ class ReadOnlyMarketDbManager {
   }
 
   getDb(): Database.Database | null {
+    const now = Date.now();
+    // Avoid 4 synchronous filesystem stat syscalls on every candle request
+    if (this.db && now - this.lastStatCheckAt < 1000) {
+      return this.db;
+    }
+    this.lastStatCheckAt = now;
+
     if (!fs.existsSync(this.dbPath)) {
       this.close();
       return null;
@@ -351,7 +371,12 @@ class ReadOnlyMarketDbManager {
     try {
       const stat = fs.statSync(this.dbPath);
       const walPath = `${this.dbPath}-wal`;
-      const walMtime = fs.existsSync(walPath) ? fs.statSync(walPath).mtimeMs : 0;
+      let walMtime = 0;
+      try {
+        walMtime = fs.statSync(walPath).mtimeMs;
+      } catch {
+        walMtime = 0;
+      }
       const effectiveMtime = Math.max(stat.mtimeMs, walMtime);
 
       if (this.db && this.lastIno === stat.ino && this.lastMtimeMs === effectiveMtime) {
@@ -379,6 +404,7 @@ class ReadOnlyMarketDbManager {
   }
 
   close(): void {
+    this.lastStatCheckAt = 0;
     if (this.db) {
       try {
         this.db.close();
@@ -405,7 +431,8 @@ function parseTimeframeParam(raw: unknown): Timeframe | null {
 }
 
 function parseOptionalIntParam(raw: unknown): number | null {
-  if (raw === undefined || raw === null || raw === '') return null;
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
   const n = Number(raw);
   if (!Number.isFinite(n)) return NaN;
   return Math.floor(n);
@@ -420,10 +447,44 @@ interface ActiveSyncState {
   lastError: string | null;
 }
 
+const MAX_HISTORICAL_API_CACHE = 120;
+
 export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { close: () => void } {
   const dbManager = new ReadOnlyMarketDbManager(dbPath);
   const liveFeed = new LiveMarketFeedManager(dbPath, () => dbManager.forceRefresh());
   liveFeed.registerRoutes(app);
+
+  const historicalQueryCache = new Map<string, ApiCandle[]>();
+  const syncHeartbeats = new Set<ReturnType<typeof setInterval>>();
+
+  function cacheGet(key: string): ApiCandle[] | undefined {
+    const val = historicalQueryCache.get(key);
+    if (val !== undefined) {
+      historicalQueryCache.delete(key);
+      historicalQueryCache.set(key, val);
+    }
+    return val;
+  }
+
+  function cacheSet(key: string, val: ApiCandle[]): void {
+    if (historicalQueryCache.has(key)) historicalQueryCache.delete(key);
+    while (historicalQueryCache.size >= MAX_HISTORICAL_API_CACHE) {
+      const oldest = historicalQueryCache.keys().next().value;
+      if (oldest === undefined) break;
+      historicalQueryCache.delete(oldest);
+    }
+    historicalQueryCache.set(key, val);
+  }
+
+  function checkEtagNotModified(req: Request, res: Response, etag: string): boolean {
+    res.setHeader('ETag', etag);
+    const inm = req.headers['if-none-match'];
+    if (typeof inm === 'string' && inm === etag) {
+      res.status(304).end();
+      return true;
+    }
+    return false;
+  }
 
   const syncState: ActiveSyncState = {
     running: false,
@@ -437,6 +498,10 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   function broadcastSse(eventName: string, payload: unknown): void {
     const line = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const res of syncState.subscribers) {
+      if (res.writableEnded || res.destroyed) {
+        syncState.subscribers.delete(res);
+        continue;
+      }
       try {
         res.write(line);
       } catch {
@@ -446,12 +511,11 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   }
 
   function getDatasetRow(db: Database.Database, symbol: SymbolId): DatasetRow | undefined {
-    return db
-      .prepare(
-        `SELECT symbol, source, source_symbol, price_type, min_ts, max_ts, bar_count, synced_at
-         FROM datasets WHERE symbol = ?`
-      )
-      .get(symbol) as DatasetRow | undefined;
+    return getStmt(
+      db,
+      `SELECT symbol, source, source_symbol, price_type, min_ts, max_ts, bar_count, synced_at
+       FROM datasets WHERE symbol = ?`
+    ).get(symbol) as DatasetRow | undefined;
   }
 
   function requireDb(res: Response): Database.Database | null {
@@ -466,7 +530,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
     return db;
   }
 
-  // 1. GET /api/datasets — returns SQLite archive datasets + automatic live-feed coverage for all 6 symbols
+  // 1. GET /api/datasets — returns SQLite archive datasets + automatic live-feed coverage for all symbols
   app.get('/api/datasets', (_req: Request, res: Response) => {
     const db = dbManager.getDb();
     const nowSec = Math.floor(Date.now() / 1000);
@@ -484,26 +548,32 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
     const syncedBySymbol = new Map<SymbolId, ApiDatasetInfo>();
     if (db) {
       try {
-        const dsRows = db
-          .prepare(
-            `SELECT symbol, source, source_symbol, price_type, min_ts, max_ts, bar_count, synced_at
-             FROM datasets ORDER BY symbol ASC`
-          )
-          .all() as DatasetRow[];
+        const dsRows = getStmt(
+          db,
+          `SELECT symbol, source, source_symbol, price_type, min_ts, max_ts, bar_count, synced_at
+           FROM datasets ORDER BY symbol ASC`
+        ).all() as DatasetRow[];
 
-        const issueStmt = db.prepare(
-          `SELECT kind, COUNT(*) AS cnt FROM data_issues WHERE symbol = ? GROUP BY kind`
-        );
+        // Single batched GROUP BY replaces N+1 per-symbol issue queries
+        const issueRowsAll = getStmt(
+          db,
+          `SELECT symbol, kind, COUNT(*) AS cnt FROM data_issues GROUP BY symbol, kind`
+        ).all() as Array<{ symbol: SymbolId; kind: string; cnt: number }>;
+
+        const issuesBySymbol = new Map<SymbolId, { counts: Record<string, number>; total: number }>();
+        for (const item of issueRowsAll) {
+          let entry = issuesBySymbol.get(item.symbol);
+          if (!entry) {
+            entry = { counts: {}, total: 0 };
+            issuesBySymbol.set(item.symbol, entry);
+          }
+          entry.counts[item.kind] = item.cnt;
+          entry.total += item.cnt;
+        }
 
         for (const row of dsRows) {
           const cfg = SYMBOL_SOURCES[row.symbol];
-          const issueRows = issueStmt.all(row.symbol) as Array<{ kind: string; cnt: number }>;
-          const issueCounts: Record<string, number> = {};
-          let issueCount = 0;
-          for (const item of issueRows) {
-            issueCounts[item.kind] = item.cnt;
-            issueCount += item.cnt;
-          }
+          const issueEntry = issuesBySymbol.get(row.symbol);
           const liveTick = liveFeed.getLatestTick(row.symbol);
           const effectiveMaxTs =
             row.max_ts != null
@@ -518,8 +588,8 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
             minTs: row.min_ts,
             maxTs: effectiveMaxTs,
             barCount: row.bar_count ?? 0,
-            issueCount,
-            issueCounts,
+            issueCount: issueEntry?.total ?? 0,
+            issueCounts: issueEntry?.counts ?? {},
             syncedAt: row.synced_at,
             isReal: true,
           });
@@ -554,7 +624,14 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       };
     });
 
-    const dbBytes = db && fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+    let dbBytes = 0;
+    if (db) {
+      try {
+        dbBytes = fs.statSync(dbPath).size;
+      } catch {
+        dbBytes = 0;
+      }
+    }
     const latestQuotes: Partial<Record<SymbolId, { price: number; prevClose: number; time: number }>> = {};
     for (const tick of liveFeed.getAllLatestTicks()) {
       latestQuotes[tick.symbol] = {
@@ -591,15 +668,14 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
 
     try {
       const total = (
-        db.prepare(`SELECT COUNT(*) AS cnt FROM data_issues WHERE symbol = ?`).get(symbol) as {
+        getStmt(db, `SELECT COUNT(*) AS cnt FROM data_issues WHERE symbol = ?`).get(symbol) as {
           cnt: number;
         }
       ).cnt;
-      const issues = db
-        .prepare(
-          `SELECT ts, kind, detail FROM data_issues WHERE symbol = ? ORDER BY ts DESC LIMIT ?`
-        )
-        .all(symbol, limit) as Array<{ ts: number | null; kind: string; detail: string }>;
+      const issues = getStmt(
+        db,
+        `SELECT ts, kind, detail FROM data_issues WHERE symbol = ? ORDER BY ts DESC LIMIT ?`
+      ).all(symbol, limit) as Array<{ ts: number | null; kind: string; detail: string }>;
 
       res.json({ symbol, total, issues });
     } catch (err) {
@@ -647,11 +723,31 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
 
       if (hasSqlite && db && ds && ds.max_ts != null && ds.min_ts != null) {
         if (isHistoricalReplay && asOfParam <= ds.max_ts) {
-          // Strict historical replay window from SQLite (zero look-ahead)
-          candles = queryLatestCandlesAsOf(db, symbol, tf, asOfParam, limit, ds.min_ts);
+          const isImmutable = asOfParam < ds.max_ts;
+          if (isImmutable) {
+            res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+            const etag = `"w:${symbol}:${tf}:${asOfParam}:${limit}:${syncedAt}"`;
+            if (checkEtagNotModified(req, res, etag)) return;
+          }
+          // Strict historical replay window from SQLite (zero look-ahead) with LRU cache
+          const qKey = `w:${symbol}:${tf}:${asOfParam}:${limit}:${syncedAt}`;
+          const cached = cacheGet(qKey);
+          if (cached) {
+            candles = cached;
+          } else {
+            candles = queryLatestCandlesAsOf(db, symbol, tf, asOfParam, limit, ds.min_ts);
+            if (isImmutable && candles.length > 0) {
+              cacheSet(qKey, candles);
+            }
+          }
         } else {
           // Live chart OR replay past SQLite tail: query SQLite + automatically merge contiguous live bars up to NOW
-          const baseCandles = queryLatestCandlesAsOf(db, symbol, tf, ds.max_ts, limit, ds.min_ts);
+          const baseKey = `w:${symbol}:${tf}:${ds.max_ts}:${limit}:${syncedAt}`;
+          let baseCandles = cacheGet(baseKey);
+          if (!baseCandles) {
+            baseCandles = queryLatestCandlesAsOf(db, symbol, tf, ds.max_ts, limit, ds.min_ts);
+            if (baseCandles.length > 0) cacheSet(baseKey, baseCandles);
+          }
           const tfSec = TF_SECONDS[tf];
           const fetchStartedAt = Date.now();
           const liveTail = isHistoricalReplay
@@ -797,17 +893,37 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
 
     try {
       const ds = db ? getDatasetRow(db, symbol) : undefined;
+      const syncedAt = ds?.synced_at ?? Math.floor(Date.now() / 1000);
+      const isSqliteImmutable = Boolean(db && ds && ds.bar_count > 0 && ds.max_ts != null && toParam < ds.max_ts);
+
+      if (isSqliteImmutable) {
+        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+        const etag = `"r:${symbol}:${tf}:${fromParam}:${toParam}:${syncedAt}"`;
+        if (checkEtagNotModified(req, res, etag)) return;
+      }
+
       let candles: ApiCandle[] = [];
       if (db && ds && ds.bar_count > 0 && ds.max_ts != null) {
-        candles = queryAggregatedRange(db, symbol, tf, fromParam, toParam, MAX_CHART_CANDLES);
-        if (toParam > ds.max_ts) {
-          const tail = await fetchLiveCandlesForSymbol(symbol, tf, 1000, {
-            afterTs: Math.max(fromParam, ds.max_ts - TF_SECONDS[tf] * 2),
-            asOf: toParam,
-          });
-          candles = mergeCandlesByTime(candles, tail).filter(
-            (c) => c.time >= fromParam && c.time <= toParam
-          );
+        if (isSqliteImmutable) {
+          const rKey = `r:${symbol}:${tf}:${fromParam}:${toParam}:${syncedAt}`;
+          const cached = cacheGet(rKey);
+          if (cached) {
+            candles = cached;
+          } else {
+            candles = queryAggregatedRange(db, symbol, tf, fromParam, toParam, MAX_CHART_CANDLES);
+            if (candles.length > 0) cacheSet(rKey, candles);
+          }
+        } else {
+          candles = queryAggregatedRange(db, symbol, tf, fromParam, toParam, MAX_CHART_CANDLES);
+          if (toParam > ds.max_ts) {
+            const tail = await fetchLiveCandlesForSymbol(symbol, tf, 1000, {
+              afterTs: Math.max(fromParam, ds.max_ts - TF_SECONDS[tf] * 2),
+              asOf: toParam,
+            });
+            candles = mergeCandlesByTime(candles, tail).filter(
+              (c) => c.time >= fromParam && c.time <= toParam
+            );
+          }
         }
       } else {
         const live = await fetchLiveCandlesForSymbol(symbol, tf, 1000, {
@@ -817,15 +933,12 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         candles = live.filter((c) => c.time >= fromParam && c.time <= toParam);
       }
 
-      if (toParam < Math.floor(Date.now() / 1000) - 120) {
-        res.setHeader(
-          'Cache-Control',
-          ds?.max_ts != null && toParam < ds.max_ts
-            ? 'public, max-age=86400, immutable'
-            : 'public, max-age=600'
-        );
-      } else {
-        res.setHeader('Cache-Control', 'no-cache');
+      if (!isSqliteImmutable) {
+        if (toParam < Math.floor(Date.now() / 1000) - 120) {
+          res.setHeader('Cache-Control', 'public, max-age=600');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
       }
 
       res.json({
@@ -840,7 +953,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
           tf,
           from: fromParam,
           to: toParam,
-          syncedAt: ds?.synced_at ?? Math.floor(Date.now() / 1000),
+          syncedAt,
         },
       });
     } catch (err) {
@@ -870,23 +983,36 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
 
     try {
       const ds = db ? getDatasetRow(db, symbol) : undefined;
+      const syncedAt = ds?.synced_at ?? Math.floor(Date.now() / 1000);
+      const isSqliteImmutable = Boolean(db && ds && ds.bar_count > 0 && ds.max_ts != null && toParam < ds.max_ts);
+      if (isSqliteImmutable) {
+        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+        const etag = `"e:${symbol}:${fromParam}:${toParam}:${syncedAt}"`;
+        if (checkEtagNotModified(req, res, etag)) return;
+      }
+
       let bars: ApiCandle[] = [];
       if (db && ds && ds.bar_count > 0 && ds.max_ts != null) {
-        bars = db
-          .prepare(
-            `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
-             FROM candles_1m
-             WHERE symbol = ? AND ts > ? AND ts <= ?
-             ORDER BY ts ASC
-             LIMIT ?`
-          )
-          .all(symbol, fromParam, toParam, MAX_EXEC_BARS) as ApiCandle[];
+        bars = getStmt(
+          db,
+          `SELECT ts AS time, o AS open, h AS high, l AS low, c AS close, v AS volume
+           FROM candles_1m
+           WHERE symbol = ? AND ts > ? AND ts <= ?
+           ORDER BY ts ASC
+           LIMIT ?`
+        ).all(symbol, fromParam, toParam, MAX_EXEC_BARS) as ApiCandle[];
 
         if (toParam > ds.max_ts) {
-          const liveTail = await fetchLiveCandlesForSymbol(symbol, '1m', 1500, {
+          let liveTail = await fetchLiveCandlesForSymbol(symbol, '1m', 1500, {
             afterTs: Math.max(fromParam, ds.max_ts),
             asOf: toParam,
           });
+          if (liveTail.length === 0 && preferredTf !== '1m') {
+            liveTail = await fetchLiveCandlesForSymbol(symbol, preferredTf, 1500, {
+              afterTs: Math.max(fromParam, ds.max_ts),
+              asOf: toParam,
+            });
+          }
           bars = mergeCandlesByTime(bars, liveTail).filter(
             (b) => b.time > fromParam && b.time <= toParam
           );
@@ -948,15 +1074,12 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
         }
       }
 
-      if (toParam < Math.floor(Date.now() / 1000) - 120) {
-        res.setHeader(
-          'Cache-Control',
-          ds?.max_ts != null && toParam < ds.max_ts
-            ? 'public, max-age=86400, immutable'
-            : 'public, max-age=600'
-        );
-      } else {
-        res.setHeader('Cache-Control', 'no-cache');
+      if (!isSqliteImmutable) {
+        if (toParam < Math.floor(Date.now() / 1000) - 120) {
+          res.setHeader('Cache-Control', 'public, max-age=600');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
       }
 
       res.json({
@@ -970,7 +1093,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
           isReal: true,
           from: fromParam,
           to: toParam,
-          syncedAt: ds?.synced_at ?? Math.floor(Date.now() / 1000),
+          syncedAt,
         },
       });
     } catch (err) {
@@ -1000,11 +1123,10 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       const ds = db ? getDatasetRow(db, symbol) : undefined;
       let nextTs: number | null = null;
       if (db && ds && ds.bar_count > 0) {
-        const row = db
-          .prepare(
-            `SELECT ts FROM candles_1m WHERE symbol = ? AND ts > ? ORDER BY ts ASC LIMIT 1`
-          )
-          .get(symbol, afterParam) as { ts: number } | undefined;
+        const row = getStmt(
+          db,
+          `SELECT ts FROM candles_1m WHERE symbol = ? AND ts > ? ORDER BY ts ASC LIMIT 1`
+        ).get(symbol, afterParam) as { ts: number } | undefined;
         nextTs = row ? row.ts : null;
       }
 
@@ -1027,6 +1149,12 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
             break;
           }
         }
+      }
+
+      if (nextTs != null && ds?.max_ts != null && afterParam < ds.max_ts && nextTs <= ds.max_ts) {
+        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'no-cache');
       }
 
       res.json({
@@ -1102,6 +1230,7 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
       },
     })
       .then((summary) => {
+        historicalQueryCache.clear();
         dbManager.forceRefresh();
         syncState.running = false;
         syncState.abortController = null;
@@ -1144,16 +1273,26 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
     );
 
     const heartbeat = setInterval(() => {
+      if (res.writableEnded || res.destroyed) {
+        clearInterval(heartbeat);
+        syncHeartbeats.delete(heartbeat);
+        syncState.subscribers.delete(res);
+        return;
+      }
       try {
         res.write(': heartbeat\n\n');
       } catch {
         clearInterval(heartbeat);
+        syncHeartbeats.delete(heartbeat);
         syncState.subscribers.delete(res);
       }
     }, 15_000);
+    heartbeat.unref?.();
+    syncHeartbeats.add(heartbeat);
 
     req.on('close', () => {
       clearInterval(heartbeat);
+      syncHeartbeats.delete(heartbeat);
       syncState.subscribers.delete(res);
     });
   });
@@ -1173,6 +1312,17 @@ export function registerMarketApi(app: Express, dbPath = MARKET_DB_PATH): { clos
   return {
     close: () => {
       syncState.abortController?.abort();
+      for (const hb of syncHeartbeats) clearInterval(hb);
+      syncHeartbeats.clear();
+      for (const res of syncState.subscribers) {
+        try {
+          res.end();
+        } catch {
+          // Ignore
+        }
+      }
+      syncState.subscribers.clear();
+      historicalQueryCache.clear();
       liveFeed.close();
       dbManager.close();
     },

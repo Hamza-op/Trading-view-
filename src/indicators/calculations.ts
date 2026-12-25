@@ -119,8 +119,10 @@ export function calcDonchianChannel(
       if (candles[j].high > hi) hi = candles[j].high;
       if (candles[j].low < lo) lo = candles[j].low;
     }
-    upper[i] = hi;
-    lower[i] = lo;
+    if (hi > -Infinity && lo < Infinity) {
+      upper[i] = hi;
+      lower[i] = lo;
+    }
   }
 
   return { upper, lower };
@@ -128,7 +130,8 @@ export function calcDonchianChannel(
 
 export function calcATR(candles: Candle[], length = 14): Array<number | null> {
   const out: Array<number | null> = new Array(candles.length).fill(null);
-  if (candles.length < length + 1) return out;
+  if (!Number.isFinite(length) || length < 1 || candles.length < length + 1) return out;
+  length = Math.floor(length);
   const trs: number[] = new Array(candles.length).fill(0);
   trs[0] = candles[0].high - candles[0].low;
   for (let i = 1; i < candles.length; i++) {
@@ -323,7 +326,10 @@ export function calcPivotPoints(candles: Candle[], mode: 'standard' | 'fibonacci
 
 export function calcRSI(candles: Candle[], length = 14, maLength = 14) {
   const rsiValues: Array<number | null> = new Array(candles.length).fill(null);
-  if (candles.length <= length) return { rsi: [] as TimeValue[], ma: [] as TimeValue[] };
+  if (!Number.isFinite(length) || length < 1 || candles.length <= Math.floor(length)) {
+    return { rsi: [] as TimeValue[], ma: [] as TimeValue[] };
+  }
+  length = Math.floor(length);
 
   let avgGain = 0;
   let avgLoss = 0;
@@ -407,6 +413,8 @@ export function calcMACD(
 }
 
 export function calcStochastic(candles: Candle[], kPeriod = 14, dPeriod = 3, smooth = 3) {
+  if (!Number.isFinite(kPeriod) || kPeriod < 1) return { kLine: [] as TimeValue[], dLine: [] as TimeValue[] };
+  kPeriod = Math.floor(kPeriod);
   const rawK: number[] = [];
   const times: number[] = [];
   for (let i = kPeriod - 1; i < candles.length; i++) {
@@ -442,6 +450,8 @@ export function calcStochastic(candles: Candle[], kPeriod = 14, dPeriod = 3, smo
 }
 
 export function calcStochRSI(candles: Candle[], rsiLen = 14, stochLen = 14, kSmooth = 3, dSmooth = 3) {
+  if (!Number.isFinite(stochLen) || stochLen < 1) return { kLine: [] as TimeValue[], dLine: [] as TimeValue[] };
+  stochLen = Math.floor(stochLen);
   const { rsi } = calcRSI(candles, rsiLen, 1);
   if (rsi.length < stochLen) return { kLine: [] as TimeValue[], dLine: [] as TimeValue[] };
   const raw: number[] = [];
@@ -480,6 +490,8 @@ export function calcADX(candles: Candle[], length = 14) {
   const adx: TimeValue[] = [];
   const diPlus: TimeValue[] = [];
   const diMinus: TimeValue[] = [];
+  if (!Number.isFinite(length) || length < 1) return { adx, diPlus, diMinus };
+  length = Math.floor(length);
   if (candles.length < length * 2 + 1) return { adx, diPlus, diMinus };
 
   let smTr = 0;
@@ -562,6 +574,8 @@ export function calcMarketStructure(
 ): { swings: SwingPoint[]; breaks: StructureBreak[] } {
   const swings: SwingPoint[] = [];
   const breaks: StructureBreak[] = [];
+  if (!Number.isFinite(swingLength) || swingLength < 1) return { swings, breaks };
+  swingLength = Math.floor(swingLength);
   if (candles.length < swingLength * 2 + 2) return { swings, breaks };
 
   let lastHigh: { time: number; price: number } | null = null;

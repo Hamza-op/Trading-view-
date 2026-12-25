@@ -57,6 +57,7 @@ export const QuickIntervalModal: React.FC<QuickIntervalModalProps> = ({
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.preventDefault();
+              e.stopPropagation();
               onClose();
             }
           }}

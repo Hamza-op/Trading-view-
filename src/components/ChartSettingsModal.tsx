@@ -242,15 +242,24 @@ const TvSelect: React.FC<{
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setOpen(false);
       }
     };
+    const onResizeOrScroll = (e: Event) => {
+      if (e.type === 'scroll' && popRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onResizeOrScroll);
+    window.addEventListener('scroll', onResizeOrScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResizeOrScroll);
+      window.removeEventListener('scroll', onResizeOrScroll, true);
     };
   }, [open]);
 
@@ -361,15 +370,24 @@ const TvColorSwatch: React.FC<TvColorSwatchProps> = ({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setOpen(false);
       }
     };
+    const onResizeOrScroll = (e: Event) => {
+      if (e.type === 'scroll' && popRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onResizeOrScroll);
+    window.addEventListener('scroll', onResizeOrScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResizeOrScroll);
+      window.removeEventListener('scroll', onResizeOrScroll, true);
     };
   }, [open]);
 
@@ -455,7 +473,7 @@ const TvColorSwatch: React.FC<TvColorSwatchProps> = ({
               <input
                 type="color"
                 aria-label={`Custom ${ariaLabel}`}
-                value={color}
+                value={/^#[0-9a-fA-F]{6}$/.test(color) ? color : '#2962FF'}
                 onChange={(e) =>
                   onChange({ color: e.target.value, opacity: opacity === 0 ? 1 : opacity })
                 }
@@ -518,8 +536,19 @@ const TvLineStyleSelect: React.FC<{
       if (wrapRef.current?.contains(e.target as Node)) return;
       setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [open]);
 
   const styles: Array<{ id: 'solid' | 'dashed' | 'dotted'; label: string }> = [
@@ -572,7 +601,10 @@ const TvLineStyleSelect: React.FC<{
 /* Main TradingView Chart Settings Modal                                      */
 /* -------------------------------------------------------------------------- */
 
-export const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+export const ChartSettingsModal: React.FC<{
+  onClose: () => void;
+  onRegisterCancel?: (fn: (() => void) | null) => void;
+}> = ({ onClose, onRegisterCancel }) => {
   const settings = useTradingStore((s) => s.chartSettings);
   const chartTemplates = useTradingStore((s) => s.chartTemplates);
   const defaultChartTemplateId = useTradingStore((s) => s.defaultChartTemplateId);
@@ -601,8 +633,8 @@ export const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
   const setQuickOrderLots = useTradingStore((s) => s.setQuickOrderLots);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
-  const activeSpec = INSTRUMENTS[activePane.symbol];
-  const activeQuickLots = quickOrderLotsBySymbol[activePane.symbol] ?? 0.1;
+  const activeSpec = activePane ? INSTRUMENTS[activePane.symbol] : undefined;
+  const activeQuickLots = activePane ? quickOrderLotsBySymbol[activePane.symbol] ?? 0.1 : 0.1;
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(settingsInitialTab ?? 'themes');
   const [themeFilter, setThemeFilter] = useState<'all' | 'dark' | 'light'>('all');
@@ -626,7 +658,7 @@ export const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
     hidePositions: boolean;
   } | null>(null);
 
-  if (!initialSnapshotRef.current) {
+  if (!initialSnapshotRef.current && activePane) {
     const stNow = useTradingStore.getState();
     initialSnapshotRef.current = {
       settings: { ...settings },
@@ -655,7 +687,7 @@ export const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
 
   const handleCancel = () => {
     const snap = initialSnapshotRef.current;
-    if (snap) {
+    if (snap && activePane) {
       updateChartSettings(snap.settings);
       updateOrderPanelPrefs(snap.orderPanelPrefs);
       setQuickOrderLots(activePane.symbol, snap.quickLots);
@@ -682,19 +714,32 @@ export const ChartSettingsModal: React.FC<{ onClose: () => void }> = ({ onClose 
     onClose();
   };
 
+  const handleCancelRef = useRef(handleCancel);
+  handleCancelRef.current = handleCancel;
+
+  useEffect(() => {
+    if (!onRegisterCancel) return;
+    onRegisterCancel(() => handleCancelRef.current());
+    return () => onRegisterCancel(null);
+  }, [onRegisterCancel]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         if (tplOpen) {
           setTplOpen(false);
         } else {
-          handleCancel();
+          handleCancelRef.current();
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [tplOpen]);
+
+  if (!activePane || !activeSpec) return null;
 
   const activeDefaultTpl = defaultChartTemplateId
     ? chartTemplates.find((t) => t.id === defaultChartTemplateId) ?? null

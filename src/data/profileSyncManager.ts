@@ -26,14 +26,27 @@ import {
 const githubShaCache = new Map<string, string>();
 const lastSyncedSignatureCache = new Map<string, string>();
 
+function makeProfileCacheKey(cfg: GitHubSyncConfig, username: string): string {
+  const owner = (cfg.owner || '').trim().toLowerCase();
+  const repo = (cfg.repo || '').trim().toLowerCase();
+  const branch = (cfg.branch || 'profiles-data').trim().toLowerCase();
+  return `${owner}/${repo}@${branch}:${username}`;
+}
+
 let serverApiAvailable: boolean | null = null;
+let serverApiCheckedAt = 0;
+const SERVER_RETRY_MS = 30_000;
 
 async function checkServerProfilesApi(): Promise<boolean> {
   if (isStaticHostingMode()) {
     serverApiAvailable = false;
     return false;
   }
-  if (serverApiAvailable !== null) return serverApiAvailable;
+  if (serverApiAvailable === true) return true;
+  if (serverApiAvailable === false && Date.now() - serverApiCheckedAt < SERVER_RETRY_MS) {
+    return false;
+  }
+  serverApiCheckedAt = Date.now();
   try {
     const res = await fetch('/api/profiles', { cache: 'no-store' });
     const ct = res.headers.get('content-type') || '';
@@ -113,7 +126,7 @@ export async function listAllAvailableProfiles(
       githubError = ghList.error;
     }
     for (const entry of ghList.entries) {
-      if (entry.sha) githubShaCache.set(entry.username, entry.sha);
+      if (entry.sha) githubShaCache.set(makeProfileCacheKey(cfg, entry.username), entry.sha);
       const prev = byName.get(entry.username);
       byName.set(entry.username, {
         username: entry.username,
@@ -149,6 +162,7 @@ export async function loadFreshestProfile(
     return { profile: null, source: null };
   }
   const cfg = ghConfig ?? loadGitHubSyncConfig();
+  const cacheKey = makeProfileCacheKey(cfg, norm);
 
   const localLs = loadLocalProfile(norm);
   let localIdb: UserProfileData | null = null;
@@ -190,14 +204,14 @@ export async function loadFreshestProfile(
     try {
       const ghRes = await fetchGitHubProfile(cfg, norm);
       if (ghRes) {
-        if (ghRes.sha) githubShaCache.set(norm, ghRes.sha);
+        if (ghRes.sha) githubShaCache.set(cacheKey, ghRes.sha);
         if (!best || ghRes.profile.updatedAt > best.updatedAt) {
           best = ghRes.profile;
           bestSource = 'github';
         }
         // Record remote content signature so we don't immediately re-commit identical data
         if (best === ghRes.profile) {
-          lastSyncedSignatureCache.set(norm, computeProfileContentSignature(ghRes.profile));
+          lastSyncedSignatureCache.set(cacheKey, computeProfileContentSignature(ghRes.profile));
         }
       }
     } catch (err) {
@@ -237,8 +251,9 @@ export async function syncProfileRemotely(
     return { status: 'local' };
   }
   const cfg = options?.ghConfig ?? loadGitHubSyncConfig();
+  const cacheKey = makeProfileCacheKey(cfg, norm);
   const sig = computeProfileContentSignature(profile);
-  const unchanged = !options?.force && lastSyncedSignatureCache.get(norm) === sig;
+  const unchanged = !options?.force && lastSyncedSignatureCache.get(cacheKey) === sig;
 
   let syncedServer = false;
   if (await checkServerProfilesApi()) {
@@ -263,9 +278,9 @@ export async function syncProfileRemotely(
       return { status: 'synced_github' };
     }
     try {
-      const { sha } = await saveGitHubProfile(cfg, profile, githubShaCache.get(norm));
-      if (sha) githubShaCache.set(norm, sha);
-      lastSyncedSignatureCache.set(norm, sig);
+      const { sha } = await saveGitHubProfile(cfg, profile, githubShaCache.get(cacheKey));
+      if (sha) githubShaCache.set(cacheKey, sha);
+      lastSyncedSignatureCache.set(cacheKey, sig);
       return { status: 'synced_github' };
     } catch (err) {
       return {
@@ -276,7 +291,7 @@ export async function syncProfileRemotely(
   }
 
   if (syncedServer) {
-    lastSyncedSignatureCache.set(norm, sig);
+    lastSyncedSignatureCache.set(cacheKey, sig);
     return { status: 'synced_server' };
   }
 
@@ -287,6 +302,11 @@ export async function removeProfileLocally(username: string): Promise<void> {
   const norm = normalizeUsername(username);
   deleteLocalProfile(norm);
   await persistence.deleteProfile(norm);
-  githubShaCache.delete(norm);
-  lastSyncedSignatureCache.delete(norm);
+  const suffix = `:${norm}`;
+  for (const k of Array.from(githubShaCache.keys())) {
+    if (k.endsWith(suffix)) githubShaCache.delete(k);
+  }
+  for (const k of Array.from(lastSyncedSignatureCache.keys())) {
+    if (k.endsWith(suffix)) lastSyncedSignatureCache.delete(k);
+  }
 }

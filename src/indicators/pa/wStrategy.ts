@@ -277,7 +277,7 @@ export function calcWStrategyCultTraders(
   let lastBearSweep: { idx: number; time: number; price: number; isDevil: boolean } | null = null;
   let lastBullBos: { idx: number; time: number; price: number } | null = null;
   let lastBearBos: { idx: number; time: number; price: number } | null = null;
-  const usedBosTimes = new Set<number>();
+  const usedBosTimes = new Set<string>();
 
   const registerPivot = (pIdx: number) => {
     if (pIdx < swingLen || pIdx + swingLen >= n) return;
@@ -427,10 +427,9 @@ export function calcWStrategyCultTraders(
         (!requireSweep || !lastBullSweep || lastBullBos.idx >= lastBullSweep.idx));
 
     if (bullSweepOk && bullBosOk && (hasBullFvg || isBullBts || isBullEw)) {
-      const bosKey = lastBullBos?.time ?? c2.time;
-      if (!usedBosTimes.has(bosKey)) {
-        const kind: WStrategyWickKind = isBullBts ? 'BTS' : isBullEw ? 'EW' : 'F';
-        if (highProbWicksOnly && kind === 'F') continue;
+      const bosKey = `bull:${lastBullBos?.time ?? c2.time}`;
+      const kind: WStrategyWickKind = isBullBts ? 'BTS' : isBullEw ? 'EW' : 'F';
+      if (!usedBosTimes.has(bosKey) && !(highProbWicksOnly && kind === 'F')) {
         // Locate refined Order Block (OB) inside/bordering the FVG wick
         let obCandle = c0;
         for (let k = i - 1; k >= Math.max(0, i - 4); k--) {
@@ -441,14 +440,16 @@ export function calcWStrategyCultTraders(
         }
         const zoneTop = hasBullFvg ? Math.max(c2.low, c0.high) : Math.max(c1BodyBot, obCandle.high);
         const zoneBottom = Math.min(obCandle.low, c1.low, c0.low);
-        const obTop = Math.min(zoneTop, Math.max(obCandle.open, obCandle.close));
-        const obBottom = Math.max(zoneBottom, obCandle.low);
+        const rawObTop = Math.min(zoneTop, Math.max(obCandle.open, obCandle.close));
+        const rawObBottom = Math.max(zoneBottom, obCandle.low);
+        const resolvedObTop = rawObTop > rawObBottom ? rawObTop : zoneTop;
+        const resolvedObBottom = rawObTop > rawObBottom ? rawObBottom : zoneBottom;
         const riskEst = Math.max(localAtr * 0.25, zoneTop - zoneBottom);
 
         if (riskEst > 0 && riskEst <= localAtr * 3.8 && zoneTop > zoneBottom) {
           const entryPrice =
             entryMode === 'ob'
-              ? (obTop + obBottom) / 2
+              ? (resolvedObTop + resolvedObBottom) / 2
               : entryMode === 'edge'
               ? zoneTop
               : (zoneTop + zoneBottom) / 2;
@@ -477,8 +478,8 @@ export function calcWStrategyCultTraders(
               zoneEndTime: exec.zoneEndTime,
               zoneTop,
               zoneBottom,
-              obTop: obTop > obBottom ? obTop : zoneTop,
-              obBottom: obTop > obBottom ? obBottom : zoneBottom,
+              obTop: resolvedObTop,
+              obBottom: resolvedObBottom,
               entryPrice,
               stopLoss,
               tp1Price: usePartialBe ? tp1Price : undefined,
@@ -524,10 +525,9 @@ export function calcWStrategyCultTraders(
         (!requireSweep || !lastBearSweep || lastBearBos.idx >= lastBearSweep.idx));
 
     if (bearSweepOk && bearBosOk && (hasBearFvg || isBearBts || isBearEw)) {
-      const bosKey = lastBearBos?.time ?? c2.time;
-      if (!usedBosTimes.has(bosKey)) {
-        const kind: WStrategyWickKind = isBearBts ? 'BTS' : isBearEw ? 'EW' : 'F';
-        if (highProbWicksOnly && kind === 'F') continue;
+      const bosKey = `bear:${lastBearBos?.time ?? c2.time}`;
+      const kind: WStrategyWickKind = isBearBts ? 'BTS' : isBearEw ? 'EW' : 'F';
+      if (!usedBosTimes.has(bosKey) && !(highProbWicksOnly && kind === 'F')) {
         let obCandle = c0;
         for (let k = i - 1; k >= Math.max(0, i - 4); k--) {
           if (candles[k].close > candles[k].open) {
@@ -537,14 +537,16 @@ export function calcWStrategyCultTraders(
         }
         const zoneTop = Math.max(obCandle.high, c1.high, c0.high);
         const zoneBottom = hasBearFvg ? Math.min(c2.high, c0.low) : Math.min(c1BodyTop, obCandle.low);
-        const obTop = Math.min(zoneTop, obCandle.high);
-        const obBottom = Math.max(zoneBottom, Math.min(obCandle.open, obCandle.close));
+        const rawObTop = Math.min(zoneTop, obCandle.high);
+        const rawObBottom = Math.max(zoneBottom, Math.min(obCandle.open, obCandle.close));
+        const resolvedObTop = rawObTop > rawObBottom ? rawObTop : zoneTop;
+        const resolvedObBottom = rawObTop > rawObBottom ? rawObBottom : zoneBottom;
         const riskEst = Math.max(localAtr * 0.25, zoneTop - zoneBottom);
 
         if (riskEst > 0 && riskEst <= localAtr * 3.8 && zoneTop > zoneBottom) {
           const entryPrice =
             entryMode === 'ob'
-              ? (obTop + obBottom) / 2
+              ? (resolvedObTop + resolvedObBottom) / 2
               : entryMode === 'edge'
               ? zoneBottom
               : (zoneTop + zoneBottom) / 2;
@@ -573,8 +575,8 @@ export function calcWStrategyCultTraders(
               zoneEndTime: exec.zoneEndTime,
               zoneTop,
               zoneBottom,
-              obTop: obTop > obBottom ? obTop : zoneTop,
-              obBottom: obTop > obBottom ? obBottom : zoneBottom,
+              obTop: resolvedObTop,
+              obBottom: resolvedObBottom,
               entryPrice,
               stopLoss,
               tp1Price: usePartialBe ? tp1Price : undefined,

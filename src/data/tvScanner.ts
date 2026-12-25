@@ -169,29 +169,51 @@ export function parseTvScannerResponse(
   return out;
 }
 
-let cachedMap: Map<SymbolId, TvScannerSymbolQuote> | null = null;
-let cachedAt = 0;
+let cachedMap: Map<SymbolId, TvScannerSymbolQuote> = new Map();
+const cachedAtBySymbol = new Map<SymbolId, number>();
 let inFlightScan: Promise<Map<SymbolId, TvScannerSymbolQuote>> | null = null;
+let inFlightSymbols: Set<SymbolId> | null = null;
+let inFlightToken: object | null = null;
 
 /**
  * Fetches live TradingView `OANDA:*` candle & BBO quote snapshots from the public CORS-enabled
- * `scanner.tradingview.com/global/scan` endpoint (2.5s coalesced cache).
+ * `scanner.tradingview.com/global/scan` endpoint (2.5s coalesced per-symbol cache).
  */
 export async function fetchTvScannerQuotes(
   symbols: SymbolId[] = TV_SCANNER_NON_CRYPTO_SYMBOLS,
   maxAgeMs = 2500
 ): Promise<Map<SymbolId, TvScannerSymbolQuote>> {
-  if (cachedMap && Date.now() - cachedAt < maxAgeMs) {
+  const now = Date.now();
+  const validSymbols = symbols.filter((s) => Boolean(TV_SCANNER_TICKERS[s]));
+  if (validSymbols.length === 0) return cachedMap;
+
+  const allFresh = validSymbols.every((s) => {
+    const t = cachedAtBySymbol.get(s);
+    return t !== undefined && now - t < maxAgeMs && cachedMap.has(s);
+  });
+  if (allFresh) {
     return cachedMap;
   }
-  if (inFlightScan) return inFlightScan;
 
-  const tickers = symbols
+  // Coalesce with an in-flight scan only if it covers every symbol we need
+  if (inFlightScan && inFlightSymbols && validSymbols.every((s) => inFlightSymbols!.has(s))) {
+    return inFlightScan;
+  }
+
+  const fetchSymbols =
+    validSymbols.length < TV_SCANNER_NON_CRYPTO_SYMBOLS.length
+      ? Array.from(new Set([...validSymbols, ...TV_SCANNER_NON_CRYPTO_SYMBOLS]))
+      : validSymbols;
+  const tickers = fetchSymbols
     .map((s) => TV_SCANNER_TICKERS[s])
     .filter((t): t is string => Boolean(t));
-  if (tickers.length === 0) return new Map();
+  if (tickers.length === 0) return cachedMap;
 
-  inFlightScan = (async () => {
+  const scanSet = new Set<SymbolId>(fetchSymbols);
+  const scanToken = {};
+  inFlightSymbols = scanSet;
+  inFlightToken = scanToken;
+  const work = (async () => {
     try {
       const res = await fetch('https://scanner.tradingview.com/global/scan', {
         method: 'POST',
@@ -203,20 +225,29 @@ export async function fetchTvScannerQuotes(
         }),
         signal: AbortSignal.timeout(6000),
       });
-      if (!res.ok) return cachedMap ?? new Map();
+      if (!res.ok) return cachedMap;
       const json = (await res.json()) as { data?: Array<{ s?: string; d?: Array<number | null> }> };
-      const parsed = parseTvScannerResponse(json, Date.now());
+      const fetchedAt = Date.now();
+      const parsed = parseTvScannerResponse(json, fetchedAt);
       if (parsed.size > 0) {
-        cachedMap = parsed;
-        cachedAt = Date.now();
+        const merged = new Map(cachedMap);
+        for (const [sym, q] of parsed.entries()) {
+          merged.set(sym, q);
+          cachedAtBySymbol.set(sym, fetchedAt);
+        }
+        cachedMap = merged;
       }
-      return parsed.size > 0 ? parsed : (cachedMap ?? new Map());
+      return cachedMap;
     } catch {
-      return cachedMap ?? new Map();
+      return cachedMap;
     } finally {
-      inFlightScan = null;
+      if (inFlightToken === scanToken) {
+        inFlightScan = null;
+        inFlightSymbols = null;
+        inFlightToken = null;
+      }
     }
   })();
-
-  return inFlightScan;
+  inFlightScan = work;
+  return work;
 }

@@ -1,4 +1,3 @@
-import { getTradingSession } from '../data/instruments';
 
 export interface SessionStatus {
   session: 'Asian' | 'London' | 'New York' | 'LDN+NY' | 'Off-Session';
@@ -44,7 +43,8 @@ function formatDurationMinutes(mins: number): string {
  * plus time remaining in the active session window. Works identically for live & Bar Replay timestamps.
  */
 export function getSessionStatus(timestampSec: number): SessionStatus {
-  const date = new Date(timestampSec * 1000);
+  const safeTs = Number.isFinite(timestampSec) ? timestampSec : Math.floor(Date.now() / 1000);
+  const date = new Date(safeTs * 1000);
   const lonMins = localMinutes(date, lonFormatter);
   const nyMins = localMinutes(date, nyFormatter);
   const utcMins = date.getUTCHours() * 60 + date.getUTCMinutes();
@@ -64,8 +64,7 @@ export function getSessionStatus(timestampSec: number): SessionStatus {
     };
   }
 
-  const base = getTradingSession(timestampSec);
-  if (base === 'New York') {
+  if (inNy) {
     const rem = 17 * 60 - nyMins;
     return {
       session: 'New York',
@@ -76,7 +75,7 @@ export function getSessionStatus(timestampSec: number): SessionStatus {
       remainingText: formatDurationMinutes(rem),
     };
   }
-  if (base === 'London') {
+  if (inLondon) {
     const rem = 16 * 60 + 30 - lonMins;
     return {
       session: 'London',
@@ -87,8 +86,10 @@ export function getSessionStatus(timestampSec: number): SessionStatus {
       remainingText: formatDurationMinutes(rem),
     };
   }
-  if (base === 'Asian') {
-    const rem = 8 * 60 - utcMins;
+  if (utcMins >= 0 && utcMins < 8 * 60) {
+    const untilUtc8 = 8 * 60 - utcMins;
+    const untilLonOpen = lonMins < 8 * 60 ? 8 * 60 - lonMins : untilUtc8;
+    const rem = Math.min(untilUtc8, untilLonOpen);
     return {
       session: 'Asian',
       shortLabel: 'ASIA',

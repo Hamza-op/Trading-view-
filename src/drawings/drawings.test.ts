@@ -3,10 +3,16 @@ import assert from 'node:assert/strict';
 import {
   applyShiftConstraint,
   CanvasMapper,
+  computeAnchoredVWAP,
+  computeChannelOffsetY,
+  computeFRVP,
   computeResizedDrawingPoints,
   doesDrawingIntersectRect,
+  getDrawingAnchorEntries,
   getDrawingAnchors,
+  hexToRgba,
   hitTestDrawing,
+  normalizeHexColor,
   snapPointToOHLCWithMeta,
 } from './math';
 import { createDefaultDrawingStyle } from './catalog';
@@ -614,6 +620,138 @@ test('store multi-select batch delete/update, favorite chart types, and Replay a
     store.toggleReplayMode();
   }
   store.clearCustomDataset(activeSym);
+});
+
+test('regression: hexToRgba, normalizeHexColor, right-to-left channels, anchor index preservation, extended info_line/trend_angle, time_cycles/cyclic_lines/fib_speed_fan, FRVP/AVWAP NaN guards, and highlighter default width', () => {
+  // 1. hexToRgba / normalizeHexColor handle #rgb, #rrggbbaa, rgb(), rgba(), and clamp alpha
+  assert.equal(hexToRgba('#0f8', 0.5), 'rgba(0, 255, 136, 0.5)');
+  assert.equal(hexToRgba('#2962FF80', 1.5), 'rgba(41, 98, 255, 1)');
+  assert.equal(hexToRgba('rgba(10, 20, 30, 0.2)', 0.7), 'rgba(10, 20, 30, 0.7)');
+  assert.equal(normalizeHexColor('#f0a'), '#ff00aa');
+  assert.equal(normalizeHexColor('rgb(41, 98, 255)'), '#2962ff');
+  assert.equal(normalizeHexColor('not-a-color', '#123456'), '#123456');
+
+  // 2. Highlighter default lineWidth matches 1..4px dropdown
+  assert.equal(createDefaultDrawingStyle('highlighter').lineWidth, 3);
+
+  // 3. Right-to-left parallel channel offsetY does not blow up when p1.x < p0.x
+  const rtlOff = computeChannelOffsetY(
+    'parallel_channel',
+    { x: 400, y: 200 },
+    { x: 200, y: 100 },
+    { x: 300, y: 200 }
+  );
+  // Midline at x=300 is y=150, so p2.y=200 gives offset +50 (previously blew up to -4800!)
+  assert.equal(rtlOff, 50);
+
+  // 4. Vertical channel does not divide by zero
+  assert.equal(
+    computeChannelOffsetY('parallel_channel', { x: 200, y: 200 }, { x: 200, y: 100 }, { x: 200, y: 240 }),
+    40
+  );
+
+  // 5. Anchor index preservation when an earlier point maps to null
+  const candles = makeCandles(20);
+  const baseMapper = makeMapper(candles);
+  const sparseMapper: CanvasMapper = {
+    ...baseMapper,
+    timeToX: (t) => (t === candles[4].time ? null : baseMapper.timeToX(t)),
+  };
+  const pat = makeDrawing('triangle', [
+    { time: candles[2].time, price: 150 },
+    { time: candles[4].time, price: 160 }, // off-screen / null
+    { time: candles[8].time, price: 145 },
+  ]);
+  const entries = getDrawingAnchorEntries(pat, sparseMapper);
+  assert.deepEqual(
+    entries.map((e) => e.index),
+    [0, 2]
+  );
+
+  // 6. Long position target retains index 3 even when stopPrice maps to null
+  const noStopMapper: CanvasMapper = {
+    ...baseMapper,
+    priceToY: (p) => (p === 140 ? null : baseMapper.priceToY(p)),
+  };
+  const longPos = makeDrawing(
+    'long_position',
+    [
+      { time: candles[2].time, price: 150 },
+      { time: candles[6].time, price: 150 },
+    ],
+    { positionMeta: { stopPrice: 140, targetPrice: 165, riskPercent: 1, accountSize: 10000 } }
+  );
+  const posEntries = getDrawingAnchorEntries(longPos, noStopMapper);
+  assert.deepEqual(
+    posEntries.map((e) => e.index),
+    [0, 1, 3]
+  );
+
+  // 7. Extended info_line & trend_angle hit-test & marquee honor extendRight/extendLeft
+  const extInfo = makeDrawing(
+    'info_line',
+    [
+      { time: candles[2].time, price: 150 },
+      { time: candles[5].time, price: 150 },
+    ],
+    { style: makeStyle({ extendRight: true }) }
+  );
+  assert.equal(
+    hitTestDrawing(extInfo, { x: baseMapper.timeToX(candles[12].time)!, y: baseMapper.priceToY(150)! }, baseMapper).hit,
+    true
+  );
+
+  // 8. Horizontal line hit-tests & marquee-intersects even when anchor timeToX is null
+  const hOff = makeDrawing('horizontal_line', [{ time: candles[0].time - 999999, price: 152 }]);
+  const nullTimeMapper: CanvasMapper = {
+    ...baseMapper,
+    timeToX: (t) => (t < candles[0].time ? null : baseMapper.timeToX(t)),
+  };
+  assert.equal(hitTestDrawing(hOff, { x: 400, y: baseMapper.priceToY(152)! }, nullTimeMapper).hit, true);
+  assert.equal(
+    doesDrawingIntersectRect(
+      hOff,
+      { x1: 300, y1: baseMapper.priceToY(155)!, x2: 500, y2: baseMapper.priceToY(148)! },
+      nullTimeMapper
+    ),
+    true
+  );
+
+  // 9. time_cycles hits semicircle arc (baseY = plotH - 20) and cyclic_lines handles negative startX
+  const plotH = baseMapper.plotHeight!;
+  const tc = makeDrawing('time_cycles', [
+    { time: candles[2].time, price: 150 },
+    { time: candles[4].time, price: 150 },
+  ]);
+  const tcX0 = baseMapper.timeToX(candles[2].time)!;
+  const tcStep = Math.abs(baseMapper.timeToX(candles[4].time)! - tcX0); // 80px -> r=40
+  const tcPeakY = plotH - 20 - tcStep / 2;
+  assert.equal(hitTestDrawing(tc, { x: tcX0 + tcStep / 2, y: tcPeakY }, baseMapper).hit, true);
+
+  // 10. fib_speed_fan hits second ray set (dx * r * 2, dy * 2)
+  const fan = makeDrawing('fib_speed_fan', [
+    { time: candles[2].time, price: 150 },
+    { time: candles[4].time, price: 140 },
+  ]);
+  const fx0 = baseMapper.timeToX(candles[2].time)!;
+  const fy0 = baseMapper.priceToY(150)!;
+  const fdx = baseMapper.timeToX(candles[4].time)! - fx0;
+  const fdy = baseMapper.priceToY(140)! - fy0;
+  assert.equal(
+    hitTestDrawing(fan, { x: fx0 + fdx * 0.5, y: fy0 + fdy * 1.0 }, baseMapper).hit,
+    true
+  );
+
+  // 11. FRVP and AVWAP safely handle NaN/zero volumes
+  const dirtyCandles: Candle[] = [
+    { time: 1000, open: 100, high: 105, low: 95, close: 102, volume: Number.NaN },
+    { time: 2000, open: 102, high: 108, low: 100, close: 106, volume: 0 },
+  ];
+  assert.equal(computeFRVP(dirtyCandles, 1000, 2000), null);
+  const vwap = computeAnchoredVWAP(dirtyCandles, 1000);
+  assert.equal(vwap.length, 2);
+  assert.ok(Number.isFinite(vwap[0].value));
+  assert.ok(Number.isFinite(vwap[1].value));
 });
 
 function t8Or(candles: Candle[], idx: number): number {

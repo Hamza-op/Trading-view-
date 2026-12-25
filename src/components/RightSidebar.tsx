@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -22,7 +22,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { AlertCondition } from '../data/types';
+import { AlertCondition, IndicatorInstance, SymbolId, Timeframe, TimezoneId } from '../data/types';
 import {
   INSTRUMENT_LIST,
   INSTRUMENTS,
@@ -37,6 +37,102 @@ import { useTradingStore } from '../store/useTradingStore';
 import { SymbolBadge } from './SymbolBadge';
 import { ProvenanceBadge } from './ProvenanceBadge';
 
+/** Isolated subcomponent so mousemove crosshair updates never re-render Watchlist/Alerts/Object Tree */
+const DataWindowTab: React.FC<{
+  activeSymbol: SymbolId;
+  activeTicker: string;
+  timeframe: Timeframe;
+  invertJpyUsd?: boolean;
+  isBlindHidden: boolean;
+  timezone: TimezoneId;
+  indicators: IndicatorInstance[];
+}> = ({ activeSymbol, activeTicker, timeframe, invertJpyUsd, isBlindHidden, timezone, indicators }) => {
+  const crosshair = useTradingStore((s) => s.crosshair);
+  const visibleIndicators = useMemo(() => indicators.filter((i) => i.visible), [indicators]);
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0">
+      <div className="h-9 px-3 flex items-center justify-between border-b border-[#2E2E2E]/70 shrink-0">
+        <span className="text-[13px] font-semibold text-[#F2F2F2]">Data Window</span>
+        <span className="text-[11px] font-mono text-[#9598A1]">
+          {isBlindHidden ? 'HIDDEN' : activeTicker} · {timeframe}
+        </span>
+      </div>
+      <div className="flex-1 overflow-y-auto p-3 text-xs space-y-3">
+        <div>
+          <div className="text-[11px] font-semibold text-[#9598A1] mb-1.5">
+            Crosshair OHLCV Readout
+          </div>
+          {crosshair.candle ? (
+            <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
+              {!isBlindHidden && (
+                <div className="flex justify-between">
+                  <span className="text-[#9598A1]">Time</span>
+                  <span className="text-[#DBDBDB]">
+                    {formatTimestampInTz(crosshair.candle.time, timezone)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-[#9598A1]">Open</span>
+                <span className="text-[#DBDBDB]">
+                  {formatPrice(crosshair.candle.open, activeSymbol, invertJpyUsd)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9598A1]">High</span>
+                <span className="text-[#089981]">
+                  {formatPrice(crosshair.candle.high, activeSymbol, invertJpyUsd)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9598A1]">Low</span>
+                <span className="text-[#F23645]">
+                  {formatPrice(crosshair.candle.low, activeSymbol, invertJpyUsd)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9598A1]">Close</span>
+                <span className="text-[#DBDBDB]">
+                  {formatPrice(crosshair.candle.close, activeSymbol, invertJpyUsd)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9598A1]">Volume</span>
+                <span className="text-[#DBDBDB]">
+                  {(Number.isFinite(crosshair.candle.volume) ? crosshair.candle.volume : 0).toLocaleString()}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="text-[11px] text-[#9598A1]">
+              Hover over any candle on the chart to inspect exact OHLCV values.
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-[#2E2E2E] pt-2">
+          <div className="text-[11px] font-semibold text-[#9598A1] mb-1.5">Active Indicators</div>
+          {visibleIndicators.length === 0 ? (
+            <div className="text-[11px] text-[#9598A1]">No visible indicators on this chart.</div>
+          ) : (
+            <div className="space-y-1 text-[11px]">
+              {visibleIndicators.map((i) => (
+                <div key={i.id} className="flex justify-between">
+                  <span className="text-[#9598A1]">{i.name}</span>
+                  <span className="font-mono text-[#DBDBDB]">
+                    {Object.values(i.params).join(', ')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const RightSidebar: React.FC = () => {
   const open = useTradingStore((s) => s.rightSidebarOpen);
   const tab = useTradingStore((s) => s.rightSidebarTab);
@@ -49,7 +145,6 @@ export const RightSidebar: React.FC = () => {
   const customDatasets = useTradingStore((s) => s.customDatasets);
   const serverDatasets = useTradingStore((s) => s.serverDatasets);
   const datasetsLoading = useTradingStore((s) => s.datasetsLoading);
-  const demoModeEnabled = useTradingStore((s) => s.demoModeEnabled);
   const activePrices = useTradingStore((s) => s.activePrices);
   const marketDataRevision = useTradingStore((s) => s.marketDataRevision);
   const drawings = useTradingStore((s) => s.drawings);
@@ -57,7 +152,6 @@ export const RightSidebar: React.FC = () => {
   const selectedDrawingId = useTradingStore((s) => s.selectedDrawingId);
   const selectedDrawingIds = useTradingStore((s) => s.selectedDrawingIds);
   const indicators = useTradingStore((s) => s.indicators);
-  const crosshair = useTradingStore((s) => s.crosshair);
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
   const frictions = useTradingStore((s) => s.frictions);
   const alerts = useTradingStore((s) => s.alerts);
@@ -87,6 +181,7 @@ export const RightSidebar: React.FC = () => {
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const renameHandledRef = useRef(false);
   const [foldersCollapsed, setFoldersCollapsed] = useState<Record<string, boolean>>({});
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({});
   const [watchlistFilter, setWatchlistFilter] = useState('');
@@ -95,13 +190,19 @@ export const RightSidebar: React.FC = () => {
   const [alertMsg, setAlertMsg] = useState<string>('');
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
-  const activeSpec = INSTRUMENTS[activePane.symbol];
+  const activeSpec = activePane ? INSTRUMENTS[activePane.symbol] : undefined;
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
 
-  // Compute honest prices for each watchlist instrument (real quote, imported CSV, or explicit Demo)
+  // Compute honest prices only for the active tab (skip expensive CSV scans on Object Tree / Data Window / Blind Mode)
   const watchlistRows = useMemo(() => {
     void marketDataRevision;
-    return INSTRUMENT_LIST.map((inst) => {
+    if (!open || !activePane || (tab !== 'watchlist' && tab !== 'alerts')) return [];
+    const targetList =
+      tab === 'watchlist' && !isBlindHidden
+        ? INSTRUMENT_LIST
+        : INSTRUMENT_LIST.filter((inst) => inst.id === activePane.symbol);
+
+    return targetList.map((inst) => {
       const hasCsv = (customDatasets[inst.id]?.length ?? 0) > 0;
       const realDs = serverDatasets[inst.id];
       const hasReal = (realDs?.barCount ?? 0) > 0;
@@ -153,9 +254,20 @@ export const RightSidebar: React.FC = () => {
         dayHigh: 0,
       };
     });
-  }, [replayActive, replayTimestamp, customDatasets, serverDatasets, demoModeEnabled, activePrices, marketDataRevision]);
+  }, [open, tab, activePane, isBlindHidden, replayActive, replayTimestamp, customDatasets, serverDatasets, activePrices, marketDataRevision]);
 
-  const activeRow = watchlistRows.find((r) => r.inst.id === activePane.symbol) ?? watchlistRows[0];
+  const activeRow =
+    (activePane ? watchlistRows.find((r) => r.inst.id === activePane.symbol) : undefined) ??
+    watchlistRows[0] ?? {
+      inst: activeSpec,
+      hasData: false,
+      status: 'none' as const,
+      price: null,
+      change: 0,
+      changePct: 0,
+      dayLow: 0,
+      dayHigh: 0,
+    };
 
   const groupedWatchlist = useMemo(() => {
     const q = watchlistFilter.trim().toLowerCase();
@@ -190,10 +302,12 @@ export const RightSidebar: React.FC = () => {
 
   const symbolDrawings = useMemo(
     () =>
-      drawings
-        .filter((d) => d.symbol === activePane.symbol && (!d.sessionId || d.sessionId === activeSessionId))
-        .sort((a, b) => b.zIndex - a.zIndex),
-    [drawings, activePane.symbol, activeSessionId]
+      activePane
+        ? drawings
+            .filter((d) => d.symbol === activePane.symbol && (!d.sessionId || d.sessionId === activeSessionId))
+            .sort((a, b) => b.zIndex - a.zIndex)
+        : [],
+    [drawings, activePane, activeSessionId]
   );
 
   const groupedDrawings = useMemo(() => {
@@ -207,9 +321,20 @@ export const RightSidebar: React.FC = () => {
     return Array.from(groups.entries());
   }, [symbolDrawings]);
 
-  if (!open) return null;
+  if (!open || !activePane || !activeSpec) return null;
 
-  const isActiveUp = activeRow.change >= 0;
+  const activeInverted = Boolean(activePane.invertJpyUsd) && activePane.symbol === 'USDJPY';
+  const activePrevPrice =
+    activeRow.price != null ? activeRow.price - activeRow.change : null;
+  const displayActiveChange =
+    activeInverted && activeRow.price != null && activeRow.price > 0 && activePrevPrice != null && activePrevPrice > 0
+      ? 1 / activeRow.price - 1 / activePrevPrice
+      : activeRow.change;
+  const displayActiveChangePct =
+    activeInverted && activeRow.price != null && activeRow.price > 0 && activePrevPrice != null && activePrevPrice > 0
+      ? ((1 / activeRow.price - 1 / activePrevPrice) / (1 / activePrevPrice)) * 100
+      : activeRow.changePct;
+  const isActiveUp = displayActiveChange >= 0;
 
   return (
     <>
@@ -492,11 +617,11 @@ export const RightSidebar: React.FC = () => {
                       >
                         <span>
                           {isActiveUp ? '+' : ''}
-                          {activeRow.change.toFixed(activeSpec.decimals > 2 ? 4 : 2)}
+                          {displayActiveChange.toFixed(activeInverted ? 6 : activeSpec.decimals > 2 ? 4 : 2)}
                         </span>
                         <span>
                           {isActiveUp ? '+' : ''}
-                          {activeRow.changePct.toFixed(2)}%
+                          {displayActiveChangePct.toFixed(2)}%
                         </span>
                       </div>
                       <div className="mt-1.5">
@@ -505,9 +630,16 @@ export const RightSidebar: React.FC = () => {
                       {/* Quick TradingView Sell / Buy Buttons in Symbol Details */}
                       {(() => {
                         const lt = liveTicks[activePane.symbol];
+                        const hasBbo =
+                          !replayActive &&
+                          lt?.bid != null &&
+                          lt?.ask != null &&
+                          Number.isFinite(lt.bid) &&
+                          Number.isFinite(lt.ask) &&
+                          lt.ask >= lt.bid;
                         const hs = pipsToPrice(frictions[activePane.symbol].spreadPips / 2, activePane.symbol);
-                        const bPx = !replayActive && lt?.bid != null ? lt.bid : activeRow.price - hs;
-                        const aPx = !replayActive && lt?.ask != null ? lt.ask : activeRow.price + hs;
+                        const bPx = hasBbo ? lt!.bid! : activeRow.price - hs;
+                        const aPx = hasBbo ? lt!.ask! : activeRow.price + hs;
                         const qLots = quickOrderLotsBySymbol[activePane.symbol] ?? 0.1;
                         return (
                           <div className="grid grid-cols-2 gap-1.5 mt-2.5">
@@ -627,13 +759,18 @@ export const RightSidebar: React.FC = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const targetPx = Number(alertPriceInput) || activeRow.price || activeSpec.basePrice;
-              if (!Number.isFinite(targetPx) || targetPx <= 0) return;
+              const trimmed = alertPriceInput.trim();
+              const targetPx =
+                trimmed === '' ? (activeRow.price ?? activeSpec.basePrice) : Number(trimmed);
+              if (!Number.isFinite(targetPx) || targetPx <= 0) {
+                showToast('Enter a valid positive alert price', 'warning');
+                return;
+              }
               addAlert({
                 symbol: activePane.symbol,
                 price: targetPx,
                 condition: alertCond,
-                message: alertMsg,
+                message: alertMsg.trim(),
               });
               setAlertMsg('');
               setAlertPriceInput('');
@@ -642,7 +779,7 @@ export const RightSidebar: React.FC = () => {
           >
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-[#9598A1]">
-                Create alert on <strong className="text-[#DBDBDB]">{activeSpec.ticker}</strong>
+                Create alert on <strong className="text-[#DBDBDB]">{isBlindHidden ? 'HIDDEN' : activeSpec.ticker}</strong>
               </span>
               {activeRow.price != null && (
                 <button
@@ -731,6 +868,7 @@ export const RightSidebar: React.FC = () => {
             ) : (
               alerts.map((alrt) => {
                 const symSpec = INSTRUMENTS[alrt.symbol];
+                if (!symSpec) return null;
                 return (
                   <div
                     key={alrt.id}
@@ -738,7 +876,13 @@ export const RightSidebar: React.FC = () => {
                   >
                     <button
                       type="button"
-                      onClick={() => setPaneSymbol(activePane.id, alrt.symbol)}
+                      onClick={() => {
+                        if (isBlindHidden) {
+                          showToast('Blind Mode active — reveal session before switching symbols');
+                          return;
+                        }
+                        setPaneSymbol(activePane.id, alrt.symbol);
+                      }}
                       className="text-left min-w-0 flex-1"
                     >
                       <div className="flex items-center gap-1.5">
@@ -748,7 +892,7 @@ export const RightSidebar: React.FC = () => {
                           }`}
                         />
                         <span className="text-[12px] font-semibold text-[#F2F2F2]">
-                          {symSpec.ticker.replace('/', '')}
+                          {isBlindHidden ? 'HIDDEN' : symSpec.ticker.replace('/', '')}
                         </span>
                         <span className="text-[11px] tabular-nums text-[#F7A600] font-medium">
                           {formatPrice(alrt.price, alrt.symbol)}
@@ -758,6 +902,8 @@ export const RightSidebar: React.FC = () => {
                       <div className="text-[10px] text-[#787B86] mt-0.5">
                         {alrt.active
                           ? `Active · ${alrt.condition.replace('_', ' ')}`
+                          : isBlindHidden
+                          ? 'Triggered (time hidden)'
                           : `Triggered ${alrt.triggeredAt ? new Date(alrt.triggeredAt).toLocaleTimeString() : ''}`}
                       </div>
                     </button>
@@ -910,12 +1056,23 @@ export const RightSidebar: React.FC = () => {
                                     value={renameDraft}
                                     onChange={(e) => setRenameDraft(e.target.value)}
                                     onBlur={() => {
-                                      if (renameDraft.trim()) updateDrawing(drw.id, { name: renameDraft.trim() });
+                                      if (!renameHandledRef.current && renameDraft.trim()) {
+                                        updateDrawing(drw.id, { name: renameDraft.trim() });
+                                      }
+                                      renameHandledRef.current = false;
                                       setRenamingId(null);
                                     }}
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        renameHandledRef.current = true;
                                         if (renameDraft.trim()) updateDrawing(drw.id, { name: renameDraft.trim() });
+                                        setRenamingId(null);
+                                      } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        renameHandledRef.current = true;
                                         setRenamingId(null);
                                       }
                                     }}
@@ -958,6 +1115,7 @@ export const RightSidebar: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      renameHandledRef.current = false;
                                       setRenamingId(drw.id);
                                       setRenameDraft(drw.name);
                                     }}
@@ -1005,85 +1163,17 @@ export const RightSidebar: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: DATA WINDOW */}
+      {/* TAB 4: DATA WINDOW (isolated so crosshair mousemove doesn't re-render other tabs) */}
       {tab === 'data_window' && (
-        <div className="flex-1 flex flex-col min-h-0">
-          <div className="h-9 px-3 flex items-center justify-between border-b border-[#2E2E2E]/70 shrink-0">
-            <span className="text-[13px] font-semibold text-[#F2F2F2]">Data Window</span>
-            <span className="text-[11px] font-mono text-[#9598A1]">
-              {isBlindHidden ? 'HIDDEN' : activeSpec.ticker} · {activePane.timeframe}
-            </span>
-          </div>
-          <div className="flex-1 overflow-y-auto p-3 text-xs space-y-3">
-            <div>
-              <div className="text-[11px] font-semibold text-[#9598A1] mb-1.5">
-                Crosshair OHLCV Readout
-              </div>
-              {crosshair.candle ? (
-                <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
-                  {!isBlindHidden && (
-                    <div className="flex justify-between">
-                      <span className="text-[#9598A1]">Time</span>
-                      <span className="text-[#DBDBDB]">
-                        {formatTimestampInTz(crosshair.candle.time, timezone)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex justify-between">
-                    <span className="text-[#9598A1]">Open</span>
-                    <span className="text-[#DBDBDB]">
-                      {formatPrice(crosshair.candle.open, activePane.symbol, activePane.invertJpyUsd)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#9598A1]">High</span>
-                    <span className="text-[#089981]">
-                      {formatPrice(crosshair.candle.high, activePane.symbol, activePane.invertJpyUsd)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#9598A1]">Low</span>
-                    <span className="text-[#F23645]">
-                      {formatPrice(crosshair.candle.low, activePane.symbol, activePane.invertJpyUsd)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#9598A1]">Close</span>
-                    <span className="text-[#DBDBDB]">
-                      {formatPrice(crosshair.candle.close, activePane.symbol, activePane.invertJpyUsd)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#9598A1]">Volume</span>
-                    <span className="text-[#DBDBDB]">
-                      {crosshair.candle.volume.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-[11px] text-[#9598A1]">
-                  Hover over any candle on the chart to inspect exact OHLCV values.
-                </div>
-              )}
-            </div>
-
-            <div className="border-t border-[#2E2E2E] pt-2">
-              <div className="text-[11px] font-semibold text-[#9598A1] mb-1.5">Active Indicators</div>
-              <div className="space-y-1 text-[11px]">
-                {indicators
-                  .filter((i) => i.visible)
-                  .map((i) => (
-                    <div key={i.id} className="flex justify-between">
-                      <span className="text-[#9598A1]">{i.name}</span>
-                      <span className="font-mono text-[#DBDBDB]">
-                        {Object.values(i.params).join(', ')}
-                      </span>
-                    </div>
-                  ))}
-              </div>
-            </div>
-          </div>
-        </div>
+        <DataWindowTab
+          activeSymbol={activePane.symbol}
+          activeTicker={activeSpec.ticker}
+          timeframe={activePane.timeframe}
+          invertJpyUsd={activePane.invertJpyUsd}
+          isBlindHidden={isBlindHidden}
+          timezone={timezone}
+          indicators={indicators}
+        />
       )}
     </aside>
     </>

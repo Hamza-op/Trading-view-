@@ -59,7 +59,10 @@ export function computeExnessBracket(params: {
     return empty;
   }
 
-  const usdPerPip = Math.max(1e-9, pipValuePerLotUsd * Math.max(spec.minLot, lots));
+  const safeLots = Number.isFinite(lots) ? Math.max(spec.minLot, lots) : spec.minLot;
+  const safePipVal = Number.isFinite(pipValuePerLotUsd) && pipValuePerLotUsd > 0 ? pipValuePerLotUsd : 1e-9;
+  const safeBalance = Number.isFinite(balance) ? Math.max(0, balance) : 0;
+  const usdPerPip = Math.max(1e-9, safePipVal * safeLots);
   // Direction of price relative to entry: +1 = above entry, -1 = below entry
   const sign =
     kind === 'tp' ? (side === 'buy' ? 1 : -1) : side === 'buy' ? -1 : 1;
@@ -79,28 +82,28 @@ export function computeExnessBracket(params: {
         price,
         pips: Number(priceToPips(signedPriceDist, symbol).toFixed(1)),
         usd: Number((priceToPips(signedPriceDist, symbol) * usdPerPip).toFixed(2)),
-        pct: balance > 0 ? Number(((priceToPips(signedPriceDist, symbol) * usdPerPip) / balance * 100).toFixed(2)) : 0,
+        pct: safeBalance > 0 ? Number(((priceToPips(signedPriceDist, symbol) * usdPerPip) / safeBalance * 100).toFixed(2)) : 0,
         valid: false,
         error: `${label} must be ${expectedDir} entry (${entryPrice.toFixed(spec.decimals)})`,
       };
     }
     pips = Number(priceToPips(signedPriceDist, symbol).toFixed(1));
     usd = Number((pips * usdPerPip).toFixed(2));
-    pct = balance > 0 ? Number(((usd / balance) * 100).toFixed(2)) : 0;
+    pct = safeBalance > 0 ? Number(((usd / safeBalance) * 100).toFixed(2)) : 0;
   } else if (unit === 'pips') {
     pips = Number(value.toFixed(1));
     price = Number(Math.max(spec.tickSize, entryPrice + sign * pipsToPrice(pips, symbol)).toFixed(spec.decimals));
     usd = Number((pips * usdPerPip).toFixed(2));
-    pct = balance > 0 ? Number(((usd / balance) * 100).toFixed(2)) : 0;
+    pct = safeBalance > 0 ? Number(((usd / safeBalance) * 100).toFixed(2)) : 0;
   } else if (unit === 'usd') {
     usd = Number(value.toFixed(2));
     pips = Number((usd / usdPerPip).toFixed(1));
     price = Number(Math.max(spec.tickSize, entryPrice + sign * pipsToPrice(pips, symbol)).toFixed(spec.decimals));
-    pct = balance > 0 ? Number(((usd / balance) * 100).toFixed(2)) : 0;
+    pct = safeBalance > 0 ? Number(((usd / safeBalance) * 100).toFixed(2)) : 0;
   } else {
     // pct (% of balance)
     pct = Number(value.toFixed(2));
-    usd = Number((Math.max(0, balance) * (pct / 100)).toFixed(2));
+    usd = Number((safeBalance * (pct / 100)).toFixed(2));
     pips = Number((usd / usdPerPip).toFixed(1));
     price = Number(Math.max(spec.tickSize, entryPrice + sign * pipsToPrice(pips, symbol)).toFixed(spec.decimals));
   }
@@ -125,8 +128,8 @@ export function computeOrderMarginUsd(
   leverage: number
 ): number {
   const spec = INSTRUMENTS[symbol];
-  const safeLev = Math.max(1, leverage);
-  const safeLots = Math.max(0, lots);
+  const safeLev = Number.isFinite(leverage) ? Math.max(1, leverage) : 1;
+  const safeLots = Number.isFinite(lots) ? Math.max(0, lots) : 0;
   if (safeLots <= 0 || !Number.isFinite(entryPrice) || entryPrice <= 0) return 0;
   // For USD-base pairs (USDJPY, USDCAD, USDCHF), notional USD is lots * contractSize directly;
   // for GBP-quoted pairs/indices (EURGBP, UK100) approximate GBP->USD (~1.27);

@@ -19,7 +19,7 @@ import {
 } from './types';
 
 const DB_NAME = 'QuantReplayDB';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 
 export type StoreName =
   | 'datasets'
@@ -56,6 +56,7 @@ export interface SyncedMarketMeta {
 
 const MAX_IDB_HISTORY_CHUNKS = 600;
 const CANDLE_STRIDE = 6;
+const BYTES_PER_CANDLE = CANDLE_STRIDE * 8;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 let idbChunkWriteCounter = 0;
@@ -93,16 +94,44 @@ function openDB(): Promise<IDBDatabase> {
           db.createObjectStore(name);
         }
       }
-      // Purge pre-v5 history chunks (synthetic/Yahoo/v3 chunks) so real 1m chunks hydrate cleanly
-      if (oldVersion > 0 && oldVersion < 5 && req.transaction) {
-        try {
-          req.transaction.objectStore('history_chunks').clear();
-        } catch {
-          // Ignore if freshly created
+      if (req.transaction) {
+        const historyStore = req.transaction.objectStore('history_chunks');
+        if (!historyStore.indexNames.contains('by_lastAccess')) {
+          try {
+            historyStore.createIndex('by_lastAccess', 'lastAccess', { unique: false });
+          } catch {
+            // Ignore index creation failure in restricted environments
+          }
+        }
+        // Purge pre-v5 history chunks (synthetic/Yahoo/v3 chunks) so real 1m chunks hydrate cleanly
+        if (oldVersion > 0 && oldVersion < 5) {
+          try {
+            historyStore.clear();
+          } catch {
+            // Ignore if freshly created
+          }
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('IndexedDB upgrade blocked by another tab'));
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          // Ignore close error
+        }
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => {
       dbPromise = null;
       reject(req.error);
@@ -121,6 +150,7 @@ export async function dbSet<T>(storeName: StoreName, key: string, value: T): Pro
       tx.objectStore(storeName).put(value, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     // Graceful degradation if quota/private mode blocks IDB
@@ -136,6 +166,7 @@ export async function dbGet<T>(storeName: StoreName, key: string): Promise<T | n
       const req = tx.objectStore(storeName).get(key);
       req.onsuccess = () => resolve((req.result as T) ?? null);
       req.onerror = () => reject(req.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     return null;
@@ -151,6 +182,7 @@ export async function dbGetAll<T>(storeName: StoreName): Promise<T[]> {
       const req = tx.objectStore(storeName).getAll();
       req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as T[]) : []);
       req.onerror = () => reject(req.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     return [];
@@ -166,6 +198,7 @@ export async function dbDelete(storeName: StoreName, key: string): Promise<void>
       tx.objectStore(storeName).delete(key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     // Ignore
@@ -194,6 +227,10 @@ export function packCandles(candles: Candle[]): ArrayBuffer {
  * Fast zero-copy-view unpack from packed ArrayBuffer back to Candle[].
  */
 export function unpackCandles(buffer: ArrayBuffer): Candle[] {
+  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0) return [];
+  if (buffer.byteLength % BYTES_PER_CANDLE !== 0) {
+    if (buffer.byteLength % 8 !== 0) return [];
+  }
   const arr = new Float64Array(buffer);
   const count = Math.floor(arr.length / CANDLE_STRIDE);
   const out: Candle[] = new Array(count);
@@ -218,6 +255,37 @@ export async function pruneHistoryChunks(maxChunks = MAX_IDB_HISTORY_CHUNKS): Pr
     return await new Promise<number>((resolve, reject) => {
       const tx = db.transaction('history_chunks', 'readwrite');
       const store = tx.objectStore('history_chunks');
+
+      // Fast path: count + openKeyCursor on by_lastAccess avoids deserializing MBs of Float64Arrays
+      if (store.indexNames.contains('by_lastAccess')) {
+        const countReq = store.count();
+        countReq.onsuccess = () => {
+          const total = countReq.result;
+          const toDelete = total - maxChunks;
+          if (toDelete <= 0) {
+            resolve(0);
+            return;
+          }
+          let deleted = 0;
+          const idx = store.index('by_lastAccess');
+          const keyCursorReq = idx.openKeyCursor();
+          keyCursorReq.onsuccess = () => {
+            const cursor = keyCursorReq.result;
+            if (cursor && deleted < toDelete) {
+              store.delete(cursor.primaryKey);
+              deleted++;
+              cursor.continue();
+            }
+          };
+          keyCursorReq.onerror = () => reject(keyCursorReq.error);
+          tx.oncomplete = () => resolve(deleted);
+        };
+        countReq.onerror = () => reject(countReq.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        return;
+      }
+
       const entries: Array<{ key: IDBValidKey; lastAccess: number }> = [];
       const cursorReq = store.openCursor();
       cursorReq.onsuccess = () => {
@@ -244,6 +312,7 @@ export async function pruneHistoryChunks(maxChunks = MAX_IDB_HISTORY_CHUNKS): Pr
       };
       cursorReq.onerror = () => reject(cursorReq.error);
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     return 0;
@@ -276,6 +345,9 @@ export async function loadHistoryChunk(key: string): Promise<Candle[] | null> {
   if (!isIndexedDbAvailable()) return null;
   const record = await dbGet<HistoryChunkRecord>('history_chunks', key);
   if (!record || !(record.buffer instanceof ArrayBuffer)) return null;
+  if (record.buffer.byteLength === 0 || record.buffer.byteLength % BYTES_PER_CANDLE !== 0) {
+    return null;
+  }
   return unpackCandles(record.buffer);
 }
 
@@ -288,6 +360,7 @@ export async function clearHistoryChunks(): Promise<void> {
       tx.objectStore('history_chunks').clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     // Ignore

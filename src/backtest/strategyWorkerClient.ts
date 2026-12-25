@@ -20,11 +20,31 @@ export function runStrategyInWorker(
   return new Promise((resolve) => {
     const id = nextReqId++;
     let settled = false;
-    const worker = new Worker(new URL('./strategyWorker.ts', import.meta.url), {
-      type: 'module',
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./strategyWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+    } catch {
+      resolve(runAutomatedStrategy(options));
+      return;
+    }
+
+    const emptyResult = (): StrategyBacktestResult => ({
+      strategyId: options.strategy.id,
+      strategyName: options.strategy.name,
+      symbol: options.symbol,
+      timeframe: options.timeframe,
+      trades: [],
+      markers: [],
+      connectors: [],
+      runAt: Date.now(),
     });
 
     const cleanup = () => {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
       worker.terminate();
     };
 
@@ -33,27 +53,29 @@ export function runStrategyInWorker(
       settled = true;
       cleanup();
       resolve({
-        result: {
-          strategyId: options.strategy.id,
-          strategyName: options.strategy.name,
-          symbol: options.symbol,
-          timeframe: options.timeframe,
-          trades: [],
-          markers: [],
-          connectors: [],
-          runAt: Date.now(),
-        },
+        result: emptyResult(),
         error: `Strategy execution timed out after ${(timeoutMs / 1000).toFixed(0)}s (check for infinite loops).`,
       });
     }, timeoutMs);
 
     worker.onmessage = (event: MessageEvent<StrategyWorkerResponse>) => {
       const msg = event.data;
-      if (settled || msg.id !== id || msg.mode !== 'run') return;
+      if (settled || !msg || msg.id !== id || msg.mode !== 'run') return;
       settled = true;
       clearTimeout(timer);
       cleanup();
       resolve({ result: msg.result, error: msg.error });
+    };
+
+    worker.onmessageerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve({
+        result: emptyResult(),
+        error: 'Strategy worker failed to deserialize result.',
+      });
     };
 
     worker.onerror = (err) => {
@@ -62,22 +84,23 @@ export function runStrategyInWorker(
       clearTimeout(timer);
       cleanup();
       resolve({
-        result: {
-          strategyId: options.strategy.id,
-          strategyName: options.strategy.name,
-          symbol: options.symbol,
-          timeframe: options.timeframe,
-          trades: [],
-          markers: [],
-          connectors: [],
-          runAt: Date.now(),
-        },
+        result: emptyResult(),
         error: err.message || 'Strategy worker crashed.',
       });
     };
 
-    const req: StrategyWorkerRequest = { id, mode: 'run', options };
-    worker.postMessage(req);
+    try {
+      const req: StrategyWorkerRequest = { id, mode: 'run', options };
+      worker.postMessage(req);
+    } catch (err) {
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve({
+        result: emptyResult(),
+        error: err instanceof Error ? err.message : 'Failed to send strategy job to worker.',
+      });
+    }
   });
 }
 
@@ -92,11 +115,20 @@ export function optimizeStrategyInWorker(
   return new Promise((resolve) => {
     const id = nextReqId++;
     let settled = false;
-    const worker = new Worker(new URL('./strategyWorker.ts', import.meta.url), {
-      type: 'module',
-    });
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./strategyWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+    } catch {
+      resolve({ rows: optimizeStrategyParams(options) });
+      return;
+    }
 
     const cleanup = () => {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
       worker.terminate();
     };
 
@@ -112,11 +144,19 @@ export function optimizeStrategyInWorker(
 
     worker.onmessage = (event: MessageEvent<StrategyWorkerResponse>) => {
       const msg = event.data;
-      if (settled || msg.id !== id || msg.mode !== 'optimize') return;
+      if (settled || !msg || msg.id !== id || msg.mode !== 'optimize') return;
       settled = true;
       clearTimeout(timer);
       cleanup();
       resolve({ rows: msg.rows, error: msg.error });
+    };
+
+    worker.onmessageerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve({ rows: [], error: 'Optimization worker failed to deserialize result.' });
     };
 
     worker.onerror = (err) => {
@@ -127,7 +167,17 @@ export function optimizeStrategyInWorker(
       resolve({ rows: [], error: err.message || 'Optimization worker crashed.' });
     };
 
-    const req: StrategyWorkerRequest = { id, mode: 'optimize', options };
-    worker.postMessage(req);
+    try {
+      const req: StrategyWorkerRequest = { id, mode: 'optimize', options };
+      worker.postMessage(req);
+    } catch (err) {
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve({
+        rows: [],
+        error: err instanceof Error ? err.message : 'Failed to send optimization job to worker.',
+      });
+    }
   });
 }

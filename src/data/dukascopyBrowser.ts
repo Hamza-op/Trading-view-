@@ -246,11 +246,22 @@ function fetchDukascopyJsonpSide(
       const script = document.createElement('script');
       let settled = false;
 
-      const cleanup = () => {
-        try {
-          delete win[cbName];
-        } catch {
-          win[cbName] = undefined;
+      const cleanup = (timedOut = false) => {
+        if (timedOut) {
+          win[cbName] = () => {};
+          setTimeout(() => {
+            try {
+              delete win[cbName];
+            } catch {
+              win[cbName] = undefined;
+            }
+          }, 15_000);
+        } else {
+          try {
+            delete win[cbName];
+          } catch {
+            win[cbName] = undefined;
+          }
         }
         if (script.parentNode) {
           script.parentNode.removeChild(script);
@@ -261,23 +272,23 @@ function fetchDukascopyJsonpSide(
         clearTimeout(timer);
       };
 
-      const finish = (bars: Candle[]) => {
+      const finish = (bars: Candle[], timedOut = false) => {
         if (settled) return;
         settled = true;
-        cleanup();
+        cleanup(timedOut);
         releaseSlot();
         resolve(bars);
       };
 
-      const onAbort = () => finish([]);
+      const onAbort = () => finish([], true);
       if (signal) {
         signal.addEventListener('abort', onAbort, { once: true });
       }
 
-      const timer = setTimeout(() => finish([]), 10_000);
+      const timer = setTimeout(() => finish([], true), 10_000);
 
       win[cbName] = (payload: unknown) => {
-        finish(parseDukascopyRawRows(payload));
+        finish(parseDukascopyRawRows(payload), false);
       };
 
       script.async = true;
@@ -356,15 +367,18 @@ export async function fetchBrowserDukascopyMidCandles(
 
   const inflight = browserDukaInFlight.get(cacheKey);
   if (inflight) {
+    if (options?.signal?.aborted) return { bars: [], bid: null, ask: null };
     const res = await inflight;
+    if (options?.signal?.aborted) return { bars: [], bid: null, ask: null };
     return { bars: res.bars, bid: res.bid, ask: res.ask };
   }
 
   const work = (async (): Promise<CacheEntry> => {
     try {
+      // Do not bind a single caller's AbortSignal to a shared coalesced fetch.
       const [bidBars, askBars] = await Promise.all([
-        fetchDukascopyJsonpSide(cfg.instrument, 'B', tfInfo.interval, cursorMs, fetchLimit, options?.signal),
-        fetchDukascopyJsonpSide(cfg.instrument, 'A', tfInfo.interval, cursorMs, fetchLimit, options?.signal),
+        fetchDukascopyJsonpSide(cfg.instrument, 'B', tfInfo.interval, cursorMs, fetchLimit),
+        fetchDukascopyJsonpSide(cfg.instrument, 'A', tfInfo.interval, cursorMs, fetchLimit),
       ]);
 
       let mid = combineDukascopyBidAskToMid(bidBars, askBars, cfg.decimals);
@@ -397,5 +411,6 @@ export async function fetchBrowserDukascopyMidCandles(
 
   browserDukaInFlight.set(cacheKey, work);
   const res = await work;
+  if (options?.signal?.aborted) return { bars: [], bid: null, ask: null };
   return { bars: res.bars, bid: res.bid, ask: res.ask };
 }

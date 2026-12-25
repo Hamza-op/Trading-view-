@@ -1077,10 +1077,50 @@ function persistPrefs(state: TradingState) {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let drawingsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingDrawingsToSave: DrawingObject[] | null = null;
 let stepInFlight = false;
 let replayOpSeq = 0;
 let replayStepSeq = 0;
+let switchProfileOpSeq = 0;
 let suppressProfileAutoSync = false;
+
+function scheduleSaveDrawings(drawings: DrawingObject[], immediate = false): void {
+  pendingDrawingsToSave = drawings;
+  if (immediate) {
+    if (drawingsSaveTimer) {
+      clearTimeout(drawingsSaveTimer);
+      drawingsSaveTimer = null;
+    }
+    const toWrite = pendingDrawingsToSave;
+    pendingDrawingsToSave = null;
+    if (toWrite) void persistence.saveDrawings(toWrite);
+    return;
+  }
+  if (drawingsSaveTimer) clearTimeout(drawingsSaveTimer);
+  drawingsSaveTimer = setTimeout(() => {
+    drawingsSaveTimer = null;
+    const toWrite = pendingDrawingsToSave;
+    pendingDrawingsToSave = null;
+    if (toWrite) void persistence.saveDrawings(toWrite);
+  }, 180);
+}
+
+function flushPendingDrawingsSave(): void {
+  if (drawingsSaveTimer) {
+    clearTimeout(drawingsSaveTimer);
+    drawingsSaveTimer = null;
+  }
+  if (pendingDrawingsToSave) {
+    const toWrite = pendingDrawingsToSave;
+    pendingDrawingsToSave = null;
+    void persistence.saveDrawings(toWrite);
+  }
+}
+
+function getVisiblePaneCount(mode: LayoutMode): number {
+  return mode === '1' ? 1 : mode === '2h' || mode === '2v' ? 2 : mode === '3' ? 3 : 4;
+}
 
 function loadLegacyFavBarPos(): { x: number; y: number } {
   try {
@@ -1598,12 +1638,16 @@ export const useTradingStore = create<TradingState>((set, get) => ({
               ]
             : state.strategies;
 
-        const restoredSessionId =
-          (preferLocalBackup ? INITIAL_LOCAL_BACKUP?.activeSessionId : session?.sessionId) ||
-          session?.sessionId ||
-          state.activeSessionId;
+        const hasBootProfile = Boolean(INITIAL_BOOT_PROFILE && state.activeProfileUsername);
+        const restoredSessionId = hasBootProfile
+          ? state.activeSessionId
+          : (preferLocalBackup ? INITIAL_LOCAL_BACKUP?.activeSessionId : session?.sessionId) ||
+            session?.sessionId ||
+            state.activeSessionId;
 
-        const rawDrawings = preferLocalBackup
+        const rawDrawings = hasBootProfile
+          ? state.drawings
+          : preferLocalBackup
           ? (INITIAL_LOCAL_BACKUP?.drawings ?? drawings ?? state.drawings)
           : (drawings ?? state.drawings);
 
@@ -1614,56 +1658,72 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           drawings: rawDrawings.map((d) =>
             d.sessionId ? d : { ...d, sessionId: restoredSessionId }
           ),
-          drawingTemplates: mergedTemplates,
-          startingBalance: preferLocalBackup
+          drawingTemplates: hasBootProfile ? state.drawingTemplates : mergedTemplates,
+          startingBalance: hasBootProfile
+            ? state.startingBalance
+            : preferLocalBackup
             ? (INITIAL_LOCAL_BACKUP?.startingBalance ?? session?.startingBalance ?? state.startingBalance)
             : (session?.startingBalance ?? state.startingBalance),
-          balance: preferLocalBackup
+          balance: hasBootProfile
+            ? state.balance
+            : preferLocalBackup
             ? (INITIAL_LOCAL_BACKUP?.balance ?? session?.balance ?? state.balance)
             : (session?.balance ?? state.balance),
-          positions: preferLocalBackup
+          positions: hasBootProfile
+            ? state.positions
+            : preferLocalBackup
             ? (INITIAL_LOCAL_BACKUP?.positions ?? session?.positions ?? state.positions)
             : (session?.positions ?? state.positions),
-          pendingOrders: preferLocalBackup
+          pendingOrders: hasBootProfile
+            ? state.pendingOrders
+            : preferLocalBackup
             ? (INITIAL_LOCAL_BACKUP?.pendingOrders ?? session?.pendingOrders ?? state.pendingOrders)
             : (session?.pendingOrders ?? state.pendingOrders),
-          closedTrades: preferLocalBackup
+          closedTrades: hasBootProfile
+            ? state.closedTrades
+            : preferLocalBackup
             ? (INITIAL_LOCAL_BACKUP?.closedTrades ?? session?.closedTrades ?? state.closedTrades)
             : (session?.closedTrades ?? state.closedTrades),
-          savedRuns: runs && runs.length > 0 ? runs : state.savedRuns,
-          replayedWindows:
-            replayedWindows && replayedWindows.length > 0 ? replayedWindows : state.replayedWindows,
-          strategies: mergedStrategies,
-          chartSettings: prefs?.chartSettings && !preferLocalBackup
-            ? { ...state.chartSettings, ...normalizeChartSettings(prefs.chartSettings) }
-            : state.chartSettings,
+          savedRuns: hasBootProfile ? state.savedRuns : runs && runs.length > 0 ? runs : state.savedRuns,
+          replayedWindows: hasBootProfile
+            ? state.replayedWindows
+            : replayedWindows && replayedWindows.length > 0
+            ? replayedWindows
+            : state.replayedWindows,
+          strategies: hasBootProfile ? state.strategies : mergedStrategies,
+          chartSettings:
+            !hasBootProfile && prefs?.chartSettings && !preferLocalBackup
+              ? { ...state.chartSettings, ...normalizeChartSettings(prefs.chartSettings) }
+              : state.chartSettings,
           chartTemplates:
-            !preferLocalBackup && Array.isArray(prefs?.chartTemplates)
+            !hasBootProfile && !preferLocalBackup && Array.isArray(prefs?.chartTemplates)
               ? prefs.chartTemplates
               : state.chartTemplates,
           defaultChartTemplateId:
-            !preferLocalBackup && prefs?.defaultChartTemplateId !== undefined
+            !hasBootProfile && !preferLocalBackup && prefs?.defaultChartTemplateId !== undefined
               ? prefs.defaultChartTemplateId
               : state.defaultChartTemplateId,
           favoriteTimeframes:
-            !preferLocalBackup && prefs?.favoriteTimeframes
+            !hasBootProfile && !preferLocalBackup && prefs?.favoriteTimeframes
               ? prefs.favoriteTimeframes
               : state.favoriteTimeframes,
           favoriteChartTypes:
-            !preferLocalBackup && prefs?.favoriteChartTypes
+            !hasBootProfile && !preferLocalBackup && prefs?.favoriteChartTypes
               ? prefs.favoriteChartTypes
               : state.favoriteChartTypes,
           favoriteTools:
-            !preferLocalBackup && prefs?.favoriteTools ? prefs.favoriteTools : state.favoriteTools,
+            !hasBootProfile && !preferLocalBackup && prefs?.favoriteTools
+              ? prefs.favoriteTools
+              : state.favoriteTools,
           indicators:
-            !preferLocalBackup && prefs?.indicators
+            !hasBootProfile && !preferLocalBackup && prefs?.indicators
               ? filterValidIndicators(prefs.indicators)
               : state.indicators,
           checklistItems:
-            !preferLocalBackup && prefs?.checklistItems && prefs.checklistItems.length > 0
+            !hasBootProfile && !preferLocalBackup && prefs?.checklistItems && prefs.checklistItems.length > 0
               ? prefs.checklistItems
               : state.checklistItems,
-          ...(chosenWorkspace
+          ...(!hasBootProfile && chosenWorkspace
             ? {
                 demoModeEnabled: false,
                 layoutMode: chosenWorkspace.layoutMode,
@@ -2104,7 +2164,18 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     get().showToast(`Removed imported CSV dataset for ${symbol}`);
   },
 
-  setLayoutMode: (layoutMode) => set({ layoutMode }),
+  setLayoutMode: (layoutMode) =>
+    set((state) => {
+      const visibleCount = getVisiblePaneCount(layoutMode);
+      const visiblePanes = state.panes.slice(0, visibleCount);
+      const activeVisible = visiblePanes.some((p) => p.id === state.activePaneId);
+      const nextActiveId = activeVisible ? state.activePaneId : (visiblePanes[0]?.id ?? state.activePaneId);
+      return {
+        layoutMode,
+        activePaneId: nextActiveId,
+        ...(layoutMode === '1' ? { maximizedPaneId: null } : {}),
+      };
+    }),
   setActivePaneId: (activePaneId) => set({ activePaneId }),
 
   setPaneSymbol: (paneId, symbol) =>
@@ -2119,14 +2190,18 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         replayOpSeq++;
         const custom = state.customDatasets[symbol];
         const bounds = getDatasetTimeBounds(symbol, custom);
-        const clampedTs =
-          state.replayTimestamp != null
+        const hasValidBounds =
+          Number.isFinite(bounds.minTime) && Number.isFinite(bounds.maxTime) && bounds.maxTime > 0;
+        const clampedTs = hasValidBounds
+          ? state.replayTimestamp != null
             ? Math.max(bounds.minTime, Math.min(bounds.maxTime, state.replayTimestamp))
-            : bounds.maxTime;
+            : bounds.maxTime
+          : state.replayTimestamp;
         return {
           panes,
           selectedDrawingId: null,
           selectedDrawingIds: [],
+          editingDrawingSettingsId: null,
           viewingRunId: null,
           crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
           replayPlaying: false,
@@ -2139,6 +2214,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         panes,
         selectedDrawingId: null,
         selectedDrawingIds: [],
+        editingDrawingSettingsId: null,
         viewingRunId: null,
         crosshair: { time: null, price: null, candle: null, sourcePaneId: null },
       };
@@ -2260,7 +2336,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       };
     });
     persistPrefs(get());
-    void persistence.saveDrawings(get().drawings);
+    scheduleSaveDrawings(get().drawings, true);
     if (!options?.silent) {
       get().showToast(`Chart theme: ${preset.name} (${preset.mode === 'light' ? 'Light' : 'Dark'})`);
     }
@@ -2289,7 +2365,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       };
     });
     persistPrefs(get());
-    void persistence.saveDrawings(get().drawings);
+    scheduleSaveDrawings(get().drawings, true);
     if (!options?.silent) {
       const activeAccent = getActiveDrawingAccent(get().chartSettings);
       get().showToast(
@@ -2451,7 +2527,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set((state) => {
       const nextLock = !state.lockAllDrawings;
       const drawings = state.drawings.map((d) => ({ ...d, locked: nextLock }));
-      void persistence.saveDrawings(drawings);
+      scheduleSaveDrawings(drawings, true);
       return { lockAllDrawings: nextLock, drawings };
     }),
 
@@ -2478,7 +2554,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       };
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
       const drawings = [...state.drawings, stamped];
-      void persistence.saveDrawings(drawings);
+      scheduleSaveDrawings(drawings, true);
       return {
         drawings,
         undoStack,
@@ -2491,24 +2567,34 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   updateDrawing: (id, patch, recordHistory = false) =>
     set((state) => {
-      const undoStack = recordHistory
-        ? [...state.undoStack.slice(-39), state.drawings]
-        : state.undoStack;
+      let matched = false;
       let nextToolDefaults = state.toolDefaultStyles;
       let nextToolVisibility = state.toolDefaultVisibility;
       const drawings = state.drawings.map((d) => {
         if (d.id !== id) return d;
-        const updated = { ...d, ...patch };
-        if (patch.style) {
-          const clonedStyle: DrawingStyle = {
-            ...updated.style,
-            ...(updated.style.fibLevels
-              ? { fibLevels: updated.style.fibLevels.map((l) => ({ ...l })) }
-              : {}),
-          };
+        matched = true;
+        const clonedPatchStyle = patch.style
+          ? {
+              ...patch.style,
+              ...(patch.style.fibLevels
+                ? { fibLevels: patch.style.fibLevels.map((l) => ({ ...l })) }
+                : {}),
+            }
+          : undefined;
+        const updated: DrawingObject = {
+          ...d,
+          ...patch,
+          ...(clonedPatchStyle ? { style: clonedPatchStyle } : {}),
+        };
+        if (clonedPatchStyle) {
           nextToolDefaults = {
             ...nextToolDefaults,
-            [d.tool]: clonedStyle,
+            [d.tool]: {
+              ...clonedPatchStyle,
+              ...(clonedPatchStyle.fibLevels
+                ? { fibLevels: clonedPatchStyle.fibLevels.map((l) => ({ ...l })) }
+                : {}),
+            },
           };
         }
         if (patch.visibleTimeframes && patch.visibleTimeframes.length > 0) {
@@ -2519,7 +2605,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         }
         return updated;
       });
-      void persistence.saveDrawings(drawings);
+      if (!matched) return state;
+      const undoStack = recordHistory
+        ? [...state.undoStack.slice(-39), state.drawings]
+        : state.undoStack;
+      scheduleSaveDrawings(drawings, recordHistory);
       return {
         drawings,
         toolDefaultStyles: nextToolDefaults,
@@ -2533,25 +2623,35 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set((state) => {
       if (ids.length === 0) return state;
       const idSet = new Set(ids);
-      const undoStack = recordHistory
-        ? [...state.undoStack.slice(-39), state.drawings]
-        : state.undoStack;
+      let matched = false;
       let nextToolDefaults = state.toolDefaultStyles;
       let nextToolVisibility = state.toolDefaultVisibility;
       const drawings = state.drawings.map((d) => {
         if (!idSet.has(d.id)) return d;
+        matched = true;
         const patch = typeof updater === 'function' ? updater(d) : updater;
-        const updated = { ...d, ...patch };
-        if (patch.style) {
-          const clonedStyle: DrawingStyle = {
-            ...updated.style,
-            ...(updated.style.fibLevels
-              ? { fibLevels: updated.style.fibLevels.map((l) => ({ ...l })) }
-              : {}),
-          };
+        const clonedPatchStyle = patch.style
+          ? {
+              ...patch.style,
+              ...(patch.style.fibLevels
+                ? { fibLevels: patch.style.fibLevels.map((l) => ({ ...l })) }
+                : {}),
+            }
+          : undefined;
+        const updated: DrawingObject = {
+          ...d,
+          ...patch,
+          ...(clonedPatchStyle ? { style: clonedPatchStyle } : {}),
+        };
+        if (clonedPatchStyle) {
           nextToolDefaults = {
             ...nextToolDefaults,
-            [d.tool]: clonedStyle,
+            [d.tool]: {
+              ...clonedPatchStyle,
+              ...(clonedPatchStyle.fibLevels
+                ? { fibLevels: clonedPatchStyle.fibLevels.map((l) => ({ ...l })) }
+                : {}),
+            },
           };
         }
         if (patch.visibleTimeframes && patch.visibleTimeframes.length > 0) {
@@ -2562,7 +2662,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         }
         return updated;
       });
-      void persistence.saveDrawings(drawings);
+      if (!matched) return state;
+      const undoStack = recordHistory
+        ? [...state.undoStack.slice(-39), state.drawings]
+        : state.undoStack;
+      scheduleSaveDrawings(drawings, recordHistory);
       return {
         drawings,
         toolDefaultStyles: nextToolDefaults,
@@ -2580,10 +2684,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   deleteDrawing: (id) =>
     set((state) => {
+      if (!state.drawings.some((d) => d.id === id)) return state;
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
       const drawings = state.drawings.filter((d) => d.id !== id);
       const remainingSelected = state.selectedDrawingIds.filter((sid) => sid !== id);
-      void persistence.saveDrawings(drawings);
+      scheduleSaveDrawings(drawings, true);
       return {
         drawings,
         undoStack,
@@ -2609,7 +2714,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
       const drawings = state.drawings.filter((d) => !idSet.has(d.id));
       const remainingSelected = state.selectedDrawingIds.filter((sid) => !idSet.has(sid));
-      void persistence.saveDrawings(drawings);
+      scheduleSaveDrawings(drawings, true);
       return {
         drawings,
         undoStack,
@@ -2646,7 +2751,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         id: `drw_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         name: `${orig.name} (Copy)`,
         sessionId: state.activeSessionId,
-        points: orig.points.map((p) => ({ time: p.time, price: p.price + priceShift })),
+        points: orig.points.map((p) => ({
+          time: p.time,
+          price: Number((p.price + priceShift).toFixed(spec.decimals)),
+        })),
         style: {
           ...orig.style,
           fibLevels: orig.style.fibLevels?.map((lv) => ({ ...lv })),
@@ -2665,7 +2773,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const undoStack = [...state.undoStack.slice(-39), state.drawings];
     const drawings = [...state.drawings, ...clones];
     const cloneIds = clones.map((c) => c.id);
-    void persistence.saveDrawings(drawings);
+    scheduleSaveDrawings(drawings, true);
     set({
       drawings,
       undoStack,
@@ -2680,17 +2788,19 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   bringDrawingToFront: (id) =>
     set((state) => {
+      if (!state.drawings.some((d) => d.id === id)) return state;
       const maxZ = state.drawings.reduce((m, d) => Math.max(m, d.zIndex), 0);
       const drawings = state.drawings.map((d) => (d.id === id ? { ...d, zIndex: maxZ + 1 } : d));
-      void persistence.saveDrawings(drawings);
+      scheduleSaveDrawings(drawings, true);
       return { drawings };
     }),
 
   sendDrawingToBack: (id) =>
     set((state) => {
+      if (!state.drawings.some((d) => d.id === id)) return state;
       const minZ = state.drawings.reduce((m, d) => Math.min(m, d.zIndex), 0);
       const drawings = state.drawings.map((d) => (d.id === id ? { ...d, zIndex: minZ - 1 } : d));
-      void persistence.saveDrawings(drawings);
+      scheduleSaveDrawings(drawings, true);
       return { drawings };
     }),
 
@@ -2701,10 +2811,20 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       if (idx < 0) return state;
       const swapIdx = direction === 'up' ? idx + 1 : idx - 1;
       if (swapIdx < 0 || swapIdx >= sorted.length) return state;
-      const tempZ = sorted[idx].zIndex;
-      sorted[idx] = { ...sorted[idx], zIndex: sorted[swapIdx].zIndex };
-      sorted[swapIdx] = { ...sorted[swapIdx], zIndex: tempZ };
-      void persistence.saveDrawings(sorted);
+      // Swap positions and normalize zIndex when adjacent drawings share the same zIndex
+      if (sorted[idx].zIndex === sorted[swapIdx].zIndex) {
+        const tmp = sorted[idx];
+        sorted[idx] = sorted[swapIdx];
+        sorted[swapIdx] = tmp;
+        for (let i = 0; i < sorted.length; i++) {
+          sorted[i] = { ...sorted[i], zIndex: i };
+        }
+      } else {
+        const tempZ = sorted[idx].zIndex;
+        sorted[idx] = { ...sorted[idx], zIndex: sorted[swapIdx].zIndex };
+        sorted[swapIdx] = { ...sorted[swapIdx], zIndex: tempZ };
+      }
+      scheduleSaveDrawings(sorted, true);
       return { drawings: sorted };
     }),
 
@@ -2736,14 +2856,22 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   removeAllDrawings: (symbolOnly) =>
     set((state) => {
-      const undoStack = [...state.undoStack.slice(-39), state.drawings];
       const drawings = symbolOnly
         ? state.drawings.filter(
-            (d) => !(d.symbol === symbolOnly && d.sessionId === state.activeSessionId)
+            (d) => !(d.symbol === symbolOnly && (!d.sessionId || d.sessionId === state.activeSessionId))
           )
-        : state.drawings.filter((d) => d.sessionId !== state.activeSessionId);
-      void persistence.saveDrawings(drawings);
-      return { drawings, undoStack, redoStack: [], selectedDrawingId: null, selectedDrawingIds: [] };
+        : state.drawings.filter((d) => d.sessionId && d.sessionId !== state.activeSessionId);
+      if (drawings.length === state.drawings.length) return state;
+      const undoStack = [...state.undoStack.slice(-39), state.drawings];
+      scheduleSaveDrawings(drawings, true);
+      return {
+        drawings,
+        undoStack,
+        redoStack: [],
+        selectedDrawingId: null,
+        selectedDrawingIds: [],
+        editingDrawingSettingsId: null,
+      };
     }),
 
   undo: () =>
@@ -2752,8 +2880,19 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const prev = state.undoStack[state.undoStack.length - 1];
       const undoStack = state.undoStack.slice(0, -1);
       const redoStack = [...state.redoStack.slice(-39), state.drawings];
-      void persistence.saveDrawings(prev);
-      return { drawings: prev, undoStack, redoStack, selectedDrawingId: null, selectedDrawingIds: [] };
+      const keepEditId =
+        state.editingDrawingSettingsId && prev.some((d) => d.id === state.editingDrawingSettingsId)
+          ? state.editingDrawingSettingsId
+          : null;
+      scheduleSaveDrawings(prev, true);
+      return {
+        drawings: prev,
+        undoStack,
+        redoStack,
+        selectedDrawingId: null,
+        selectedDrawingIds: [],
+        editingDrawingSettingsId: keepEditId,
+      };
     }),
 
   redo: () =>
@@ -2762,8 +2901,19 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const next = state.redoStack[state.redoStack.length - 1];
       const redoStack = state.redoStack.slice(0, -1);
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
-      void persistence.saveDrawings(next);
-      return { drawings: next, undoStack, redoStack, selectedDrawingId: null, selectedDrawingIds: [] };
+      const keepEditId =
+        state.editingDrawingSettingsId && next.some((d) => d.id === state.editingDrawingSettingsId)
+          ? state.editingDrawingSettingsId
+          : null;
+      scheduleSaveDrawings(next, true);
+      return {
+        drawings: next,
+        undoStack,
+        redoStack,
+        selectedDrawingId: null,
+        selectedDrawingIds: [],
+        editingDrawingSettingsId: keepEditId,
+      };
     }),
 
   saveDrawingTemplate: (name, style, tool) =>
@@ -3120,7 +3270,12 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             get().showToast('Reached end of synced historical data');
             return;
           }
+        } else if (activeExecBars.length === 0 && nextTs >= maxTime) {
+          set({ replayPlaying: false });
+          get().showToast('Reached end of synced historical data');
+          return;
         }
+        prefetchExecDaysAhead(activePane.symbol, nextTs, 2);
       } else {
         activeExecBars = getImportedReplayExecutionBars(prevTs, nextTs, custom);
         if (activeExecBars.length === 0 && custom && custom.length > 0 && nextTs < maxTime) {
@@ -3150,31 +3305,38 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         return;
       }
 
-      const activeSymbols = new Set<SymbolId>([
-        ...fresh.positions.map((p) => p.symbol),
-        ...fresh.pendingOrders.map((o) => o.symbol),
-      ]);
+      const activeSymbols = Array.from(
+        new Set<SymbolId>([
+          ...fresh.positions.map((p) => p.symbol),
+          ...fresh.pendingOrders.map((o) => o.symbol),
+        ])
+      );
 
       let pendingOrders = fresh.pendingOrders;
       let positions = fresh.positions;
       let closedTrades = fresh.closedTrades;
       let orderHistory = fresh.orderHistory;
       let balance = fresh.balance;
+      let anySlModified = false;
       const allNewlyClosed: ClosedTrade[] = [];
       const protection = getProtectionRulesFromPrefs(fresh.orderPanelPrefs);
 
-      for (const sym of activeSymbols) {
-        const symProv = fresh.getProvenance(sym);
-        let execBars: Candle[];
-        if (sym === activePane.symbol && activeExecBars.length > 0) {
-          execBars = activeExecBars;
-        } else if (symProv === 'real') {
-          execBars = await fetchExecBarsBuffered(sym, prevTs, nextTs);
-          if (myOp !== replayOpSeq) return;
-        } else {
-          execBars = getImportedReplayExecutionBars(prevTs, nextTs, fresh.customDatasets[sym]);
-        }
+      // Fetch execution bars for all symbols with open orders/positions in parallel
+      const execBarsBySym = await Promise.all(
+        activeSymbols.map(async (sym) => {
+          const symProv = fresh.getProvenance(sym);
+          if (sym === activePane.symbol && activeExecBars.length > 0) {
+            return { sym, execBars: activeExecBars };
+          }
+          if (symProv === 'real') {
+            return { sym, execBars: await fetchExecBarsBuffered(sym, prevTs, nextTs) };
+          }
+          return { sym, execBars: getImportedReplayExecutionBars(prevTs, nextTs, fresh.customDatasets[sym]) };
+        })
+      );
+      if (myOp !== replayOpSeq) return;
 
+      for (const { sym, execBars } of execBarsBySym) {
         const friction = fresh.frictions[sym];
         for (let i = 0; i < execBars.length; i++) {
           const res = processBarForBroker({
@@ -3187,6 +3349,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           });
           pendingOrders = res.pendingOrders;
           positions = res.positions;
+          if (res.slModifications.length > 0) anySlModified = true;
           const evs = brokerEventsFromResult(res);
           if (evs.length > 0) {
             orderHistory = [...evs, ...orderHistory].slice(0, MAX_ORDER_HISTORY);
@@ -3259,8 +3422,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         get().showToast(`${reasonTag}: ${sign}$${first.pnlUsd.toFixed(2)} (${sign}${first.rMultiple}R)`);
         persistBrokerState(get());
       } else if (
+        anySlModified ||
         closedTrades.length !== latest.closedTrades.length ||
-        positions.length !== latest.positions.length
+        positions.length !== latest.positions.length ||
+        pendingOrders.length !== latest.pendingOrders.length
       ) {
         persistBrokerState(get());
       } else if (jumpedGap) {
@@ -3708,6 +3873,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       closedTrades: [],
       selectedDrawingId: null,
       selectedDrawingIds: [],
+      editingDrawingSettingsId: null,
     }));
     persistBrokerState(get());
     state.showToast(
@@ -3738,6 +3904,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   setViewingRun: (viewingRunId) => set({ viewingRunId }),
 
   jumpToTrade: async (trade, runId = null) => {
+    replayOpSeq++;
     const state = get();
     const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
     set((s) => ({
@@ -3752,6 +3919,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayActive: true,
       replayPlaying: false,
       replayPickingBar: false,
+      replayStepEvent: null,
       replayTimestamp: trade.exitTime,
       replayJumpSeq: s.replayJumpSeq + 1,
     }));
@@ -3762,6 +3930,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   // --- PAPER BROKER & CHECKLIST ---
   setStartingBalance: (startingBalance) => {
+    if (!Number.isFinite(startingBalance)) return;
     const clean = Math.max(100, startingBalance);
     set((state) => ({
       startingBalance: clean,
@@ -3771,12 +3940,35 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   updateFriction: (symbol, patch) =>
-    set((state) => ({
-      frictions: {
-        ...state.frictions,
-        [symbol]: { ...state.frictions[symbol], ...patch },
-      },
-    })),
+    set((state) => {
+      const cur = state.frictions[symbol];
+      const nextSpread =
+        patch.spreadPips !== undefined && Number.isFinite(patch.spreadPips) && patch.spreadPips >= 0
+          ? patch.spreadPips
+          : cur.spreadPips;
+      const nextComm =
+        patch.commissionPerLot !== undefined &&
+        Number.isFinite(patch.commissionPerLot) &&
+        patch.commissionPerLot >= 0
+          ? patch.commissionPerLot
+          : cur.commissionPerLot;
+      const nextSlip =
+        patch.slippagePips !== undefined &&
+        Number.isFinite(patch.slippagePips) &&
+        patch.slippagePips >= 0
+          ? patch.slippagePips
+          : cur.slippagePips;
+      return {
+        frictions: {
+          ...state.frictions,
+          [symbol]: {
+            spreadPips: nextSpread,
+            commissionPerLot: nextComm,
+            slippagePips: nextSlip,
+          },
+        },
+      };
+    }),
 
   setChecklistItems: (checklistItems) => {
     set({ checklistItems });
@@ -3798,23 +3990,31 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   placeOrder: (params) => {
     const state = get();
     const latest = getLatestPriceForSymbol(state, params.symbol);
-    const entryPrice = params.type === 'market' ? latest.price : (params.entryPrice ?? latest.price);
+    const entryPrice =
+      params.type === 'market'
+        ? latest.price
+        : params.entryPrice != null && Number.isFinite(params.entryPrice) && params.entryPrice > 0
+        ? params.entryPrice
+        : latest.price;
+    const stopLoss = params.stopLoss != null && Number.isFinite(params.stopLoss) && params.stopLoss > 0 ? params.stopLoss : null;
+    const takeProfit = params.takeProfit != null && Number.isFinite(params.takeProfit) && params.takeProfit > 0 ? params.takeProfit : null;
 
-    let lots = params.lots;
-    if (!lots || lots <= 0) {
-      if (params.stopLoss != null && params.riskValue != null) {
+    let lots = params.lots != null && Number.isFinite(params.lots) && params.lots > 0 ? params.lots : undefined;
+    if (!lots) {
+      if (stopLoss != null && params.riskValue != null && Number.isFinite(params.riskValue)) {
         lots = calculatePositionSize({
           symbol: params.symbol,
           accountBalance: Math.max(100, state.balance),
           riskMode: params.riskMode || 'percent',
           riskValue: params.riskValue,
           entryPrice,
-          stopLossPrice: params.stopLoss,
+          stopLossPrice: stopLoss,
         }).lots;
       } else {
         lots = INSTRUMENTS[params.symbol].minLot * 10;
       }
     }
+    lots = Math.min(1000, Math.max(INSTRUMENTS[params.symbol].minLot, lots));
 
     const tickedLabels =
       params.checklist ??
@@ -3829,8 +4029,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         midPrice: latest.price,
         time: latest.time,
         lots,
-        stopLoss: params.stopLoss,
-        takeProfit: params.takeProfit,
+        stopLoss,
+        takeProfit,
         timeframe: params.timeframe,
         friction: state.frictions[params.symbol],
         tag: params.tag,
@@ -3874,8 +4074,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         side: params.side,
         type: params.type,
         entryPrice,
-        stopLoss: params.stopLoss,
-        takeProfit: params.takeProfit,
+        stopLoss,
+        takeProfit,
         lots,
         time: latest.time,
         timeframe: params.timeframe,
@@ -4054,12 +4254,78 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   flattenAllPositions: () => {
     const state = get();
-    const ids = state.positions.map((p) => p.id);
-    for (const id of ids) {
-      get().closePosition(id, 1);
+    if (state.positions.length === 0 && state.pendingOrders.length === 0) return;
+
+    const closedBatch: ClosedTrade[] = [];
+    const newEvents: OrderHistoryEvent[] = [];
+    let deltaUsd = 0;
+
+    for (const pos of state.positions) {
+      const latest = getLatestPriceForSymbol(state, pos.symbol);
+      const { closedTrade } = closePositionPartialOrFull({
+        position: pos,
+        exitMidPrice: latest.price,
+        exitTime: latest.time,
+        fraction: 1,
+        reason: 'manual',
+        friction: state.frictions[pos.symbol],
+      });
+      if (pos.hasEntryScreenshot) {
+        void persistence.loadScreenshotBlob(pos.id, 'entry').then((blob) => {
+          if (blob) void persistence.saveScreenshotBlob(closedTrade.id, 'entry', blob);
+        });
+      }
+      closedBatch.push(closedTrade);
+      deltaUsd += closedTrade.pnlUsd;
+      newEvents.push(
+        makeOrderHistoryEvent({
+          timestamp: closedTrade.exitTime,
+          kind: 'position_closed',
+          symbol: closedTrade.symbol,
+          side: closedTrade.side,
+          orderType: 'market',
+          lots: closedTrade.lots,
+          price: closedTrade.exitPrice,
+          entryPrice: closedTrade.entryPrice,
+          stopLoss: pos.stopLoss,
+          takeProfit: pos.takeProfit,
+          pnlUsd: closedTrade.pnlUsd,
+          pnlPips: closedTrade.pnlPips,
+          rMultiple: closedTrade.rMultiple,
+          source: 'Flatten All',
+        })
+      );
     }
-    set({ pendingOrders: [] });
+
+    for (const ord of state.pendingOrders) {
+      const latest = getLatestPriceForSymbol(state, ord.symbol);
+      newEvents.push(
+        makeOrderHistoryEvent({
+          timestamp: latest.time,
+          kind: 'order_cancelled',
+          symbol: ord.symbol,
+          side: ord.side,
+          orderType: ord.type,
+          lots: ord.lots,
+          price: ord.entryPrice,
+          entryPrice: ord.entryPrice,
+          stopLoss: ord.stopLoss,
+          takeProfit: ord.takeProfit,
+          source: 'Flatten All',
+          note: `${ord.side.toUpperCase()} ${ord.type.toUpperCase()} cancelled`,
+        })
+      );
+    }
+
+    set((s) => ({
+      positions: [],
+      pendingOrders: [],
+      closedTrades: closedBatch.length > 0 ? [...closedBatch.reverse(), ...s.closedTrades] : s.closedTrades,
+      orderHistory: newEvents.length > 0 ? [...newEvents.reverse(), ...s.orderHistory].slice(0, MAX_ORDER_HISTORY) : s.orderHistory,
+      balance: Number((s.balance + deltaUsd).toFixed(2)),
+    }));
     persistBrokerState(get());
+    if (newEvents.length > 0) saveOrderHistoryToStorage(get().orderHistory);
     state.showToast('All positions flattened & pending orders canceled');
   },
 
@@ -4102,6 +4368,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   setQuickOrderLots: (symbol, lots) => {
+    if (!Number.isFinite(lots)) return;
     const spec = INSTRUMENTS[symbol];
     const clean = Math.max(spec.minLot, Math.min(1000, Number(lots.toFixed(2))));
     set((state) => ({
@@ -4183,8 +4450,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       return false;
     }
 
+    const mySwitchOp = ++switchProfileOpSeq;
+    replayOpSeq++;
     const prevState = get();
     // Flush previous profile before switching so zero edits are lost
+    flushPendingDrawingsSave();
     if (prevState.activeProfileUsername && prevState.activeProfileUsername !== norm) {
       const prevSnap = buildUserProfileSnapshot(prevState, prevState.activeProfileUsername);
       saveProfileLocally(prevSnap);
@@ -4194,6 +4464,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set({ profileSyncStatus: 'saving', profileSyncError: null });
     const ghCfg = get().githubSyncConfig;
     const loaded = await loadFreshestProfile(norm, ghCfg);
+    if (mySwitchOp !== switchProfileOpSeq) return false;
 
     if (loaded.profile) {
       suppressProfileAutoSync = true;
@@ -4516,6 +4787,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   addAlert: ({ symbol, price, condition = 'crossing', message = '' }) => {
+    if (!Number.isFinite(price) || price <= 0) return;
     const spec = INSTRUMENTS[symbol];
     const rounded = Number(price.toFixed(spec.decimals));
     const alert: PriceAlert = {
@@ -4534,6 +4806,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   updateAlert: (id, patch) => {
+    if (patch.price !== undefined && (!Number.isFinite(patch.price) || patch.price <= 0)) return;
     set((state) => ({
       alerts: state.alerts.map((a) =>
         a.id === id
@@ -4625,7 +4898,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   dismissToast: () => {
-    if (toastTimer) clearTimeout(toastTimer);
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
     set({ toastMessage: null });
   },
   togglePaneInvertScale: (paneId) => {
@@ -4740,7 +5016,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const undoStack = [...state.undoStack.slice(-39), state.drawings];
     const drawings = [...state.drawings, ...pasted];
     const pastedIds = pasted.map((d) => d.id);
-    void persistence.saveDrawings(drawings);
+    scheduleSaveDrawings(drawings, true);
     set({
       drawings,
       undoStack,
@@ -4809,7 +5085,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     });
     if (!moved) return;
     const undoStack = [...state.undoStack.slice(-39), state.drawings];
-    void persistence.saveDrawings(drawings);
+    scheduleSaveDrawings(drawings, true);
     set({ drawings, undoStack, redoStack: [] });
   },
 
@@ -4826,7 +5102,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const anyUnlocked = state.drawings.some((d) => idSet.has(d.id) && !d.locked);
       const nextLocked = anyUnlocked;
       const drawings = state.drawings.map((d) => (idSet.has(d.id) ? { ...d, locked: nextLocked } : d));
-      void persistence.saveDrawings(drawings);
+      scheduleSaveDrawings(drawings, true);
       set({ drawings });
       state.showToast(nextLocked ? `Locked ${selIds.length} drawing(s)` : `Unlocked ${selIds.length} drawing(s)`);
       return;
@@ -4838,16 +5114,40 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const drawings = state.drawings.map((d) =>
       d.symbol === activePane.symbol ? { ...d, locked: nextLocked } : d
     );
-    void persistence.saveDrawings(drawings);
+    scheduleSaveDrawings(drawings, true);
     set({ drawings });
     state.showToast(nextLocked ? 'All drawings locked' : 'All drawings unlocked');
   },
 
   saveWorkspaceNow: () => {
     const state = get();
+    flushPendingDrawingsSave();
     const snap = extractWorkspaceSnapshot(state);
     saveLocalWorkspaceSnapshot(snap);
     void persistence.saveWorkspace(snap);
+    const cleaned = stripInlineScreenshotsForPersistence(state.positions, state.closedTrades);
+    saveLocalCoreBackup({
+      activeSessionId: state.activeSessionId,
+      drawings: state.drawings,
+      drawingTemplates: state.drawingTemplates,
+      toolDefaultStyles: state.toolDefaultStyles,
+      toolDefaultVisibility: state.toolDefaultVisibility,
+      startingBalance: state.startingBalance,
+      balance: state.balance,
+      positions: cleaned.positions,
+      pendingOrders: state.pendingOrders,
+      closedTrades: cleaned.closedTrades,
+      savedRuns: state.savedRuns,
+      replayedWindows: state.replayedWindows,
+      chartSettings: state.chartSettings,
+      chartTemplates: state.chartTemplates,
+      defaultChartTemplateId: state.defaultChartTemplateId,
+      favoriteTimeframes: state.favoriteTimeframes,
+      favoriteChartTypes: state.favoriteChartTypes,
+      favoriteTools: state.favoriteTools,
+      indicators: state.indicators,
+      checklistItems: state.checklistItems,
+    });
     if (state.activeProfileUsername) {
       void state.syncActiveProfileNow({ force: true });
     } else {
@@ -4870,8 +5170,37 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 // stays saved inside the browser across refreshes and restarts until site data is cleared.
 if (typeof window !== 'undefined') {
   let workspaceIdbTimer: ReturnType<typeof setTimeout> | null = null;
+  let workspaceLocalTimer: ReturnType<typeof setTimeout> | null = null;
+  let coreLocalTimer: ReturnType<typeof setTimeout> | null = null;
+  let profileLocalTimer: ReturnType<typeof setTimeout> | null = null;
+  let profileRemoteTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearDeferredTimers = () => {
+    if (workspaceLocalTimer) {
+      clearTimeout(workspaceLocalTimer);
+      workspaceLocalTimer = null;
+    }
+    if (workspaceIdbTimer) {
+      clearTimeout(workspaceIdbTimer);
+      workspaceIdbTimer = null;
+    }
+    if (coreLocalTimer) {
+      clearTimeout(coreLocalTimer);
+      coreLocalTimer = null;
+    }
+    if (profileLocalTimer) {
+      clearTimeout(profileLocalTimer);
+      profileLocalTimer = null;
+    }
+    if (profileRemoteTimer) {
+      clearTimeout(profileRemoteTimer);
+      profileRemoteTimer = null;
+    }
+  };
 
   const flushAllToBrowserStorage = (state: TradingState) => {
+    clearDeferredTimers();
+    flushPendingDrawingsSave();
     const snap = extractWorkspaceSnapshot(state);
     saveLocalWorkspaceSnapshot(snap);
     void persistence.saveWorkspace(snap);
@@ -4906,29 +5235,37 @@ if (typeof window !== 'undefined') {
     }
   };
 
-  let workspaceLocalTimer: ReturnType<typeof setTimeout> | null = null;
-  let coreLocalTimer: ReturnType<typeof setTimeout> | null = null;
-  let profileLocalTimer: ReturnType<typeof setTimeout> | null = null;
-  let profileRemoteTimer: ReturnType<typeof setTimeout> | null = null;
-
   useTradingStore.subscribe((state, prev) => {
     if (!state.hydrated) return;
 
+    const justPausedReplay = prev.replayPlaying && !state.replayPlaying;
+    if (justPausedReplay) {
+      flushAllToBrowserStorage(state);
+      return;
+    }
+
     const workspaceChanged = hasWorkspaceChanged(prev, state);
     if (workspaceChanged) {
-      if (workspaceLocalTimer) clearTimeout(workspaceLocalTimer);
-      workspaceLocalTimer = setTimeout(() => {
-        workspaceLocalTimer = null;
-        const latest = useTradingStore.getState();
-        const snap = extractWorkspaceSnapshot(latest);
-        saveLocalWorkspaceSnapshot(snap);
-      }, 180);
-      if (workspaceIdbTimer) clearTimeout(workspaceIdbTimer);
-      workspaceIdbTimer = setTimeout(() => {
-        workspaceIdbTimer = null;
-        const latest = useTradingStore.getState();
-        void persistence.saveWorkspace(extractWorkspaceSnapshot(latest));
-      }, 250);
+      // During active replay playback, throttle lightweight cursor saves heavily so
+      // high-speed rewind never stalls the main thread with JSON.stringify on every tick.
+      const localDelay = state.replayPlaying ? 1500 : 180;
+      const idbDelay = state.replayPlaying ? 2000 : 250;
+      if (!state.replayPlaying || workspaceLocalTimer == null) {
+        if (workspaceLocalTimer) clearTimeout(workspaceLocalTimer);
+        workspaceLocalTimer = setTimeout(() => {
+          workspaceLocalTimer = null;
+          const latest = useTradingStore.getState();
+          saveLocalWorkspaceSnapshot(extractWorkspaceSnapshot(latest));
+        }, localDelay);
+      }
+      if (!state.replayPlaying || workspaceIdbTimer == null) {
+        if (workspaceIdbTimer) clearTimeout(workspaceIdbTimer);
+        workspaceIdbTimer = setTimeout(() => {
+          workspaceIdbTimer = null;
+          const latest = useTradingStore.getState();
+          void persistence.saveWorkspace(extractWorkspaceSnapshot(latest));
+        }, idbDelay);
+      }
     }
 
     const coreChanged =
@@ -4962,6 +5299,7 @@ if (typeof window !== 'undefined') {
       prev.strategies !== state.strategies;
 
     if (coreChanged) {
+      const delay = state.replayPlaying ? 1200 : 180;
       if (coreLocalTimer) clearTimeout(coreLocalTimer);
       coreLocalTimer = setTimeout(() => {
         coreLocalTimer = null;
@@ -4989,15 +5327,14 @@ if (typeof window !== 'undefined') {
           indicators: latest.indicators,
           checklistItems: latest.checklistItems,
         });
-      }, 180);
+      }, delay);
     }
 
-    // Automatic per-username profile persistence (instant local + debounced GitHub/Server push)
-    if (
-      state.activeProfileUsername &&
-      !suppressProfileAutoSync &&
-      (workspaceChanged || coreChanged || extraProfileChanged)
-    ) {
+    // Automatic per-username profile persistence (deferred during active playback so rewind stays 60fps;
+    // flushes immediately when playback pauses or page hides).
+    const profileDirty =
+      coreChanged || extraProfileChanged || (!state.replayPlaying && workspaceChanged);
+    if (state.activeProfileUsername && !suppressProfileAutoSync && profileDirty) {
       if (profileLocalTimer) clearTimeout(profileLocalTimer);
       profileLocalTimer = setTimeout(() => {
         profileLocalTimer = null;
@@ -5005,28 +5342,32 @@ if (typeof window !== 'undefined') {
         if (!latest.activeProfileUsername) return;
         const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
         saveProfileLocally(profile);
-        useTradingStore.setState({ profileLastSavedAt: profile.updatedAt });
-      }, 220);
-
-      if (profileRemoteTimer) clearTimeout(profileRemoteTimer);
-      profileRemoteTimer = setTimeout(() => {
-        profileRemoteTimer = null;
-        const latest = useTradingStore.getState();
-        if (!latest.activeProfileUsername) return;
-        const cfg = latest.githubSyncConfig;
-        const hasGhWrite = Boolean(cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && cfg.autoSync);
-        if (hasGhWrite) {
-          useTradingStore.setState({ profileSyncStatus: 'saving', profileSyncError: null });
+        if (!latest.replayPlaying) {
+          useTradingStore.setState({ profileLastSavedAt: profile.updatedAt });
         }
-        const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
-        void syncProfileRemotely(profile, { ghConfig: cfg, force: false }).then((res) => {
-          useTradingStore.setState({
-            profileSyncStatus: res.status,
-            profileSyncError: res.message ?? null,
-            profileLastSavedAt: profile.updatedAt,
+      }, state.replayPlaying ? 1500 : 220);
+
+      if (!state.replayPlaying) {
+        if (profileRemoteTimer) clearTimeout(profileRemoteTimer);
+        profileRemoteTimer = setTimeout(() => {
+          profileRemoteTimer = null;
+          const latest = useTradingStore.getState();
+          if (!latest.activeProfileUsername || latest.replayPlaying) return;
+          const cfg = latest.githubSyncConfig;
+          const hasGhWrite = Boolean(cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && cfg.autoSync);
+          if (hasGhWrite) {
+            useTradingStore.setState({ profileSyncStatus: 'saving', profileSyncError: null });
+          }
+          const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
+          void syncProfileRemotely(profile, { ghConfig: cfg, force: false }).then((res) => {
+            useTradingStore.setState({
+              profileSyncStatus: res.status,
+              profileSyncError: res.message ?? null,
+              profileLastSavedAt: profile.updatedAt,
+            });
           });
-        });
-      }, 3500);
+        }, 3500);
+      }
     }
   });
 

@@ -2,13 +2,19 @@ import { DrawingObject } from '../../data/types';
 import { CanvasMapper, ScreenPoint, applyLineStyle, hexToRgba } from '../math';
 
 function drawArrowHead(ctx: CanvasRenderingContext2D, from: ScreenPoint, to: ScreenPoint, size = 10) {
-  const angle = Math.atan2(to.y - from.y, to.x - from.x);
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.hypot(dx, dy) < 1) return;
+  const angle = Math.atan2(dy, dx);
+  ctx.save();
+  ctx.setLineDash([]);
   ctx.beginPath();
   ctx.moveTo(to.x, to.y);
   ctx.lineTo(to.x - size * Math.cos(angle - Math.PI / 6), to.y - size * Math.sin(angle - Math.PI / 6));
   ctx.moveTo(to.x, to.y);
   ctx.lineTo(to.x - size * Math.cos(angle + Math.PI / 6), to.y - size * Math.sin(angle + Math.PI / 6));
   ctx.stroke();
+  ctx.restore();
 }
 
 export function renderShapeDrawing(
@@ -26,6 +32,7 @@ export function renderShapeDrawing(
 
   const strokeAlpha = style.showBorder === false ? 0 : (style.strokeOpacity ?? 1);
   const fillAlpha = style.showFill === false ? 0 : style.fillOpacity;
+  const canStroke = strokeAlpha > 0 && style.lineWidth > 0;
 
   ctx.save();
   ctx.strokeStyle = hexToRgba(style.strokeColor, strokeAlpha);
@@ -41,7 +48,7 @@ export function renderShapeDrawing(
       ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
       ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
     }
-    if (strokeAlpha > 0 && style.lineWidth > 0) {
+    if (canStroke) {
       ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
     }
 
@@ -73,16 +80,21 @@ export function renderShapeDrawing(
       const alignV = style.textAlignV ?? 'top';
       const padX = 8;
       const padY = 6;
+      const lines = drawing.text.split('\n');
+      const lineHeight = fontSize * 1.25;
+      const totalH = lines.length * lineHeight;
       const tx = alignH === 'center' ? (x1 + x2) / 2 : alignH === 'right' ? x2 - padX : x1 + padX;
-      const ty =
+      const startY =
         alignV === 'middle'
-          ? (y1 + y2) / 2
+          ? (y1 + y2) / 2 - totalH / 2 + lineHeight / 2
           : alignV === 'bottom'
-          ? y2 - padY
-          : y1 + padY;
+          ? y2 - padY - totalH + lineHeight / 2
+          : y1 + padY + lineHeight / 2;
       ctx.textAlign = alignH;
-      ctx.textBaseline = alignV === 'middle' ? 'middle' : alignV === 'bottom' ? 'bottom' : 'top';
-      ctx.fillText(drawing.text, tx, ty);
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], tx, startY + i * lineHeight);
+      }
       ctx.restore();
     }
   } else if (tool === 'rotated_rectangle' && p1) {
@@ -105,43 +117,49 @@ export function renderShapeDrawing(
       ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
       ctx.fill();
     }
-    if (strokeAlpha > 0 && style.lineWidth > 0) {
+    if (canStroke) {
       ctx.stroke();
     }
   } else if ((tool === 'brush' || tool === 'highlighter' || tool === 'path' || tool === 'polyline') && pts.length >= 2) {
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (tool === 'highlighter') {
-      ctx.strokeStyle = hexToRgba(style.strokeColor, Math.min(0.85, (style.strokeOpacity ?? 1) * 0.35));
-      ctx.lineWidth = Math.max(10, style.lineWidth * 4);
-    }
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
+    if (canStroke) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (tool === 'highlighter') {
+        ctx.strokeStyle = hexToRgba(style.strokeColor, Math.min(0.85, strokeAlpha * 0.35));
+        ctx.lineWidth = Math.max(10, Math.min(36, style.lineWidth * 4));
+      }
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
 
-    if (tool === 'path' && pts.length >= 2) {
-      drawArrowHead(ctx, pts[pts.length - 2], pts[pts.length - 1], 10);
+      if (tool === 'path' && pts.length >= 2) {
+        drawArrowHead(ctx, pts[pts.length - 2], pts[pts.length - 1], 10);
+      }
     }
   } else if ((tool === 'arrow' || tool === 'arrow_marker') && p1) {
-    if (tool === 'arrow_marker') {
-      ctx.lineWidth = Math.max(4, style.lineWidth * 2);
+    if (canStroke) {
+      if (tool === 'arrow_marker') {
+        ctx.lineWidth = Math.max(4, style.lineWidth * 2);
+      }
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+      drawArrowHead(ctx, p0, p1, tool === 'arrow_marker' ? 14 : 11);
     }
-    ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.stroke();
-    drawArrowHead(ctx, p0, p1, tool === 'arrow_marker' ? 14 : 11);
   } else if (tool === 'circle' && p1) {
     const r = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-    ctx.beginPath();
-    ctx.arc(p0.x, p0.y, r, 0, Math.PI * 2);
-    if (fillAlpha > 0) {
-      ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
-      ctx.fill();
-    }
-    if (strokeAlpha > 0 && style.lineWidth > 0) {
-      ctx.stroke();
+    if (Number.isFinite(r) && r > 0) {
+      ctx.beginPath();
+      ctx.arc(p0.x, p0.y, r, 0, Math.PI * 2);
+      if (fillAlpha > 0) {
+        ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
+        ctx.fill();
+      }
+      if (canStroke) {
+        ctx.stroke();
+      }
     }
   } else if (tool === 'ellipse' && p1) {
     const cx = (p0.x + p1.x) / 2;
@@ -154,7 +172,7 @@ export function renderShapeDrawing(
       ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
       ctx.fill();
     }
-    if (strokeAlpha > 0 && style.lineWidth > 0) {
+    if (canStroke) {
       ctx.stroke();
     }
   } else if (tool === 'triangle' && p1) {
@@ -168,7 +186,7 @@ export function renderShapeDrawing(
       ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
       ctx.fill();
     }
-    if (strokeAlpha > 0 && style.lineWidth > 0) {
+    if (canStroke) {
       ctx.stroke();
     }
   } else if ((tool === 'curve' || tool === 'arc') && p1) {
@@ -180,7 +198,7 @@ export function renderShapeDrawing(
       ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
       ctx.fill();
     }
-    if (strokeAlpha > 0 && style.lineWidth > 0) {
+    if (canStroke) {
       ctx.stroke();
     }
   }

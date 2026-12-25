@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckSquare,
@@ -51,14 +51,15 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const orderDraft = useTradingStore((s) => s.orderDraft);
   const panes = useTradingStore((s) => s.panes);
   const activePaneId = useTradingStore((s) => s.activePaneId);
+  const activeSymbol = useTradingStore((s) => (s.panes.find((p) => p.id === s.activePaneId) ?? s.panes[0])?.symbol);
+  const activeQuote = useTradingStore((s) => (activeSymbol ? s.activePrices[activeSymbol] : undefined));
+  const liveTick = useTradingStore((s) => (activeSymbol ? s.liveTicks[activeSymbol] : undefined));
   const balance = useTradingStore((s) => s.balance);
   const startingBalance = useTradingStore((s) => s.startingBalance);
   const frictions = useTradingStore((s) => s.frictions);
   const replayActive = useTradingStore((s) => s.replayActive);
   const blindMode = useTradingStore((s) => s.blindMode);
   const blindRevealed = useTradingStore((s) => s.blindRevealed);
-  const activePrices = useTradingStore((s) => s.activePrices);
-  const liveTicks = useTradingStore((s) => s.liveTicks);
   const positions = useTradingStore((s) => s.positions);
   const quickOrderLotsBySymbol = useTradingStore((s) => s.quickOrderLotsBySymbol);
   const orderPanelPrefs = useTradingStore((s) => s.orderPanelPrefs);
@@ -78,23 +79,29 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const openChartSettingsTab = useTradingStore((s) => s.openChartSettingsTab);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
-  const spec = INSTRUMENTS[activePane.symbol];
-  const friction = frictions[activePane.symbol];
+  const spec = activePane ? INSTRUMENTS[activePane.symbol] : undefined;
+  const friction = activePane ? frictions[activePane.symbol] : undefined;
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
 
-  const activeQuote = activePrices[activePane.symbol];
-  const liveTick = liveTicks[activePane.symbol];
-  const hasActivePrice = activeQuote != null && Number.isFinite(activeQuote.price) && activeQuote.price > 0;
-  const currentPrice = hasActivePrice ? activeQuote.price : spec.basePrice;
+  const hasActivePrice =
+    activeQuote != null && Number.isFinite(activeQuote.price) && activeQuote.price > 0;
+  const currentPrice = hasActivePrice ? activeQuote.price : spec?.basePrice ?? 1;
 
-  const halfSpread = pipsToPrice(friction.spreadPips / 2, activePane.symbol);
+  const halfSpread = activePane && friction ? pipsToPrice(friction.spreadPips / 2, activePane.symbol) : 0;
   const hasLiveBbo =
-    !replayActive && liveTick?.bid != null && liveTick?.ask != null && liveTick.ask >= liveTick.bid;
+    !replayActive &&
+    liveTick?.bid != null &&
+    liveTick?.ask != null &&
+    Number.isFinite(liveTick.bid) &&
+    Number.isFinite(liveTick.ask) &&
+    liveTick.ask >= liveTick.bid;
   const bidPrice = hasLiveBbo ? liveTick!.bid! : currentPrice - halfSpread;
   const askPrice = hasLiveBbo ? liveTick!.ask! : currentPrice + halfSpread;
-  const spreadPipsLabel = hasLiveBbo
-    ? ((liveTick!.ask! - liveTick!.bid!) / spec.pipSize).toFixed(1)
-    : friction.spreadPips.toFixed(1);
+  const spreadPipsLabel = spec
+    ? hasLiveBbo
+      ? ((liveTick!.ask! - liveTick!.bid!) / spec.pipSize).toFixed(1)
+      : (friction?.spreadPips ?? 0).toFixed(1)
+    : '0.0';
 
   // Exness 2-tab mode: Market vs Pending (auto-detects Buy/Sell Limit vs Buy/Sell Stop!)
   const [execMode, setExecMode] = useState<'market' | 'pending'>('market');
@@ -117,30 +124,39 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
   const [tpInput, setTpInput] = useState<string>(() => String(tpPips || 40));
   const [slInput, setSlInput] = useState<string>(() => String(slPips || 20));
   const [entryPriceInput, setEntryPriceInput] = useState<string>('');
+  const prevTpPipsRef = useRef(tpPips);
+  const prevSlPipsRef = useRef(slPips);
+  const syncedPriceKeyRef = useRef<string | null>(null);
 
-  // Keep pip inputs synced when updated from 1-Click popover or Chart Settings -> Trading
+  // Only sync pip inputs when tpPips/slPips changes externally (so clearing input to retype never snaps back)
   useEffect(() => {
-    if (tpUnit === 'pips' && tpPips > 0 && Number(tpInput) !== tpPips) {
-      setTpInput(String(tpPips));
+    if (prevTpPipsRef.current !== tpPips) {
+      prevTpPipsRef.current = tpPips;
+      if (tpUnit === 'pips' && tpPips > 0 && Number(tpInput) !== tpPips) {
+        setTpInput(String(tpPips));
+      }
     }
-  }, [tpPips, tpUnit]);
+  }, [tpPips, tpUnit, tpInput]);
 
   useEffect(() => {
-    if (slUnit === 'pips' && slPips > 0 && Number(slInput) !== slPips) {
-      setSlInput(String(slPips));
+    if (prevSlPipsRef.current !== slPips) {
+      prevSlPipsRef.current = slPips;
+      if (slUnit === 'pips' && slPips > 0 && Number(slInput) !== slPips) {
+        setSlInput(String(slPips));
+      }
     }
-  }, [slPips, slUnit]);
+  }, [slPips, slUnit, slInput]);
 
   const [showExtras, setShowExtras] = useState(false);
   const [showFriction, setShowFriction] = useState(false);
   const [editingChecklist, setEditingChecklist] = useState(false);
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
 
-  const manualLots = quickOrderLotsBySymbol[activePane.symbol] ?? 0.1;
+  const manualLots = activePane ? quickOrderLotsBySymbol[activePane.symbol] ?? 0.1 : 0.1;
 
   // Apply external draft when triggered from chart right-click or price-axis '+' menu
   useEffect(() => {
-    if (!orderDraft || orderDraft.symbol !== activePane.symbol) return;
+    if (!activePane || !spec || !orderDraft || orderDraft.symbol !== activePane.symbol) return;
     setSide(orderDraft.side);
     setExecMode(orderDraft.type === 'market' ? 'market' : 'pending');
     if (orderDraft.entryPrice != null && Number.isFinite(orderDraft.entryPrice)) {
@@ -150,28 +166,48 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       setSizeMode('lots');
       setQuickOrderLots(activePane.symbol, orderDraft.lots);
     }
-  }, [orderDraft, activePane.symbol, spec.decimals, setQuickOrderLots]);
+    const basePx =
+      orderDraft.entryPrice != null && Number.isFinite(orderDraft.entryPrice) && orderDraft.entryPrice > 0
+        ? orderDraft.entryPrice
+        : orderDraft.side === 'buy'
+          ? askPrice
+          : bidPrice;
+    if (tpUnit === 'price') {
+      const px = basePx + (orderDraft.side === 'buy' ? 1 : -1) * pipsToPrice(tpPips || 40, activePane.symbol);
+      setTpInput(Math.max(spec.tickSize, px).toFixed(spec.decimals));
+    }
+    if (slUnit === 'price') {
+      const px = basePx + (orderDraft.side === 'buy' ? -1 : 1) * pipsToPrice(slPips || 20, activePane.symbol);
+      setSlInput(Math.max(spec.tickSize, px).toFixed(spec.decimals));
+    }
+  }, [orderDraft, activePane?.symbol, spec?.decimals, setQuickOrderLots]);
 
-  // Reset open price & price-mode drafts cleanly when switching symbol
+  // Reset open price & price-mode drafts cleanly when switching symbol or once real price loads
   useEffect(() => {
-    const defaultPending =
+    if (!activePane || !spec) return;
+    const syncKey = `${activePane.symbol}:${hasActivePrice ? 'live' : 'wait'}`;
+    if (syncedPriceKeyRef.current === syncKey) return;
+    syncedPriceKeyRef.current = syncKey;
+    const defaultPending = Math.max(
+      spec.tickSize,
       side === 'buy'
         ? askPrice - pipsToPrice(10, activePane.symbol)
-        : bidPrice + pipsToPrice(10, activePane.symbol);
+        : bidPrice + pipsToPrice(10, activePane.symbol)
+    );
     setEntryPriceInput(defaultPending.toFixed(spec.decimals));
     if (tpUnit === 'price') {
       const px =
         (side === 'buy' ? askPrice : bidPrice) +
         (side === 'buy' ? 1 : -1) * pipsToPrice(tpPips || 40, activePane.symbol);
-      setTpInput(px.toFixed(spec.decimals));
+      setTpInput(Math.max(spec.tickSize, px).toFixed(spec.decimals));
     }
     if (slUnit === 'price') {
       const px =
         (side === 'buy' ? askPrice : bidPrice) +
         (side === 'buy' ? -1 : 1) * pipsToPrice(slPips || 20, activePane.symbol);
-      setSlInput(px.toFixed(spec.decimals));
+      setSlInput(Math.max(spec.tickSize, px).toFixed(spec.decimals));
     }
-  }, [activePane.symbol, spec.decimals]);
+  }, [activePane?.symbol, spec?.decimals, hasActivePrice]);
 
   const parsedOpenPrice = Number(entryPriceInput);
   const effectiveEntry =
@@ -204,9 +240,12 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
           : 'Sell Stop';
 
   const refQuote = side === 'buy' ? askPrice : bidPrice;
-  const openDistPips = Number(priceToPips(effectiveEntry - refQuote, activePane.symbol).toFixed(1));
+  const openDistPips = activePane
+    ? Number(priceToPips(effectiveEntry - refQuote, activePane.symbol).toFixed(1))
+    : 0;
 
   const pipValuePerLotUsd = useMemo(() => {
+    if (!activePane || !spec) return 10;
     return calculatePositionSize({
       symbol: activePane.symbol,
       accountBalance: balance,
@@ -215,11 +254,11 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       entryPrice: effectiveEntry,
       stopLossPrice: effectiveEntry + pipsToPrice(10, activePane.symbol),
     }).pipValuePerLotUsd;
-  }, [activePane.symbol, balance, effectiveEntry]);
+  }, [activePane?.symbol, spec, balance, effectiveEntry]);
 
   // First-pass SL distance for auto-lot sizing when in Risk % or Risk $ mode
   const provisionalSlPips = useMemo(() => {
-    if (!slEnabled) return 0;
+    if (!slEnabled || !activePane) return 0;
     const rawVal = Number(slInput);
     if (!Number.isFinite(rawVal) || rawVal <= 0) return 0;
     if (slUnit === 'pips') return rawVal;
@@ -228,11 +267,13 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       return dist > 0 ? priceToPips(dist, activePane.symbol) : 0;
     }
     return slPips > 0 ? slPips : 20;
-  }, [slEnabled, slInput, slUnit, side, effectiveEntry, activePane.symbol, slPips]);
+  }, [slEnabled, slInput, slUnit, side, effectiveEntry, activePane?.symbol, slPips]);
 
   const effectiveLots = useMemo(() => {
-    if (sizeMode === 'lots') return Math.max(spec.minLot, manualLots);
-    if (provisionalSlPips <= 0) return Math.max(spec.minLot, manualLots);
+    const minLot = spec?.minLot ?? 0.01;
+    if (!activePane || !spec) return minLot;
+    if (sizeMode === 'lots') return Math.max(minLot, manualLots);
+    if (provisionalSlPips <= 0) return Math.max(minLot, manualLots);
     const provisionalSlPrice =
       effectiveEntry + (side === 'buy' ? -1 : 1) * pipsToPrice(provisionalSlPips, activePane.symbol);
     return calculatePositionSize({
@@ -243,11 +284,11 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       entryPrice: effectiveEntry,
       stopLossPrice: provisionalSlPrice,
     }).lots;
-  }, [sizeMode, manualLots, spec.minLot, provisionalSlPips, activePane.symbol, balance, riskValue, effectiveEntry, side]);
+  }, [sizeMode, manualLots, spec, provisionalSlPips, activePane?.symbol, balance, riskValue, effectiveEntry, side]);
 
   const tpCalc = useMemo(
     () =>
-      tpEnabled
+      tpEnabled && activePane
         ? computeExnessBracket({
             kind: 'tp',
             unit: tpUnit,
@@ -260,12 +301,12 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
             symbol: activePane.symbol,
           })
         : { price: null, pips: 0, usd: 0, pct: 0, valid: true, error: null },
-    [tpEnabled, tpUnit, tpInput, side, effectiveEntry, effectiveLots, balance, pipValuePerLotUsd, activePane.symbol]
+    [tpEnabled, tpUnit, tpInput, side, effectiveEntry, effectiveLots, balance, pipValuePerLotUsd, activePane?.symbol]
   );
 
   const slCalc = useMemo(
     () =>
-      slEnabled
+      slEnabled && activePane
         ? computeExnessBracket({
             kind: 'sl',
             unit: slUnit,
@@ -278,7 +319,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
             symbol: activePane.symbol,
           })
         : { price: null, pips: 0, usd: 0, pct: 0, valid: true, error: null },
-    [slEnabled, slUnit, slInput, side, effectiveEntry, effectiveLots, balance, pipValuePerLotUsd, activePane.symbol]
+    [slEnabled, slUnit, slInput, side, effectiveEntry, effectiveLots, balance, pipValuePerLotUsd, activePane?.symbol]
   );
 
   const rrRatio =
@@ -286,21 +327,28 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       ? (tpCalc.pips / slCalc.pips).toFixed(2)
       : '—';
 
-  const estMarginUsd = computeOrderMarginUsd(activePane.symbol, effectiveLots, effectiveEntry, leverage);
+  const estMarginUsd = activePane
+    ? computeOrderMarginUsd(activePane.symbol, effectiveLots, effectiveEntry, leverage)
+    : 0;
   const usedMarginUsd = positions.reduce(
     (sum, p) => sum + computeOrderMarginUsd(p.symbol, p.lots, p.entryPrice, leverage),
     0
   );
   const freeMarginUsd = Math.max(0, balance - usedMarginUsd);
-  const estCommission = effectiveLots * friction.commissionPerLot;
+  const estCommission = friction ? effectiveLots * friction.commissionPerLot : 0;
 
   const canSubmit =
+    Boolean(activePane && spec && friction) &&
     hasActivePrice &&
+    Number.isFinite(effectiveEntry) &&
+    effectiveEntry > 0 &&
+    Number.isFinite(effectiveLots) &&
+    effectiveLots > 0 &&
     (!tpEnabled || tpCalc.valid) &&
     (!slEnabled || slCalc.valid) &&
     (execMode === 'market' || (Number.isFinite(parsedOpenPrice) && parsedOpenPrice > 0));
 
-  if (!open) return null;
+  if (!open || !activePane || !spec || !friction) return null;
 
   const bidParts = splitTradingViewPrice(bidPrice, activePane.symbol);
   const askParts = splitTradingViewPrice(askPrice, activePane.symbol);
@@ -313,42 +361,46 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       const currentType = detectPendingOrderType(side, effectiveEntry, bidPrice, askPrice);
       const dist = Math.max(pipsToPrice(5, activePane.symbol), Math.abs(effectiveEntry - refQuote));
       const nextRef = nextSide === 'buy' ? askPrice : bidPrice;
-      const nextOpen =
+      const nextOpen = Math.max(
+        spec.tickSize,
         currentType === 'limit'
           ? nextSide === 'buy'
             ? nextRef - dist
             : nextRef + dist
           : nextSide === 'buy'
             ? nextRef + dist
-            : nextRef - dist;
+            : nextRef - dist
+      );
       setEntryPriceInput(nextOpen.toFixed(spec.decimals));
       if (tpUnit === 'price' && tpCalc.pips > 0) {
-        setTpInput((nextOpen + (nextSide === 'buy' ? 1 : -1) * pipsToPrice(tpCalc.pips, activePane.symbol)).toFixed(spec.decimals));
+        setTpInput(Math.max(spec.tickSize, nextOpen + (nextSide === 'buy' ? 1 : -1) * pipsToPrice(tpCalc.pips, activePane.symbol)).toFixed(spec.decimals));
       }
       if (slUnit === 'price' && slCalc.pips > 0) {
-        setSlInput((nextOpen + (nextSide === 'buy' ? -1 : 1) * pipsToPrice(slCalc.pips, activePane.symbol)).toFixed(spec.decimals));
+        setSlInput(Math.max(spec.tickSize, nextOpen + (nextSide === 'buy' ? -1 : 1) * pipsToPrice(slCalc.pips, activePane.symbol)).toFixed(spec.decimals));
       }
     } else {
       const nextRef = nextSide === 'buy' ? askPrice : bidPrice;
       if (tpUnit === 'price' && tpCalc.pips > 0) {
-        setTpInput((nextRef + (nextSide === 'buy' ? 1 : -1) * pipsToPrice(tpCalc.pips, activePane.symbol)).toFixed(spec.decimals));
+        setTpInput(Math.max(spec.tickSize, nextRef + (nextSide === 'buy' ? 1 : -1) * pipsToPrice(tpCalc.pips, activePane.symbol)).toFixed(spec.decimals));
       }
       if (slUnit === 'price' && slCalc.pips > 0) {
-        setSlInput((nextRef + (nextSide === 'buy' ? -1 : 1) * pipsToPrice(slCalc.pips, activePane.symbol)).toFixed(spec.decimals));
+        setSlInput(Math.max(spec.tickSize, nextRef + (nextSide === 'buy' ? -1 : 1) * pipsToPrice(slCalc.pips, activePane.symbol)).toFixed(spec.decimals));
       }
     }
   };
 
   const snapPendingType = (targetType: 'limit' | 'stop') => {
     const offset = pipsToPrice(10, activePane.symbol);
-    const nextPrice =
+    const nextPrice = Math.max(
+      spec.tickSize,
       targetType === 'limit'
         ? side === 'buy'
           ? askPrice - offset
           : bidPrice + offset
         : side === 'buy'
           ? askPrice + offset
-          : bidPrice - offset;
+          : bidPrice - offset
+    );
     setEntryPriceInput(nextPrice.toFixed(spec.decimals));
   };
 
@@ -362,7 +414,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
             spec.decimals
           )
         );
-      setTpInput(targetPx.toFixed(spec.decimals));
+      setTpInput(Math.max(spec.tickSize, targetPx).toFixed(spec.decimals));
     } else if (nextUnit === 'pips') {
       setTpInput(String(tpCalc.pips > 0 ? tpCalc.pips : tpPips || 40));
     } else if (nextUnit === 'usd') {
@@ -383,7 +435,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
             spec.decimals
           )
         );
-      setSlInput(stopPx.toFixed(spec.decimals));
+      setSlInput(Math.max(spec.tickSize, stopPx).toFixed(spec.decimals));
     } else if (nextUnit === 'pips') {
       setSlInput(String(slCalc.pips > 0 ? slCalc.pips : slPips || 20));
     } else if (nextUnit === 'usd') {
@@ -396,7 +448,8 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
 
   const stepBracket = (kind: 'tp' | 'sl', dir: 1 | -1) => {
     const unit = kind === 'tp' ? tpUnit : slUnit;
-    const raw = Number(kind === 'tp' ? tpInput : slInput) || 0;
+    const rawParsed = Number(kind === 'tp' ? tpInput : slInput);
+    const raw = Number.isFinite(rawParsed) ? rawParsed : 0;
     const step =
       unit === 'price' ? spec.pipSize : unit === 'pips' ? 5 : unit === 'usd' ? 10 : 0.25;
     const next = Math.max(unit === 'price' ? spec.tickSize : 0, raw + dir * step);
@@ -424,11 +477,27 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
       slPips: baseSlPips,
       tpPips: nextTpPips,
     });
-    if (slUnit === 'pips' && !(Number(slInput) > 0)) {
-      setSlInput(String(baseSlPips));
+    if (!slCalc.valid || slCalc.pips <= 0) {
+      if (slUnit === 'pips') {
+        setSlInput(String(baseSlPips));
+      } else if (slUnit === 'price') {
+        const slPx = Math.max(
+          spec.tickSize,
+          effectiveEntry + (side === 'buy' ? -1 : 1) * pipsToPrice(baseSlPips, activePane.symbol)
+        );
+        setSlInput(slPx.toFixed(spec.decimals));
+      } else if (slUnit === 'usd') {
+        setSlInput(String(Number((baseSlPips * pipValuePerLotUsd * effectiveLots).toFixed(2))));
+      } else {
+        const pct = balance > 0 ? Number(((baseSlPips * pipValuePerLotUsd * effectiveLots) / balance * 100).toFixed(2)) : 1;
+        setSlInput(String(pct));
+      }
     }
     if (tpUnit === 'price') {
-      const px = effectiveEntry + (side === 'buy' ? 1 : -1) * pipsToPrice(nextTpPips, activePane.symbol);
+      const px = Math.max(
+        spec.tickSize,
+        effectiveEntry + (side === 'buy' ? 1 : -1) * pipsToPrice(nextTpPips, activePane.symbol)
+      );
       setTpInput(px.toFixed(spec.decimals));
     } else if (tpUnit === 'pips') {
       setTpInput(String(nextTpPips));
@@ -701,7 +770,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                     key={offsetPips}
                     type="button"
                     onClick={() => {
-                      const next = refQuote + pipsToPrice(offsetPips, activePane.symbol);
+                      const next = Math.max(spec.tickSize, refQuote + pipsToPrice(offsetPips, activePane.symbol));
                       setEntryPriceInput(next.toFixed(spec.decimals));
                     }}
                     className="py-0.5 rounded bg-[#0F0F0F] hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[10px] tabular-nums text-[#9598A1] hover:text-[#F2F2F2]"
@@ -746,7 +815,12 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                 <div className="flex items-center bg-[#131722] border border-[#363A45] focus-within:border-[#2962FF] rounded-[4px] overflow-hidden">
                   <button
                     type="button"
-                    onClick={() => setQuickOrderLots(activePane.symbol, manualLots - spec.lotStep * 5)}
+                    onClick={() =>
+                      setQuickOrderLots(
+                        activePane.symbol,
+                        Math.max(spec.minLot, Number((manualLots - spec.lotStep * 5).toFixed(4)))
+                      )
+                    }
                     aria-label="Decrease lots"
                     className="px-2.5 py-1.5 text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E]"
                   >
@@ -765,7 +839,12 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                   />
                   <button
                     type="button"
-                    onClick={() => setQuickOrderLots(activePane.symbol, manualLots + spec.lotStep * 5)}
+                    onClick={() =>
+                      setQuickOrderLots(
+                        activePane.symbol,
+                        Math.max(spec.minLot, Number((manualLots + spec.lotStep * 5).toFixed(4)))
+                      )
+                    }
                     aria-label="Increase lots"
                     className="px-2.5 py-1.5 text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E]"
                   >
@@ -805,7 +884,10 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                       min={0.1}
                       step={sizeMode === 'risk_pct' ? 0.25 : 25}
                       value={riskValue}
-                      onChange={(e) => setRiskValue(Math.max(0.01, Number(e.target.value)))}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v) && v > 0) setRiskValue(v);
+                      }}
                       className="w-full bg-transparent text-[13px] tabular-nums text-[#F2F2F2] focus:outline-none"
                     />
                   </div>
@@ -1057,10 +1139,7 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                 : 'bg-[#F23645] hover:bg-[#DC303E]'
             }`}
           >
-            Confirm {pendingTypeLabel} {effectiveLots.toFixed(2)}{' '}
-            {execMode === 'market'
-              ? `@ ${formatPrice(effectiveEntry, activePane.symbol)}`
-              : `@ ${formatPrice(effectiveEntry, activePane.symbol)}`}
+            Confirm {pendingTypeLabel} {effectiveLots.toFixed(2)} @ {formatPrice(effectiveEntry, activePane.symbol)}
           </button>
 
           {/* Exness Order Summary & Margin Strip */}
@@ -1218,7 +1297,10 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                     min={100}
                     step={500}
                     value={startingBalance}
-                    onChange={(e) => setStartingBalance(Number(e.target.value))}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v > 0) setStartingBalance(v);
+                    }}
                     className="mt-0.5 w-full bg-[#131722] border border-[#2E2E2E] rounded px-2 py-1 text-[11px] tabular-nums text-[#DBDBDB]"
                   />
                 </label>
@@ -1245,9 +1327,10 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                     step={0.1}
                     min={0}
                     value={friction.spreadPips}
-                    onChange={(e) =>
-                      updateFriction(activePane.symbol, { spreadPips: Math.max(0, Number(e.target.value)) })
-                    }
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) updateFriction(activePane.symbol, { spreadPips: Math.max(0, v) });
+                    }}
                     className="mt-0.5 w-full bg-[#131722] border border-[#2E2E2E] rounded px-1.5 py-1 text-[11px] tabular-nums"
                   />
                 </label>
@@ -1258,11 +1341,12 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                     step={0.5}
                     min={0}
                     value={friction.commissionPerLot}
-                    onChange={(e) =>
-                      updateFriction(activePane.symbol, {
-                        commissionPerLot: Math.max(0, Number(e.target.value)),
-                      })
-                    }
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) {
+                        updateFriction(activePane.symbol, { commissionPerLot: Math.max(0, v) });
+                      }
+                    }}
                     className="mt-0.5 w-full bg-[#131722] border border-[#2E2E2E] rounded px-1.5 py-1 text-[11px] tabular-nums"
                   />
                 </label>
@@ -1273,11 +1357,12 @@ export const OrderPanel: React.FC<OrderPanelProps> = ({ onCaptureScreenshot }) =
                     step={0.1}
                     min={0}
                     value={friction.slippagePips}
-                    onChange={(e) =>
-                      updateFriction(activePane.symbol, {
-                        slippagePips: Math.max(0, Number(e.target.value)),
-                      })
-                    }
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) {
+                        updateFriction(activePane.symbol, { slippagePips: Math.max(0, v) });
+                      }
+                    }}
                     className="mt-0.5 w-full bg-[#131722] border border-[#2E2E2E] rounded px-1.5 py-1 text-[11px] tabular-nums"
                   />
                 </label>

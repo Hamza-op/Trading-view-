@@ -140,11 +140,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-goto-date',
         group: 'Actions',
-        label: 'Go to Date / Time',
+        label: isBlindHidden ? 'Go to Date / Time (Locked in Blind Mode)' : 'Go to Date / Time',
         hint: 'Alt+G',
         keywords: 'date calendar jump history go to',
         icon: <Calendar className="w-4 h-4 text-[#2962FF]" />,
-        run: () => openGoToDate(),
+        run: () => {
+          if (isBlindHidden) {
+            useTradingStore.getState().showToast('Blind Mode active — date picker is hidden until revealed');
+            return;
+          }
+          openGoToDate();
+        },
       },
       {
         id: 'act-reset-view',
@@ -171,7 +177,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         hint: 'Shift+O',
         keywords: 'order ticket trade buy sell',
         icon: <TrendingUp className="w-4 h-4 text-[#089981]" />,
-        run: () => setOrderPanelOpen(true),
+        run: () => setOrderPanelOpen(!useTradingStore.getState().orderPanelOpen),
       },
       {
         id: 'act-alerts',
@@ -353,6 +359,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     item.run();
   };
 
+  const safeActiveIdx = filtered.length === 0 ? 0 : Math.min(activeIdx, filtered.length - 1);
+
   return (
     <div
       role="dialog"
@@ -376,15 +384,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setActiveIdx((i) => Math.min(filtered.length - 1, i + 1));
+                setActiveIdx((i) => (filtered.length === 0 ? 0 : Math.min(filtered.length - 1, i + 1)));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 setActiveIdx((i) => Math.max(0, i - 1));
               } else if (e.key === 'Enter') {
                 e.preventDefault();
-                runItem(filtered[activeIdx]);
+                runItem(filtered[safeActiveIdx]);
               } else if (e.key === 'Escape') {
                 e.preventDefault();
+                e.stopPropagation();
                 onClose();
               }
             }}

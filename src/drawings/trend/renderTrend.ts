@@ -1,15 +1,15 @@
 import { DrawingObject } from '../../data/types';
 import { formatPrice, priceToPips } from '../../data/instruments';
-import { CanvasMapper, ScreenPoint, applyLineStyle, hexToRgba } from '../math';
+import { CanvasMapper, ScreenPoint, applyLineStyle, computeChannelOffsetY, hexToRgba } from '../math';
 
-function drawExtendedSegment(
-  ctx: CanvasRenderingContext2D,
+function computeExtendedEndpoints(
   a: ScreenPoint,
   b: ScreenPoint,
   width: number,
+  height: number,
   extendLeft: boolean,
   extendRight: boolean
-) {
+): [ScreenPoint, ScreenPoint] {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   let x1 = a.x;
@@ -30,14 +30,55 @@ function drawExtendedSegment(
       y2 = a.y + (targetX - a.x) * slope;
     }
   } else {
-    if (extendLeft) y1 = dy >= 0 ? 0 : 4000;
-    if (extendRight) y2 = dy >= 0 ? 4000 : 0;
+    if (extendLeft) y1 = dy >= 0 ? 0 : height;
+    if (extendRight) y2 = dy >= 0 ? height : 0;
+  }
+
+  return [
+    { x: x1, y: y1 },
+    { x: x2, y: y2 },
+  ];
+}
+
+function drawExtendedSegment(
+  ctx: CanvasRenderingContext2D,
+  a: ScreenPoint,
+  b: ScreenPoint,
+  width: number,
+  extendLeft: boolean,
+  extendRight: boolean,
+  height = 4000
+) {
+  const [p1, p2] = computeExtendedEndpoints(a, b, width, height, extendLeft, extendRight);
+  if (
+    !Number.isFinite(p1.x) ||
+    !Number.isFinite(p1.y) ||
+    !Number.isFinite(p2.x) ||
+    !Number.isFinite(p2.y)
+  ) {
+    return;
   }
 
   ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
   ctx.stroke();
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
 }
 
 function drawInlineTextOnLine(
@@ -52,6 +93,8 @@ function drawInlineTextOnLine(
   const fontSize = style.fontSize || 11;
   const weight = style.bold ? '700' : '600';
   const italic = style.italic ? 'italic ' : '';
+  const lines = drawing.text.split('\n');
+  const lineHeight = fontSize * 1.25;
 
   ctx.save();
   ctx.translate(anchorX, anchorY);
@@ -62,8 +105,12 @@ function drawInlineTextOnLine(
   ctx.setLineDash([]);
   ctx.font = `${italic}${weight} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = style.textColor || style.strokeColor;
-  ctx.fillText(drawing.text, 0, -6);
+  for (let i = 0; i < lines.length; i++) {
+    const y = -6 - (lines.length - 1 - i) * lineHeight;
+    ctx.fillText(lines[i], 0, y);
+  }
   ctx.restore();
 }
 
@@ -80,6 +127,7 @@ export function renderTrendDrawing(
 
   const strokeAlpha = style.showBorder === false ? 0 : (style.strokeOpacity ?? 1);
   const fillAlpha = style.showFill === false ? 0 : style.fillOpacity;
+  const canStroke = strokeAlpha > 0 && style.lineWidth > 0;
 
   ctx.save();
   ctx.strokeStyle = hexToRgba(style.strokeColor, strokeAlpha);
@@ -91,67 +139,83 @@ export function renderTrendDrawing(
   const p2 = pts[2];
 
   if (tool === 'horizontal_line') {
-    ctx.beginPath();
-    ctx.moveTo(0, p0.y);
-    ctx.lineTo(plotW, p0.y);
-    ctx.stroke();
+    if (canStroke) {
+      ctx.beginPath();
+      ctx.moveTo(0, p0.y);
+      ctx.lineTo(plotW, p0.y);
+      ctx.stroke();
+    }
 
     if (drawing.text && drawing.text.trim()) {
       drawInlineTextOnLine(ctx, drawing, Math.min(plotW - 60, Math.max(60, p0.x)), p0.y, 0);
     }
   } else if (tool === 'horizontal_ray') {
-    ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(plotW, p0.y);
-    ctx.stroke();
+    if (canStroke) {
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(plotW, p0.y);
+      ctx.stroke();
+    }
 
     if (drawing.text && drawing.text.trim()) {
       drawInlineTextOnLine(ctx, drawing, Math.min(plotW - 60, p0.x + 60), p0.y, 0);
     }
   } else if (tool === 'vertical_line') {
-    ctx.beginPath();
-    ctx.moveTo(p0.x, 0);
-    ctx.lineTo(p0.x, plotH);
-    ctx.stroke();
+    if (canStroke) {
+      ctx.beginPath();
+      ctx.moveTo(p0.x, 0);
+      ctx.lineTo(p0.x, plotH);
+      ctx.stroke();
+    }
 
     if (drawing.text && drawing.text.trim()) {
       ctx.save();
       ctx.setLineDash([]);
-      ctx.font = `600 ${style.fontSize || 11}px "Plus Jakarta Sans", sans-serif`;
+      const fontSize = style.fontSize || 11;
+      ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = style.textColor || style.strokeColor;
-      ctx.textAlign = 'left';
-      ctx.fillText(drawing.text, p0.x + 6, 18);
+      ctx.textBaseline = 'top';
+      const lines = drawing.text.split('\n');
+      const flipLeft = p0.x > plotW - 100;
+      ctx.textAlign = flipLeft ? 'right' : 'left';
+      const tx = flipLeft ? p0.x - 6 : p0.x + 6;
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], tx, 8 + i * fontSize * 1.25);
+      }
       ctx.restore();
     }
   } else if (tool === 'cross_line') {
-    ctx.beginPath();
-    ctx.moveTo(0, p0.y);
-    ctx.lineTo(plotW, p0.y);
-    ctx.moveTo(p0.x, 0);
-    ctx.lineTo(p0.x, plotH);
-    ctx.stroke();
+    if (canStroke) {
+      ctx.beginPath();
+      ctx.moveTo(0, p0.y);
+      ctx.lineTo(plotW, p0.y);
+      ctx.moveTo(p0.x, 0);
+      ctx.lineTo(p0.x, plotH);
+      ctx.stroke();
+    }
   } else if (tool === 'trend_line' && p1) {
-    drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight);
+    if (canStroke) drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight, plotH);
     if (drawing.text && drawing.text.trim()) {
       const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
       drawInlineTextOnLine(ctx, drawing, (p0.x + p1.x) / 2, (p0.y + p1.y) / 2, ang);
     }
   } else if (tool === 'ray' && p1) {
-    drawExtendedSegment(ctx, p0, p1, plotW, false, true);
+    if (canStroke) drawExtendedSegment(ctx, p0, p1, plotW, false, true, plotH);
     if (drawing.text && drawing.text.trim()) {
       const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
       drawInlineTextOnLine(ctx, drawing, (p0.x + p1.x) / 2, (p0.y + p1.y) / 2, ang);
     }
   } else if (tool === 'extended_line' && p1) {
-    drawExtendedSegment(ctx, p0, p1, plotW, true, true);
+    if (canStroke) drawExtendedSegment(ctx, p0, p1, plotW, true, true, plotH);
     if (drawing.text && drawing.text.trim()) {
       const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
       drawInlineTextOnLine(ctx, drawing, (p0.x + p1.x) / 2, (p0.y + p1.y) / 2, ang);
     }
-  } else if (tool === 'info_line' && p1) {
-    drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight);
-    const dp = drawing.points[1].price - drawing.points[0].price;
-    const pct = (dp / Math.max(1e-9, drawing.points[0].price)) * 100;
+  } else if (tool === 'info_line' && p1 && drawing.points[0] && drawing.points[1]) {
+    if (canStroke) drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight, plotH);
+    const basePrice = drawing.points[0].price;
+    const dp = drawing.points[1].price - basePrice;
+    const pct = Math.abs(basePrice) > 1e-9 ? (dp / Math.abs(basePrice)) * 100 : 0;
     const pips = priceToPips(dp, mapper.symbol);
     const angle = (Math.atan2(-(p1.y - p0.y), p1.x - p0.x) * 180) / Math.PI;
     const tMin = Math.min(drawing.points[0].time, drawing.points[1].time);
@@ -166,17 +230,17 @@ export function renderTrendDrawing(
     const bx = Math.max(6, Math.min(plotW - tw - 6, mx - tw / 2));
     const by = Math.max(6, Math.min(plotH - 26, my - 10));
     ctx.fillStyle = 'rgba(30, 34, 45, 0.95)';
-    ctx.beginPath();
-    ctx.roundRect(bx, by, tw, 20, 4);
+    drawRoundedRectPath(ctx, bx, by, tw, 20, 4);
     ctx.fill();
     ctx.strokeStyle = style.strokeColor;
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = '#F2F2F2';
     ctx.textAlign = 'center';
-    ctx.fillText(label, bx + tw / 2, by + 13.5);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + tw / 2, by + 10.5);
   } else if (tool === 'trend_angle' && p1) {
-    drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight);
+    if (canStroke) drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight, plotH);
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
@@ -191,9 +255,15 @@ export function renderTrendDrawing(
     ctx.stroke();
     ctx.fillStyle = '#F2F2F2';
     ctx.font = '600 11px "JetBrains Mono", monospace';
-    ctx.fillText(`${deg.toFixed(1)}°`, p0.x + 34, p0.y - 6);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const lblText = `${deg.toFixed(1)}°`;
+    const lblW = ctx.measureText(lblText).width;
+    const lx = Math.max(4, Math.min(plotW - lblW - 4, p0.x + 34));
+    const ly = Math.max(10, Math.min(plotH - 10, deg < 0 ? p0.y + 12 : p0.y - 10));
+    ctx.fillText(lblText, lx, ly);
   } else if ((tool === 'parallel_channel' || tool === 'flat_channel' || tool === 'disjoint_channel') && p1) {
-    const offsetY = p2 ? p2.y - (p0.y + ((p2.x - p0.x) / Math.max(1, p1.x - p0.x)) * (p1.y - p0.y)) : -48;
+    const offsetY = computeChannelOffsetY(tool, p0, p1, p2);
     const c0: ScreenPoint =
       tool === 'flat_channel'
         ? { x: p0.x, y: p2 ? p2.y : p0.y + offsetY }
@@ -205,21 +275,26 @@ export function renderTrendDrawing(
         ? { x: p1.x, y: p1.y - offsetY }
         : { x: p1.x, y: p1.y + offsetY };
 
+    const extL = !!style.extendLeft;
+    const extR = !!style.extendRight;
+    const [fp0, fp1] = computeExtendedEndpoints(p0, p1, plotW, plotH, extL, extR);
+    const [fc0, fc1] = computeExtendedEndpoints(c0, c1, plotW, plotH, extL, extR);
+
     if (fillAlpha > 0) {
       ctx.fillStyle = hexToRgba(style.fillColor, fillAlpha);
       ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.lineTo(c1.x, c1.y);
-      ctx.lineTo(c0.x, c0.y);
+      ctx.moveTo(fp0.x, fp0.y);
+      ctx.lineTo(fp1.x, fp1.y);
+      ctx.lineTo(fc1.x, fc1.y);
+      ctx.lineTo(fc0.x, fc0.y);
       ctx.closePath();
       ctx.fill();
     }
 
     // Borders (supporting extendLeft / extendRight like TradingView)
-    if (strokeAlpha > 0 && style.lineWidth > 0) {
-      drawExtendedSegment(ctx, p0, p1, plotW, !!style.extendLeft, !!style.extendRight);
-      drawExtendedSegment(ctx, c0, c1, plotW, !!style.extendLeft, !!style.extendRight);
+    if (canStroke) {
+      drawExtendedSegment(ctx, p0, p1, plotW, extL, extR, plotH);
+      drawExtendedSegment(ctx, c0, c1, plotW, extL, extR, plotH);
     }
 
     // Customizable midline
@@ -234,8 +309,9 @@ export function renderTrendDrawing(
         { x: (p0.x + c0.x) / 2, y: (p0.y + c0.y) / 2 },
         { x: (p1.x + c1.x) / 2, y: (p1.y + c1.y) / 2 },
         plotW,
-        !!style.extendLeft,
-        !!style.extendRight
+        extL,
+        extR,
+        plotH
       );
       ctx.restore();
     }
@@ -250,17 +326,19 @@ export function renderTrendDrawing(
       origin = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
     }
 
-    drawExtendedSegment(ctx, origin, mid, plotW, false, true);
-    const vx = mid.x - origin.x;
-    const vy = mid.y - origin.y;
-    drawExtendedSegment(ctx, p1, { x: p1.x + vx, y: p1.y + vy }, plotW, false, true);
-    drawExtendedSegment(ctx, anchor2, { x: anchor2.x + vx, y: anchor2.y + vy }, plotW, false, true);
+    if (canStroke) {
+      drawExtendedSegment(ctx, origin, mid, plotW, false, true, plotH);
+      const vx = mid.x - origin.x;
+      const vy = mid.y - origin.y;
+      drawExtendedSegment(ctx, p1, { x: p1.x + vx, y: p1.y + vy }, plotW, false, true, plotH);
+      drawExtendedSegment(ctx, anchor2, { x: anchor2.x + vx, y: anchor2.y + vy }, plotW, false, true, plotH);
 
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(anchor2.x, anchor2.y);
-    ctx.stroke();
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(anchor2.x, anchor2.y);
+      ctx.stroke();
+    }
   }
 
   ctx.restore();

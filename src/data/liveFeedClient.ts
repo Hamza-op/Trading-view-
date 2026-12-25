@@ -117,6 +117,7 @@ export function startLiveFeedClient(
   let dukaPollTimer: ReturnType<typeof setInterval> | null = null;
   let dukaInitialTimer: ReturnType<typeof setTimeout> | null = null;
   let dukaRoundRobinIdx = 0;
+  let dukaPollInFlight = false;
   let retryAttempt = 0;
   let wsIdx = 0;
   let sseFailures = 0;
@@ -164,7 +165,9 @@ export function startLiveFeedClient(
   };
 
   const pollDukascopyReconcileOnce = async () => {
-    if (closed) return;
+    if (closed || dukaPollInFlight) return;
+    dukaPollInFlight = true;
+    try {
     const priority = (getPrioritySymbols?.() ?? []).filter((s) => supportsBrowserDukascopy(s));
     const rrSym = STATIC_DUKA_SYMBOLS[dukaRoundRobinIdx % STATIC_DUKA_SYMBOLS.length];
     dukaRoundRobinIdx++;
@@ -224,6 +227,9 @@ export function startLiveFeedClient(
     }
     if (!closed && batch.length > 0) {
       onTicks(batch);
+    }
+    } finally {
+      dukaPollInFlight = false;
     }
   };
 
@@ -456,10 +462,16 @@ export function startLiveFeedClient(
     clearReconnect();
     stopDirectTvScannerPoll();
     if (es) {
+      es.onopen = null;
+      es.onerror = null;
       es.close();
       es = null;
     }
     if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onclose = null;
+      ws.onerror = null;
       ws.close();
       ws = null;
     }

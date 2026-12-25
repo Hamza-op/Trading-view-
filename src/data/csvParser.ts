@@ -21,18 +21,32 @@ function parseTimestamp(raw: string, secondToken?: string): number | null {
 
   // MT4 / MT5 single column: "2026.11.24 14:30" or "2026.11.24 14:30:00"
   if (/^\d{4}\.\d{2}\.\d{2}\s+\d{2}:\d{2}/.test(trimmed)) {
-    const iso = trimmed.replace(/\./g, '-').replace(/\s+/, 'T') + 'Z';
+    const normalized = trimmed.replace(/\./g, '-').replace(/\s+/, 'T');
+    const hasSeconds = /T\d{2}:\d{2}:\d{2}/.test(normalized);
+    const hasTz = /(Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+    const iso = `${normalized}${hasSeconds ? '' : ':00'}${hasTz ? '' : 'Z'}`;
     const parsed = Date.parse(iso);
     return Number.isNaN(parsed) ? null : Math.floor(parsed / 1000);
   }
 
-  // ISO 8601 (OANDA, TradingView, Yahoo Finance)
-  const parsed = Date.parse(trimmed.includes('T') || trimmed.includes('Z') ? trimmed : `${trimmed}Z`);
+  // ISO 8601 (OANDA, TradingView, Yahoo Finance) — preserve explicit Z or ±HH:MM offsets
+  const hasTz = /(Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const isoCandidate = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(trimmed)
+    ? trimmed.replace(/\s+/, 'T')
+    : trimmed;
+  const parsed = Date.parse(hasTz || isoCandidate.includes('T') && hasTz ? isoCandidate : `${isoCandidate}${hasTz ? '' : 'Z'}`);
   if (!Number.isNaN(parsed)) {
     return Math.floor(parsed / 1000);
   }
 
   return null;
+}
+
+function parseCsvNumber(raw: string | undefined): number {
+  if (raw === undefined) return NaN;
+  const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+  if (cleaned === '') return NaN;
+  return Number(cleaned);
 }
 
 /**
@@ -62,8 +76,15 @@ export function parseHistoricalData(content: string): {
           const l = Number(src.l ?? src.low);
           const c = Number(src.c ?? src.close);
           const v = Number(item.volume ?? src.v ?? src.volume ?? 0);
-          if (ts != null && [o, h, l, c].every(Number.isFinite)) {
-            out.push({ time: ts, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 });
+          if (ts != null && [o, h, l, c].every(Number.isFinite) && o > 0) {
+            out.push({
+              time: ts,
+              open: o,
+              high: Math.max(o, h, l, c),
+              low: Math.min(o, h, l, c),
+              close: c,
+              volume: Number.isFinite(v) && v >= 0 ? v : 0,
+            });
           }
         }
         return finalizeCandles(out, 'oanda_json');
@@ -80,8 +101,15 @@ export function parseHistoricalData(content: string): {
             const l = Number(item[3]);
             const c = Number(item[4]);
             const v = Number(item[5] ?? 0);
-            if (ts != null && [o, h, l, c].every(Number.isFinite)) {
-              out.push({ time: ts, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 });
+            if (ts != null && [o, h, l, c].every(Number.isFinite) && o > 0) {
+              out.push({
+                time: ts,
+                open: o,
+                high: Math.max(o, h, l, c),
+                low: Math.min(o, h, l, c),
+                close: c,
+                volume: Number.isFinite(v) && v >= 0 ? v : 0,
+              });
             }
           } else if (item && typeof item === 'object') {
             const ts = parseTimestamp(String(item.time ?? item.timestamp ?? item.date ?? ''));
@@ -90,8 +118,15 @@ export function parseHistoricalData(content: string): {
             const l = Number(item.low ?? item.l);
             const c = Number(item.close ?? item.c);
             const v = Number(item.volume ?? item.v ?? 0);
-            if (ts != null && [o, h, l, c].every(Number.isFinite)) {
-              out.push({ time: ts, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 });
+            if (ts != null && [o, h, l, c].every(Number.isFinite) && o > 0) {
+              out.push({
+                time: ts,
+                open: o,
+                high: Math.max(o, h, l, c),
+                low: Math.min(o, h, l, c),
+                close: c,
+                volume: Number.isFinite(v) && v >= 0 ? v : 0,
+              });
             }
           }
         }
@@ -150,7 +185,7 @@ export function parseHistoricalData(content: string): {
     volIdx = vI;
   } else {
     // Check headerless MT4 export: "2026.11.24,14:30,2660.1,2662.0,2659.5,2661.2,120"
-    const sample = lines[0].split(delimiter).map((s) => s.trim());
+    const sample = lines[0].split(delimiter).map((s) => s.trim().replace(/^["']|["']$/g, ''));
     if (/^\d{4}\.\d{2}\.\d{2}$/.test(sample[0]) && /^\d{2}:\d{2}/.test(sample[1] || '')) {
       format = 'mt_csv';
       timeIdx = 0;
@@ -169,20 +204,20 @@ export function parseHistoricalData(content: string): {
     const cols = lines[i].split(delimiter);
     if (cols.length < 5) continue;
     const ts = parseTimestamp(cols[timeIdx] || '', time2Idx >= 0 ? cols[time2Idx] : undefined);
-    const o = Number(cols[openIdx]);
-    const h = Number(cols[highIdx]);
-    const l = Number(cols[lowIdx]);
-    const c = Number(cols[closeIdx]);
-    const v = volIdx >= 0 && cols[volIdx] !== undefined ? Number(cols[volIdx]) : 0;
+    const o = parseCsvNumber(cols[openIdx]);
+    const h = parseCsvNumber(cols[highIdx]);
+    const l = parseCsvNumber(cols[lowIdx]);
+    const c = parseCsvNumber(cols[closeIdx]);
+    const v = volIdx >= 0 && cols[volIdx] !== undefined ? parseCsvNumber(cols[volIdx]) : 0;
 
-    if (ts != null && [o, h, l, c].every(Number.isFinite)) {
+    if (ts != null && [o, h, l, c].every(Number.isFinite) && o > 0) {
       out.push({
         time: ts,
         open: o,
         high: Math.max(o, h, l, c),
         low: Math.min(o, h, l, c),
         close: c,
-        volume: Number.isFinite(v) ? v : 0,
+        volume: Number.isFinite(v) && v >= 0 ? v : 0,
       });
     }
   }

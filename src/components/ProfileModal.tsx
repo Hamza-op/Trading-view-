@@ -171,7 +171,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
     a.href = url;
     a.download = `quantreplay-profile-${activeUsername || 'guest'}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Profile JSON exported', 'success');
   };
 
@@ -183,6 +183,9 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
       if (typeof reader.result === 'string') {
         void importProfileJson(reader.result);
       }
+    };
+    reader.onerror = () => {
+      showToast('Failed to read profile JSON file', 'error');
     };
     reader.readAsText(file);
     e.target.value = '';

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Calendar, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
 import { PriceScaleModeType } from '../data/types';
 import { SessionStatus } from './sessionClock';
@@ -7,10 +7,28 @@ export type RangePreset = '1D' | '5D' | '1M' | '3M' | '6M' | 'YTD' | '1Y' | '3Y'
 
 const RANGE_PRESETS: RangePreset[] = ['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '3Y', 'ALL'];
 
+function formatBottomClock(tz: string): string {
+  try {
+    const now = new Date();
+    const timeStr = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(now);
+    const shortTz = tz === 'UTC' ? 'UTC' : tz.split('/').pop()?.replace('_', ' ') ?? tz;
+    return `${timeStr} (${shortTz})`;
+  } catch {
+    return `${new Date().toISOString().slice(11, 19)} (UTC)`;
+  }
+}
+
 interface ChartBottomStripProps {
   paneId: string;
   activeRangePreset: string | null;
-  clockText: string;
+  clockText?: string;
+  timezone?: string;
   sessionStatus?: SessionStatus;
   sessionsOverlayActive?: boolean;
   priceScaleMode: PriceScaleModeType;
@@ -32,6 +50,7 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
   paneId,
   activeRangePreset,
   clockText,
+  timezone,
   sessionStatus,
   sessionsOverlayActive = false,
   priceScaleMode,
@@ -47,7 +66,24 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
   onToggleAuto,
   onResetView,
   onToggleMaximize,
-}) => (
+}) => {
+  const [liveClock, setLiveClock] = useState<string>(() =>
+    clockText != null ? clockText : formatBottomClock(timezone || 'UTC')
+  );
+
+  useEffect(() => {
+    if (clockText != null) return;
+    const tz = timezone || 'UTC';
+    setLiveClock(formatBottomClock(tz));
+    const id = window.setInterval(() => {
+      setLiveClock(formatBottomClock(tz));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [clockText, timezone]);
+
+  const displayedClock = clockText ?? liveClock;
+
+  return (
   <div className="h-[38px] shrink-0 bg-[#0F0F0F] border-t border-[#2E2E2E] flex items-center justify-between px-2 sm:px-3 gap-2 select-none z-[8]">
     {/* Left: Quick Date Ranges + Go-to-Date Calendar */}
     <div className="flex items-center gap-0.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
@@ -109,7 +145,7 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
         title="Timezone & chart settings"
         className="hidden sm:inline-flex items-center px-2 h-7 rounded hover:bg-[#2E2E2E] text-[13px] tabular-nums text-[#DBDBDB] hover:text-[#F2F2F2] transition-colors whitespace-nowrap"
       >
-        {clockText}
+        {displayedClock}
       </button>
 
       <div className="hidden sm:block w-px h-4 bg-[#2E2E2E] mx-1 shrink-0" />
@@ -182,4 +218,5 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
       )}
     </div>
   </div>
-);
+  );
+};

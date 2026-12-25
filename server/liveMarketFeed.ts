@@ -223,7 +223,7 @@ let dukaNextAllowedAt = 0;
 const dukaWaiters: Array<() => void> = [];
 
 async function acquireDukascopySlot(): Promise<void> {
-  if (dukaActive >= DUKASCOPY_MAX_CONCURRENT) {
+  while (dukaActive >= DUKASCOPY_MAX_CONCURRENT) {
     await new Promise<void>((resolve) => dukaWaiters.push(resolve));
   }
   dukaActive++;
@@ -373,6 +373,8 @@ async function fetchDukascopyHourlyMidHistory(
     if (!k.startsWith(`${symbol}:${bucketedHourCursor}:`)) continue;
     const cachedReq = Number(k.split(':')[2]);
     if (cachedReq >= reqBars && Date.now() - hit.fetchedAt < 120_000 && hit.data.completeMid) {
+      hourlyHistoryCache.delete(k);
+      hourlyHistoryCache.set(k, hit);
       return hit.data;
     }
   }
@@ -829,6 +831,8 @@ export async function fetchLiveCandlesForSymbol(
   const key = `${symbol}:${tf}:${limit}:${options?.afterTs ?? 'all'}:${options?.asOf ?? 'live'}`;
   const cached = candleCache.get(key);
   if (cached && Date.now() - cached.fetchedAt < ttlMs) {
+    candleCache.delete(key);
+    candleCache.set(key, cached);
     return cached.data;
   }
 
@@ -972,6 +976,7 @@ export async function fetchLiveCandlesForSymbol(
 
 export class LiveMarketFeedManager {
   private subscribers = new Set<Response>();
+  private heartbeats = new Set<ReturnType<typeof setInterval>>();
   private latestTicks = new Map<SymbolId, LiveTickPayload>();
   private dailyPrevCloseCache = new Map<SymbolId, { value: number; fetchedAt: number }>();
   private btcPrevClose: number | null = null;
@@ -981,6 +986,7 @@ export class LiveMarketFeedManager {
   private lastBookBroadcastAt = 0;
   private btcWs: WebSocket | null = null;
   private btcWsUrlIdx = 0;
+  private btcReconnectAttempt = 0;
   private btcReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private pollInFlightPromise: Promise<void> | null = null;
@@ -1039,16 +1045,28 @@ export class LiveMarketFeedManager {
       );
 
       const heartbeat = setInterval(() => {
+        if (res.writableEnded || res.destroyed) {
+          clearInterval(heartbeat);
+          this.heartbeats.delete(heartbeat);
+          this.subscribers.delete(res);
+          if (this.subscribers.size === 0) this.pausePolling();
+          return;
+        }
         try {
           res.write(': heartbeat\n\n');
         } catch {
           clearInterval(heartbeat);
+          this.heartbeats.delete(heartbeat);
           this.subscribers.delete(res);
+          if (this.subscribers.size === 0) this.pausePolling();
         }
       }, 15_000);
+      heartbeat.unref?.();
+      this.heartbeats.add(heartbeat);
 
       req.on('close', () => {
         clearInterval(heartbeat);
+        this.heartbeats.delete(heartbeat);
         this.subscribers.delete(res);
         if (this.subscribers.size === 0) {
           this.pausePolling();
@@ -1099,6 +1117,10 @@ export class LiveMarketFeedManager {
     if (this.subscribers.size === 0) return;
     const msg = `event: tick\ndata: ${JSON.stringify(tick)}\n\n`;
     for (const res of this.subscribers) {
+      if (res.writableEnded || res.destroyed) {
+        this.subscribers.delete(res);
+        continue;
+      }
       try {
         res.write(msg);
       } catch {
@@ -1229,22 +1251,17 @@ export class LiveMarketFeedManager {
         };
         const res = insertBarsBatch(db, symbol, [raw]);
         if (res.inserted > 0) {
-          const stats = db
-            .prepare(
-              `SELECT COUNT(*) AS cnt, MIN(ts) AS min_ts, MAX(ts) AS max_ts FROM candles_1m WHERE symbol = ?`
-            )
-            .get(symbol) as { cnt: number; min_ts: number | null; max_ts: number | null };
           const cfg = SYMBOL_SOURCES[symbol];
           const syncedAt = Math.floor(Date.now() / 1000);
           db.prepare(
             `INSERT INTO datasets (symbol, source, source_symbol, price_type, min_ts, max_ts, bar_count, synced_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, 1, ?)
              ON CONFLICT(symbol) DO UPDATE SET
-               min_ts = excluded.min_ts,
-               max_ts = excluded.max_ts,
-               bar_count = excluded.bar_count,
+               min_ts = CASE WHEN datasets.min_ts IS NULL OR excluded.min_ts < datasets.min_ts THEN excluded.min_ts ELSE datasets.min_ts END,
+               max_ts = CASE WHEN datasets.max_ts IS NULL OR excluded.max_ts > datasets.max_ts THEN excluded.max_ts ELSE datasets.max_ts END,
+               bar_count = COALESCE(datasets.bar_count, 0) + 1,
                synced_at = excluded.synced_at`
-          ).run(symbol, cfg.source, cfg.sourceSymbol, cfg.priceType, stats.min_ts, stats.max_ts, stats.cnt, syncedAt);
+          ).run(symbol, cfg.source, cfg.sourceSymbol, cfg.priceType, raw.ts, raw.ts, syncedAt);
           this.onDbUpdated?.();
         }
       } finally {
@@ -1266,12 +1283,15 @@ export class LiveMarketFeedManager {
       this.btcWs = ws;
 
       ws.on('open', () => {
+        this.btcReconnectAttempt = 0;
         // Seed 24h prevClose once for accurate Watchlist % change
         if (this.btcPrevClose == null) {
-          void fetchBinanceKlines('1D', 2).then((daily) => {
-            if (daily.length >= 2) this.btcPrevClose = daily[daily.length - 2].close;
-            else if (daily.length === 1) this.btcPrevClose = daily[0].open;
-          });
+          void fetchBinanceKlines('1D', 2)
+            .then((daily) => {
+              if (daily.length >= 2) this.btcPrevClose = daily[daily.length - 2].close;
+              else if (daily.length === 1) this.btcPrevClose = daily[0].open;
+            })
+            .catch(() => {});
         }
       });
 
@@ -1374,12 +1394,15 @@ export class LiveMarketFeedManager {
         if (this.closed) return;
         this.btcWsUrlIdx++;
         if (this.btcReconnectTimer) clearTimeout(this.btcReconnectTimer);
+        const delay = Math.min(30_000, 1500 * Math.pow(2, this.btcReconnectAttempt));
+        this.btcReconnectAttempt = Math.min(this.btcReconnectAttempt + 1, 6);
         this.btcReconnectTimer = setTimeout(() => {
           this.btcReconnectTimer = null;
           if (!this.closed && this.subscribers.size > 0) {
             this.connectBinanceWs();
           }
-        }, 3000);
+        }, delay);
+        this.btcReconnectTimer.unref?.();
       };
 
       ws.on('close', scheduleReconnect);
@@ -1584,6 +1607,10 @@ export class LiveMarketFeedManager {
   close(): void {
     this.closed = true;
     this.pausePolling();
+    for (const hb of this.heartbeats) {
+      clearInterval(hb);
+    }
+    this.heartbeats.clear();
     if (this.btcReconnectTimer) {
       clearTimeout(this.btcReconnectTimer);
       this.btcReconnectTimer = null;

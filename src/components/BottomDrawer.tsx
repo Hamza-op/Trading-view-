@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Archive,
@@ -44,6 +45,12 @@ import {
   EquityChartSvg,
   RunCompareSvg,
 } from './bottomDrawer/Charts';
+
+const fmtPf = (pf: number): string =>
+  Number.isFinite(pf) ? pf.toFixed(2) : pf > 0 ? '∞' : '0.00';
+
+const safeTicker = (sym: string): string =>
+  (INSTRUMENTS as Record<string, { ticker: string } | undefined>)[sym]?.ticker ?? sym;
 
 export const BottomDrawer: React.FC = () => {
   const open = useTradingStore((s) => s.bottomDrawerOpen);
@@ -102,7 +109,9 @@ export const BottomDrawer: React.FC = () => {
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
-  const activeProvenance = getSymbolProvenance(activePane.symbol, customDatasets, demoModeEnabled);
+  const activeProvenance = activePane
+    ? getSymbolProvenance(activePane.symbol, customDatasets, demoModeEnabled)
+    : 'none';
 
   // Journal filter state
   const [filterSession, setFilterSession] = useState<string>('ALL');
@@ -113,21 +122,35 @@ export const BottomDrawer: React.FC = () => {
   // Runs comparison selection (max 2)
   const [compareRunIds, setCompareRunIds] = useState<string[]>([]);
 
-  // Lazy screenshot preview (Object URL revoked on close)
+  // Lazy screenshot preview (Object URL revoked cleanly on close/unmount)
   const [previewImg, setPreviewImg] = useState<{ url: string; revoke: boolean } | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (!previewImg) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setPreviewImg(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
     return () => {
-      if (previewImg?.revoke) {
+      window.removeEventListener('keydown', onKey, true);
+      if (previewImg.revoke) {
         URL.revokeObjectURL(previewImg.url);
       }
     };
   }, [previewImg]);
 
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
   const closePreview = () => {
-    if (previewImg?.revoke) {
-      URL.revokeObjectURL(previewImg.url);
-    }
     setPreviewImg(null);
   };
 
@@ -158,10 +181,22 @@ export const BottomDrawer: React.FC = () => {
   const [strategyError, setStrategyError] = useState<string | null>(null);
   const [optRows, setOptRows] = useState<OptimizationRow[]>([]);
 
+  useEffect(() => {
+    if (!strategies.length) return;
+    if (!strategies.some((s) => s.id === selectedStratId)) {
+      const fallback = strategies[0];
+      setSelectedStratId(fallback.id);
+      setCodeDraft(fallback.code);
+      const map: Record<string, number> = {};
+      for (const p of fallback.params) map[p.key] = p.value;
+      setParamValues(map);
+    }
+  }, [strategies, selectedStratId]);
+
   const handleSelectStrategy = (id: string) => {
     setSelectedStratId(id);
     const s = strategies.find((x) => x.id === id);
-    if (s) {
+    if (s && activePane) {
       setCodeDraft(s.code);
       if (id === TURTLE_STRATEGY_ID) {
         setParamValues(turtleConfigToParamMap(getTurtleMarketPreset(activePane.symbol).config));
@@ -176,13 +211,14 @@ export const BottomDrawer: React.FC = () => {
   };
 
   useEffect(() => {
-    if (selectedStratId === TURTLE_STRATEGY_ID) {
+    if (activePane && selectedStratId === TURTLE_STRATEGY_ID) {
       setParamValues(turtleConfigToParamMap(getTurtleMarketPreset(activePane.symbol).config));
     }
-  }, [selectedStratId, activePane.symbol]);
+  }, [selectedStratId, activePane?.symbol]);
 
-  // Current prices for unrealized P&L
+  // Current prices for unrealized P&L (skip work when no open positions)
   const totalUnrealized = useMemo(() => {
+    if (positions.length === 0) return 0;
     return positions.reduce((acc, p) => {
       const px = activePrices[p.symbol]?.price ?? p.entryPrice;
       return acc + getPositionUnrealized(p, px).pnlUsd;
@@ -201,14 +237,16 @@ export const BottomDrawer: React.FC = () => {
   const journalStartingBalance = inspectedRun ? inspectedRun.startingBalance : startingBalance;
 
   const allAvailableTags = useMemo(() => {
+    if (!open || tab !== 'journal') return [];
     const set = new Set<string>();
     for (const t of journalSourceTrades) {
       for (const tg of t.tags) set.add(tg);
     }
     return Array.from(set).sort();
-  }, [journalSourceTrades]);
+  }, [open, tab, journalSourceTrades]);
 
   const filteredJournalTrades = useMemo(() => {
+    if (!open || tab !== 'journal') return journalSourceTrades;
     return journalSourceTrades.filter((t) => {
       if (filterSession !== 'ALL' && t.session !== filterSession) return false;
       if (filterDirection !== 'ALL' && t.side !== filterDirection) return false;
@@ -219,29 +257,35 @@ export const BottomDrawer: React.FC = () => {
       }
       return true;
     });
-  }, [journalSourceTrades, filterSession, filterDirection, filterTag, filterHour]);
+  }, [open, tab, journalSourceTrades, filterSession, filterDirection, filterTag, filterHour]);
 
   const analytics = useMemo(
-    () => computePerformanceAnalytics(journalSourceTrades, journalStartingBalance),
-    [journalSourceTrades, journalStartingBalance]
+    () =>
+      open && tab === 'analytics'
+        ? computePerformanceAnalytics(journalSourceTrades, journalStartingBalance)
+        : null,
+    [open, tab, journalSourceTrades, journalStartingBalance]
   );
 
   const strategyAnalytics = useMemo(
     () =>
-      activeStrategyResult
+      open && tab === 'strategy' && activeStrategyResult
         ? computePerformanceAnalytics(activeStrategyResult.trades, startingBalance)
         : null,
-    [activeStrategyResult, startingBalance]
+    [open, tab, activeStrategyResult, startingBalance]
   );
 
   const loadCandlesForStrategy = async (): Promise<{
     candles: Candle[];
     provenance: DataProvenance;
   } | null> => {
+    if (!activePane) return null;
     const prov = getSymbolProvenance(activePane.symbol, customDatasets);
     if (prov === 'none') {
       setStrategyError(
-        `No real market data loaded for ${INSTRUMENTS[activePane.symbol].ticker}. Sync real data in Data Manager or import a CSV.`
+        isBlindHidden
+          ? 'No real market data loaded for this session. Sync real data in Data Manager or import a CSV.'
+          : `No real market data loaded for ${safeTicker(activePane.symbol)}. Sync real data in Data Manager or import a CSV.`
       );
       return null;
     }
@@ -264,7 +308,7 @@ export const BottomDrawer: React.FC = () => {
   };
 
   const handleRunStrategy = async (overrideParams?: Record<string, number>) => {
-    if (!activeStrategy || strategyRunning) return;
+    if (!activePane || !activeStrategy || strategyRunning) return;
     setStrategyRunning(true);
     setStrategyError(null);
     try {
@@ -297,7 +341,9 @@ export const BottomDrawer: React.FC = () => {
         setStrategyError(null);
         setActiveStrategyResult({ ...result, provenance: loaded.provenance });
         showToast(
-          `Strategy complete (${loaded.provenance}): ${result.trades.length} trades on ${INSTRUMENTS[activePane.symbol].ticker} (${activePane.timeframe})`
+          isBlindHidden
+            ? `Strategy complete (${loaded.provenance}): ${result.trades.length} trades (${activePane.timeframe})`
+            : `Strategy complete (${loaded.provenance}): ${result.trades.length} trades on ${safeTicker(activePane.symbol)} (${activePane.timeframe})`
         );
       }
     } catch (err) {
@@ -308,7 +354,7 @@ export const BottomDrawer: React.FC = () => {
   };
 
   const handleOptimize = async () => {
-    if (!activeStrategy || strategyRunning) return;
+    if (!activePane || !activeStrategy || strategyRunning) return;
     setStrategyRunning(true);
     setStrategyError(null);
     try {
@@ -346,6 +392,7 @@ export const BottomDrawer: React.FC = () => {
   };
 
   const handleExportJournalCsv = () => {
+    const csvCell = (s: string) => `"${s.replace(/"/g, '""')}"`;
     const header =
       'id,symbol,side,timeframe,entryTime,exitTime,durationSec,entryPrice,exitPrice,lots,pnlUsd,rMultiple,plannedR,maeR,mfeR,session,followedPlan,tags,mistakes,checklist,notes';
     const rows = filteredJournalTrades.map((t) =>
@@ -367,10 +414,10 @@ export const BottomDrawer: React.FC = () => {
         t.mfeR ?? '',
         t.session,
         t.followedPlan === false ? 'false' : 'true',
-        `"${t.tags.join('|')}"`,
-        `"${(t.mistakes || []).join('|')}"`,
-        `"${(t.checklist || []).join('|')}"`,
-        `"${t.notes.replace(/"/g, '""')}"`,
+        csvCell(t.tags.join('|')),
+        csvCell((t.mistakes || []).join('|')),
+        csvCell((t.checklist || []).join('|')),
+        csvCell(t.notes || ''),
       ].join(',')
     );
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -379,7 +426,7 @@ export const BottomDrawer: React.FC = () => {
     a.href = url;
     a.download = `quantreplay_journal_${Date.now()}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const toggleCompareRun = (runId: string) => {
@@ -394,20 +441,42 @@ export const BottomDrawer: React.FC = () => {
     .map((id) => savedRuns.find((r) => r.id === id))
     .filter((r): r is SavedRun => r != null);
 
-  // Drag handle to resize drawer height
-  const startResize = (e: React.PointerEvent) => {
+  // Drag handle to resize drawer height (pointer capture + cancel + unmount cleanup)
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    resizeCleanupRef.current?.();
+    const target = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
     const startY = e.clientY;
     const startH = height;
+    const maxH = Math.max(160, Math.floor((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.78));
     const onMove = (ev: PointerEvent) => {
-      setBottomDrawerHeight(startH + (startY - ev.clientY));
+      const next = Math.max(120, Math.min(maxH, startH + (startY - ev.clientY)));
+      setBottomDrawerHeight(next);
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      try {
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
     };
+    resizeCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
+
+  if (!activePane) return null;
 
   return (
     <section
@@ -420,7 +489,7 @@ export const BottomDrawer: React.FC = () => {
       {open && (
         <div
           onPointerDown={startResize}
-          className="h-1 cursor-ns-resize hover:bg-[#2962FF]/60 transition-colors shrink-0"
+          className="h-1.5 -mt-0.5 cursor-ns-resize touch-none hover:bg-[#2962FF]/60 transition-colors shrink-0"
         />
       )}
 
@@ -1303,7 +1372,7 @@ export const BottomDrawer: React.FC = () => {
           )}
 
           {/* TAB 3: PERFORMANCE SUMMARY */}
-          {tab === 'analytics' && (
+          {tab === 'analytics' && analytics && (
             <AnalyticsTab analytics={analytics} startingBalance={journalStartingBalance} />
           )}
 
@@ -1372,13 +1441,13 @@ export const BottomDrawer: React.FC = () => {
                         </tr>
                         <tr>
                           <td className="px-2.5 py-1 text-[#9598A1]">Profit Factor</td>
-                          <td className="px-2.5 py-1 text-right">{comparedRuns[0].profitFactor.toFixed(2)}</td>
-                          <td className="px-2.5 py-1 text-right">{comparedRuns[1].profitFactor.toFixed(2)}</td>
+                          <td className="px-2.5 py-1 text-right">{fmtPf(comparedRuns[0].profitFactor)}</td>
+                          <td className="px-2.5 py-1 text-right">{fmtPf(comparedRuns[1].profitFactor)}</td>
                         </tr>
                         <tr>
                           <td className="px-2.5 py-1 text-[#9598A1]">Max Drawdown</td>
-                          <td className="px-2.5 py-1 text-right text-[#F23645]">-{comparedRuns[0].maxDrawdownPct}%</td>
-                          <td className="px-2.5 py-1 text-right text-[#F23645]">-{comparedRuns[1].maxDrawdownPct}%</td>
+                          <td className="px-2.5 py-1 text-right text-[#F23645]">-{Math.abs(comparedRuns[0].maxDrawdownPct)}%</td>
+                          <td className="px-2.5 py-1 text-right text-[#F23645]">-{Math.abs(comparedRuns[1].maxDrawdownPct)}%</td>
                         </tr>
                       </tbody>
                     </table>
@@ -1425,7 +1494,7 @@ export const BottomDrawer: React.FC = () => {
                               {run.name}
                             </td>
                             <td className="py-1.5 pr-2">
-                              {maskRun ? 'HIDDEN' : `${INSTRUMENTS[run.symbol].ticker} ${run.timeframe}`}
+                              {maskRun ? 'HIDDEN' : `${safeTicker(run.symbol)} ${run.timeframe}`}
                             </td>
                             <td className="py-1.5 pr-2">
                               <span
@@ -1460,10 +1529,10 @@ export const BottomDrawer: React.FC = () => {
                               {run.netR}R · {run.netPnlUsd >= 0 ? '+' : ''}${run.netPnlUsd.toFixed(0)}
                             </td>
                             <td className="py-1.5 pr-2 text-right">
-                              {run.winRatePct}% · {run.profitFactor.toFixed(2)}
+                              {run.winRatePct}% · {fmtPf(run.profitFactor)}
                             </td>
                             <td className="py-1.5 pr-2 text-right text-[#F23645]">
-                              -{run.maxDrawdownPct}%
+                              -{Math.abs(run.maxDrawdownPct)}%
                             </td>
                             <td className="py-1.5 text-right space-x-1 whitespace-nowrap">
                               <button
@@ -1597,7 +1666,7 @@ export const BottomDrawer: React.FC = () => {
                       >
                         <div className="min-w-0">
                           <span className="font-semibold text-[#60A5FA]">
-                            Auto Market Preset · {INSTRUMENTS[activePane.symbol].ticker}:
+                            Auto Market Preset · {isBlindHidden ? 'HIDDEN' : safeTicker(activePane.symbol)}:
                           </span>{' '}
                           <span className="text-[#DBDBDB] font-mono">
                             {preset.config.entryPeriod}/{preset.config.exitPeriod} · {preset.config.atrMult.toFixed(1)}× ATR ·{' '}
@@ -1610,7 +1679,11 @@ export const BottomDrawer: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setParamValues(turtleConfigToParamMap(preset.config));
-                            showToast(`Reset Turtle Trend defaults for ${INSTRUMENTS[activePane.symbol].ticker}`);
+                            showToast(
+                              isBlindHidden
+                                ? 'Reset Turtle Trend defaults for active session'
+                                : `Reset Turtle Trend defaults for ${safeTicker(activePane.symbol)}`
+                            );
                           }}
                           className="px-2 py-0.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-[10px] font-medium shrink-0"
                         >
@@ -1664,9 +1737,12 @@ export const BottomDrawer: React.FC = () => {
                               max={p.max}
                               step={p.step}
                               value={paramValues[p.key] ?? p.value}
-                              onChange={(e) =>
-                                setParamValues((prev) => ({ ...prev, [p.key]: Number(e.target.value) }))
-                              }
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                if (Number.isFinite(v)) {
+                                  setParamValues((prev) => ({ ...prev, [p.key]: v }));
+                                }
+                              }}
                               className="w-14 bg-transparent text-right font-mono text-[#DBDBDB] focus:outline-none"
                             />
                           </label>
@@ -1805,7 +1881,7 @@ export const BottomDrawer: React.FC = () => {
                   ) : (
                     <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center p-4 border border-[#2E2E2E] rounded bg-[#0F0F0F] text-[#9598A1]">
                       <p className="text-xs text-[#DBDBDB] font-medium mb-1">
-                        Ready to test on {INSTRUMENTS[activePane.symbol].ticker} ({activePane.timeframe})
+                        Ready to test on {isBlindHidden ? 'active session' : safeTicker(activePane.symbol)} ({activePane.timeframe})
                       </p>
                       <p className="text-[11px]">
                         Strategies run in an isolated Web Worker (10s watchdog) so the UI never freezes.
@@ -1853,19 +1929,34 @@ export const BottomDrawer: React.FC = () => {
         </div>
       )}
 
-      {/* Screenshot Lightbox Modal */}
-      {previewImg && (
-        <div
-          onClick={closePreview}
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6"
-        >
-          <img
-            src={previewImg.url}
-            alt="Trade chart snapshot"
-            className="max-w-full max-h-full rounded border border-[#2E2E2E] shadow-2xl"
-          />
-        </div>
-      )}
+      {/* Screenshot Lightbox Modal (portaled above BottomDrawer stacking context) */}
+      {previewImg &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Trade chart snapshot preview"
+            onClick={closePreview}
+            className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-6"
+          >
+            <button
+              type="button"
+              onClick={closePreview}
+              aria-label="Close snapshot preview"
+              className="absolute top-4 right-4 px-2.5 py-1 rounded bg-[#1E1E1E] border border-[#3D3D3D] text-xs text-[#F2F2F2] hover:bg-[#2E2E2E]"
+            >
+              Close (Esc)
+            </button>
+            <img
+              src={previewImg.url}
+              alt="Trade chart snapshot"
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-full rounded border border-[#2E2E2E] shadow-2xl"
+            />
+          </div>,
+          document.body
+        )}
     </section>
   );
 };

@@ -212,7 +212,8 @@ export function stitchHistoricalPartialCandle(
     for (let i = 0; i < inBucket.length; i++) {
       if (inBucket[i].high > high) high = inBucket[i].high;
       if (inBucket[i].low < low) low = inBucket[i].low;
-      volume += inBucket[i].volume;
+      const v = inBucket[i].volume;
+      if (Number.isFinite(v) && v >= 0) volume += v;
     }
     base.push({
       time: bucketStartSec,

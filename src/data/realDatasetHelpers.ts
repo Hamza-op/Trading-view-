@@ -24,15 +24,66 @@ export function registerRealDatasetBounds(symbol: SymbolId, minTime: number, max
   SYMBOL_TIME_BOUNDS.set(symbol, { minTime, maxTime });
 }
 
+function findLastIndexAtOrBefore(candles: Candle[], ts: number): number {
+  let lo = 0;
+  let hi = candles.length - 1;
+  let best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (candles[mid].time <= ts) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
+function findFirstIndexAfter(candles: Candle[], ts: number): number {
+  let lo = 0;
+  let hi = candles.length - 1;
+  let best = candles.length;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (candles[mid].time > ts) {
+      best = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return best;
+}
+
+function ensureAscending(candles: Candle[]): Candle[] {
+  if (candles.length <= 1) return candles;
+  for (let i = 1; i < candles.length; i++) {
+    if (candles[i].time < candles[i - 1].time) {
+      return [...candles].sort((a, b) => a.time - b.time);
+    }
+  }
+  return candles;
+}
+
 export function getDatasetTimeBounds(
   symbol: SymbolId,
   customCandles?: Candle[]
 ): { minTime: number; maxTime: number } {
   if (customCandles && customCandles.length > 0) {
-    return {
-      minTime: customCandles[0].time,
-      maxTime: customCandles[customCandles.length - 1].time,
-    };
+    const first = customCandles[0].time;
+    const last = customCandles[customCandles.length - 1].time;
+    if (first <= last) {
+      return { minTime: first, maxTime: last };
+    }
+    let minTime = first;
+    let maxTime = first;
+    for (let i = 1; i < customCandles.length; i++) {
+      const t = customCandles[i].time;
+      if (t < minTime) minTime = t;
+      if (t > maxTime) maxTime = t;
+    }
+    return { minTime, maxTime };
   }
   const realBounds = SYMBOL_TIME_BOUNDS.get(symbol);
   if (realBounds) return realBounds;
@@ -55,12 +106,17 @@ export function aggregateCandlesNoLookAhead(
   symbol?: SymbolId
 ): Candle[] {
   if (sourceCandles.length === 0) return [];
-  const filtered =
-    replayTimestamp != null
-      ? sourceCandles.filter((c) => c.time <= replayTimestamp)
-      : sourceCandles;
-  if (filtered.length === 0) return [];
-  return aggregateCandlesByTimeframe(filtered, timeframe, symbol);
+  if (replayTimestamp == null) {
+    return aggregateCandlesByTimeframe(sourceCandles, timeframe, symbol);
+  }
+  const sorted = ensureAscending(sourceCandles);
+  const lastIdx = findLastIndexAtOrBefore(sorted, replayTimestamp);
+  if (lastIdx < 0) return [];
+  return aggregateCandlesByTimeframe(
+    lastIdx === sorted.length - 1 ? sorted : sorted.slice(0, lastIdx + 1),
+    timeframe,
+    symbol
+  );
 }
 
 /**
@@ -75,32 +131,31 @@ export function getImportedChartCandles(
   maxBars = MAX_VIEWPORT_BARS
 ): Candle[] {
   if (!customCandles || customCandles.length === 0) return [];
-  const sorted =
-    customCandles.length > 1 && customCandles[0].time > customCandles[customCandles.length - 1].time
-      ? [...customCandles].sort((a, b) => a.time - b.time)
-      : customCandles;
+  const sorted = ensureAscending(customCandles);
 
-  const filtered =
-    replayTimestamp != null ? sorted.filter((c) => c.time <= replayTimestamp) : sorted;
-  if (filtered.length === 0) return [];
+  const endExclusive =
+    replayTimestamp != null ? findLastIndexAtOrBefore(sorted, replayTimestamp) + 1 : sorted.length;
+  if (endExclusive <= 0) return [];
 
   let nativeSpan = TIMEFRAME_SECONDS['1m'];
-  if (filtered.length >= 2) {
-    const sampleStep = Math.min(20, filtered.length - 1);
+  if (endExclusive >= 2) {
+    const sampleStep = Math.min(20, endExclusive - 1);
     let minDiff = Infinity;
     for (let i = 1; i <= sampleStep; i++) {
-      const d = filtered[i].time - filtered[i - 1].time;
+      const d = sorted[i].time - sorted[i - 1].time;
       if (d > 0 && d < minDiff) minDiff = d;
     }
     if (Number.isFinite(minDiff)) nativeSpan = minDiff;
   }
 
   const targetSpan = TIMEFRAME_SECONDS[timeframe];
-  const result =
-    targetSpan <= nativeSpan
-      ? filtered
-      : aggregateCandlesByTimeframe(filtered, timeframe, symbol);
+  if (targetSpan <= nativeSpan) {
+    const startIdx = Math.max(0, endExclusive - maxBars);
+    return sorted.slice(startIdx, endExclusive);
+  }
 
+  const filtered = endExclusive === sorted.length ? sorted : sorted.slice(0, endExclusive);
+  const result = aggregateCandlesByTimeframe(filtered, timeframe, symbol);
   return result.length > maxBars ? result.slice(result.length - maxBars) : result;
 }
 
@@ -113,10 +168,14 @@ export function getImportedReplayExecutionBars(
   customCandles?: Candle[]
 ): Candle[] {
   if (!customCandles || customCandles.length === 0 || toInclusive <= fromExclusive) return [];
+  const sorted = ensureAscending(customCandles);
+  const startIdx = findFirstIndexAfter(sorted, fromExclusive);
+  if (startIdx >= sorted.length) return [];
   const out: Candle[] = [];
-  for (let i = 0; i < customCandles.length; i++) {
-    const c = customCandles[i];
-    if (c.time > fromExclusive && c.time <= toInclusive) out.push(c);
+  for (let i = startIdx; i < sorted.length; i++) {
+    const c = sorted[i];
+    if (c.time > toInclusive) break;
+    out.push(c);
   }
   return out;
 }
@@ -134,17 +193,7 @@ export function snapTimestampToAvailableData(
   if (!customCandles || customCandles.length === 0) {
     return Math.floor(clamped / 60) * 60;
   }
-  let lo = 0;
-  let hi = customCandles.length - 1;
-  let bestIdx = 0;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    if (customCandles[mid].time <= clamped) {
-      bestIdx = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return customCandles[bestIdx].time;
+  const sorted = ensureAscending(customCandles);
+  const bestIdx = findLastIndexAtOrBefore(sorted, clamped);
+  return sorted[Math.max(0, bestIdx)].time;
 }

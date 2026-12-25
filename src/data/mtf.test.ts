@@ -608,7 +608,98 @@ test('applyLiveCandleTick heals intermediate gaps and protects wicks from flat s
   assert.equal(mid[1].high, 3657.2);
 });
 
+test('replayHelpers: no-op ticks/merges preserve array reference and recentBars never double-counts volume', async () => {
+  const { applyLiveCandleTick, mergeExecBarsIntoChartCandles } = await import('./replayHelpers');
+  const t1200 = Math.floor(Date.UTC(2025, 4, 5, 12, 0, 0) / 1000);
 
+  // Older exec bars do NOT clone existing array
+  const existing: Candle[] = [
+    { time: t1200, open: 100, high: 105, low: 99, close: 103, volume: 50 },
+    { time: t1200 + 300, open: 103, high: 106, low: 102, close: 105, volume: 20 },
+  ];
+  const mergedNoop = mergeExecBarsIntoChartCandles(
+    existing,
+    [{ time: t1200 - 60, open: 98, high: 99, low: 97, close: 98.5, volume: 10 }],
+    '5m'
+  );
+  assert.equal(mergedNoop, existing, 'mergeExecBarsIntoChartCandles must avoid cloning on no-op');
 
+  // Unchanged 1m recentBars returns exact same reference
+  const r1mNoop = applyLiveCandleTick(
+    existing,
+    existing[1],
+    '1m',
+    { time: existing[1].time, volume: existing[1].volume },
+    [existing[1]]
+  );
+  assert.equal(r1mNoop.changed, false);
+  assert.equal(r1mNoop.candles, existing);
 
+  // Regression: recentBars containing an earlier minute (12:06) while prevLive1m is already at 12:07
+  // must NOT move prevLive1m backwards and double-count 12:07's volume!
+  const htf: Candle[] = [
+    { time: t1200 + 300, open: 103, high: 106, low: 102, close: 105, volume: 100 },
+  ];
+  const res = applyLiveCandleTick(
+    htf,
+    { time: t1200 + 420, open: 104, high: 106, low: 103, close: 105, volume: 30 },
+    '5m',
+    { time: t1200 + 420, volume: 30 },
+    [
+      { time: t1200 + 360, open: 103, high: 104, low: 102.5, close: 104, volume: 15 },
+      { time: t1200 + 420, open: 104, high: 106, low: 103, close: 105, volume: 30 },
+    ]
+  );
+  assert.equal(res.candles[0].volume, 100, 'Must NOT double-count 12:07 volume when 12:06 precedes it in recentBars');
+  assert.equal(res.nextLive1m.time, t1200 + 420);
+  assert.equal(res.nextLive1m.volume, 30);
+});
 
+test('realDatasetHelpers: binary search handles unsorted inputs and strict (from, to] ranges accurately', async () => {
+  const {
+    aggregateCandlesNoLookAhead,
+    getDatasetTimeBounds,
+    getImportedChartCandles,
+    getImportedReplayExecutionBars,
+    snapTimestampToAvailableData,
+  } = await import('./realDatasetHelpers');
+
+  const t0 = 1700000100; // exact 5m UTC boundary
+  const unsorted: Candle[] = [
+    { time: t0 + 180, open: 103, high: 104, low: 102, close: 103.5, volume: 4 },
+    { time: t0, open: 100, high: 101, low: 99, close: 100.5, volume: 1 },
+    { time: t0 + 120, open: 102, high: 103, low: 101, close: 102.5, volume: 3 },
+    { time: t0 + 60, open: 101, high: 102, low: 100, close: 101.5, volume: 2 },
+  ];
+
+  assert.deepEqual(getDatasetTimeBounds('BTCUSD', unsorted), {
+    minTime: t0,
+    maxTime: t0 + 180,
+  });
+
+  const exec = getImportedReplayExecutionBars(t0, t0 + 120, unsorted);
+  assert.deepEqual(
+    exec.map((b) => b.time),
+    [t0 + 60, t0 + 120]
+  );
+
+  const imported = getImportedChartCandles('BTCUSD', '1m', t0 + 120, unsorted, 2);
+  assert.deepEqual(
+    imported.map((b) => b.time),
+    [t0 + 60, t0 + 120]
+  );
+
+  const agg = aggregateCandlesNoLookAhead(unsorted, '5m', t0 + 120);
+  assert.equal(agg.length, 1);
+  assert.equal(agg[0].close, 102.5);
+  assert.equal(agg[0].volume, 6);
+
+  assert.equal(snapTimestampToAvailableData('BTCUSD', t0 + 90, unsorted), t0 + 60);
+});
+
+test('db.unpackCandles guards corrupt or misaligned ArrayBuffers safely', async () => {
+  const { unpackCandles } = await import('./db');
+  assert.deepEqual(unpackCandles(new ArrayBuffer(0)), []);
+  assert.deepEqual(unpackCandles(new ArrayBuffer(7)), []); // Not 8-byte aligned
+  assert.deepEqual(unpackCandles(new ArrayBuffer(13)), []);
+});

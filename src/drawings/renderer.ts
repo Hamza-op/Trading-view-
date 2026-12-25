@@ -16,7 +16,7 @@ import {
   calcWickStrategy,
 } from '../indicators/priceAction';
 import { ALL_DRAWING_TOOLS } from './catalog';
-import { CanvasMapper, ScreenPoint, getDrawingAnchors, hexToRgba } from './math';
+import { CanvasMapper, ScreenPoint, getDrawingAnchorEntries, hexToRgba, normalizeHexColor } from './math';
 import { renderTrendDrawing } from './trend/renderTrend';
 import { renderFibDrawing } from './fib/renderFib';
 import { renderPatternDrawing } from './patterns/renderPatterns';
@@ -57,18 +57,62 @@ function renderSingleDrawing(
   isHovered: boolean,
   hoveredAnchorIndex = -1
 ) {
-  const pts: ScreenPoint[] = [];
-  for (const p of drawing.points) {
-    const x = mapper.timeToX(p.time);
-    const y = mapper.priceToY(p.price);
-    if (x != null && y != null) {
-      pts.push({ x, y });
-    }
-  }
-  if (pts.length === 0) return;
-
+  if (drawing.points.length === 0) return;
+  const plotW = mapper.plotWidth ?? mapper.width;
+  const plotH = mapper.plotHeight ?? mapper.height;
   const def = ALL_DRAWING_TOOLS[drawing.tool];
   const cat = def?.category;
+
+  const isFreehandOrPolyline =
+    drawing.tool === 'brush' ||
+    drawing.tool === 'highlighter' ||
+    drawing.tool === 'path' ||
+    drawing.tool === 'polyline';
+
+  const mappedPts: Array<ScreenPoint | null> = drawing.points.map((p) => {
+    const x = mapper.timeToX(p.time);
+    const y = mapper.priceToY(p.price);
+    if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y };
+  });
+
+  let pts: ScreenPoint[] = [];
+  if (drawing.tool === 'horizontal_line' && drawing.points[0]) {
+    const y0 = mapper.priceToY(drawing.points[0].price);
+    if (y0 == null || !Number.isFinite(y0)) return;
+    const x0 = mapper.timeToX(drawing.points[0].time);
+    pts = [{ x: x0 != null && Number.isFinite(x0) ? x0 : plotW / 2, y: y0 }];
+  } else if (drawing.tool === 'vertical_line' && drawing.points[0]) {
+    const x0 = mapper.timeToX(drawing.points[0].time);
+    if (x0 == null || !Number.isFinite(x0)) return;
+    const y0 = mapper.priceToY(drawing.points[0].price);
+    pts = [{ x: x0, y: y0 != null && Number.isFinite(y0) ? y0 : plotH / 2 }];
+  } else if (isFreehandOrPolyline) {
+    pts = mappedPts.filter((p): p is ScreenPoint => p != null);
+    if (pts.length === 0) return;
+  } else if (drawing.tool === 'long_position' || drawing.tool === 'short_position') {
+    if (!mappedPts[0]) return;
+    const rawEndX = drawing.points[1] ? mapper.timeToX(drawing.points[1].time) : null;
+    const endX = rawEndX != null && Number.isFinite(rawEndX) ? rawEndX : null;
+    pts = endX != null ? [mappedPts[0], { x: endX, y: mappedPts[0].y }] : [mappedPts[0]];
+  } else if (drawing.tool === 'anchored_vwap') {
+    if (!mappedPts[0]) return;
+    pts = [mappedPts[0]];
+  } else {
+    // Keep exact index alignment between pts[i] and drawing.points[i] for non-freehand tools
+    if (!mappedPts[0]) return;
+    const requiredSlots = def?.requiredPoints ?? 1;
+    if (requiredSlots >= 2 && drawing.points.length >= 2 && !mappedPts[1]) {
+      return;
+    }
+    // Truncate at first missing trailing slot so sub-renderers never pair pts[i] with wrong drawing.points[i]
+    for (let i = 0; i < mappedPts.length; i++) {
+      const mp = mappedPts[i];
+      if (!mp) break;
+      pts.push(mp);
+    }
+    if (pts.length === 0) return;
+  }
 
   if (drawing.tool === 'measure') {
     renderForecastingDrawing(ctx, drawing, pts, mapper);
@@ -88,31 +132,45 @@ function renderSingleDrawing(
 
   // Draw TradingView-style control anchors when selected or hovered
   if (isSelected || isHovered) {
-    const anchors = getDrawingAnchors(drawing, mapper);
+    const anchorEntries = getDrawingAnchorEntries(drawing, mapper);
+    if (anchorEntries.length === 0) return;
     ctx.save();
+    ctx.setLineDash([]);
 
-    // Text selection box frame (matches TradingView text multi-select)
-    if ((drawing.tool === 'text' || drawing.tool === 'anchored_text') && anchors[0] && isSelected) {
-      const p0 = anchors[0];
+    // Text selection box frame (matches TradingView text multi-select, multiline-aware)
+    if (
+      (drawing.tool === 'text' || drawing.tool === 'anchored_text') &&
+      anchorEntries[0] &&
+      isSelected
+    ) {
+      const p0 = anchorEntries[0].point;
       const fontSize = drawing.style.fontSize || 12;
+      const lineHeight = fontSize * 1.25;
       const weight = drawing.style.bold ? '700' : '500';
       const italic = drawing.style.italic ? 'italic ' : '';
       ctx.font = `${italic}${weight} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
-      const tw = ctx.measureText(drawing.text || 'Note').width;
+      const lines = (drawing.text || 'Note').split('\n');
+      const tw = lines.reduce((m, ln) => Math.max(m, ctx.measureText(ln).width), 0);
+      const th = lines.length * lineHeight;
       ctx.strokeStyle = drawing.locked ? '#787B86' : '#2962FF';
       ctx.lineWidth = 1.25;
-      ctx.strokeRect(p0.x - 5, p0.y - fontSize - 2, tw + 10, fontSize + 8);
+      ctx.strokeRect(p0.x - 5, p0.y - fontSize - 2, tw + 10, th + 6);
     }
 
     // For dense freehand brush/highlighter strokes, draw clean start/mid/end handles instead of every sampled point
     const isDenseFreehand =
-      (drawing.tool === 'brush' || drawing.tool === 'highlighter') && anchors.length > 6;
-    const handleIndices: number[] = isDenseFreehand
-      ? [0, Math.floor(anchors.length / 2), anchors.length - 1]
-      : anchors.map((_, idx) => idx);
+      (drawing.tool === 'brush' || drawing.tool === 'highlighter') && anchorEntries.length > 6;
+    const visibleEntries = isDenseFreehand
+      ? [
+          anchorEntries[0],
+          anchorEntries[Math.floor(anchorEntries.length / 2)],
+          anchorEntries[anchorEntries.length - 1],
+        ]
+      : anchorEntries;
 
-    for (const i of handleIndices) {
-      const a = anchors[i];
+    for (const entry of visibleEntries) {
+      const a = entry.point;
+      const i = entry.index;
       const isHotAnchor = isHovered && hoveredAnchorIndex === i;
       const isRectEdgeMid = drawing.tool === 'rectangle' && i >= 4 && i <= 7;
       const radius = isHotAnchor ? 6 : isSelected ? 4.8 : 4;
@@ -201,8 +259,10 @@ function renderTradingSessions(
 
       ctx.fillStyle = s.color;
       ctx.fillRect(left, 0, right - left, mapper.height);
-      ctx.fillStyle = hexToRgba(s.stroke, 0.75);
-      ctx.fillText(s.name, left + 4, 14);
+      if (right - left >= 24) {
+        ctx.fillStyle = hexToRgba(s.stroke, 0.75);
+        ctx.fillText(s.name, Math.max(4, left + 4), 14);
+      }
     }
   }
   ctx.restore();
@@ -1495,46 +1555,59 @@ export function renderChartOverlay(params: OverlayRenderParams) {
   if (replayHoverX != null) {
     ctx.save();
     ctx.fillStyle = 'rgba(41, 98, 255, 0.09)';
-    ctx.fillRect(replayHoverX, 0, mapper.width - replayHoverX, mapper.height);
+    ctx.fillRect(replayHoverX, 0, Math.max(0, clipW - replayHoverX), clipH);
     ctx.strokeStyle = '#2962FF';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([5, 3]);
     ctx.beginPath();
     ctx.moveTo(replayHoverX, 0);
-    ctx.lineTo(replayHoverX, mapper.height);
+    ctx.lineTo(replayHoverX, clipH);
     ctx.stroke();
 
     ctx.setLineDash([]);
+    const badgeW = 116;
+    const badgeX = Math.max(4, Math.min(clipW - badgeW - 4, replayHoverX - badgeW / 2));
     ctx.fillStyle = '#2962FF';
-    ctx.fillRect(Math.max(4, replayHoverX - 58), 10, 116, 20);
+    ctx.fillRect(badgeX, 10, badgeW, 20);
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Click to Replay Here', Math.max(62, replayHoverX), 23);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Click to Replay Here', badgeX + badgeW / 2, 20.5);
     ctx.restore();
   }
 
   ctx.restore(); // End Pane 0 clip
 
   // 10. TradingView Right Price-Axis Tags (rendered cleanly OVER the right price scale so they are never clipped!)
-  const axisW = Math.max(56, mapper.width - clipW);
+  const axisW = mapper.width - clipW;
   if (!hideDrawings && axisW >= 44) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(clipW, 0, axisW, clipH);
     ctx.clip();
 
+    const getContrastText = (bgColor: string) => {
+      const hex = normalizeHexColor(bgColor, '#2962FF').slice(1);
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      return lum > 0.62 ? '#131722' : '#FFFFFF';
+    };
+
     const drawAxisPriceTag = (price: number, color: string) => {
       const y = mapper.priceToY(price);
-      if (y == null || y < 8 || y > clipH - 8) return;
+      if (y == null || !Number.isFinite(y) || y < 8 || y > clipH - 8) return;
       const lbl = formatPrice(price, mapper.symbol, mapper.invertJpyUsd);
       const tagH = 18;
       ctx.fillStyle = color;
       ctx.fillRect(clipW + 1, y - tagH / 2, axisW - 2, tagH);
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = getContrastText(color);
       ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(lbl, clipW + 6, y + 3.5);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, clipW + 6, y + 0.5);
     };
 
     for (const d of visibleDrawings) {
@@ -1542,6 +1615,9 @@ export function renderChartOverlay(params: OverlayRenderParams) {
         (d.tool === 'horizontal_line' || d.tool === 'horizontal_ray' || d.tool === 'cross_line') &&
         d.points[0]
       ) {
+        if (d.style.showBorder === false || (d.style.strokeOpacity ?? 1) <= 0 || d.style.lineWidth <= 0) {
+          continue;
+        }
         drawAxisPriceTag(d.points[0].price, d.style.strokeColor);
       } else if (
         selectedSet.has(d.id) &&

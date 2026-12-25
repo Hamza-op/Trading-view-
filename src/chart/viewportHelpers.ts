@@ -2,6 +2,7 @@ import { Candle } from '../data/types';
 
 /** O(log N) binary search for exact candle index by timestamp */
 export function findCandleIndexByTime(candles: Candle[], targetTime: number): number {
+  if (!Number.isFinite(targetTime) || candles.length === 0) return -1;
   let lo = 0;
   let hi = candles.length - 1;
   while (lo <= hi) {
@@ -16,7 +17,7 @@ export function findCandleIndexByTime(candles: Candle[], targetTime: number): nu
 
 /** O(log N) binary search for nearest candle index >= targetTime */
 export function findNearestCandleIndexByTime(candles: Candle[], targetTime: number): number {
-  if (candles.length === 0) return -1;
+  if (!Number.isFinite(targetTime) || candles.length === 0) return -1;
   let lo = 0;
   let hi = candles.length - 1;
   while (lo < hi) {
@@ -109,7 +110,8 @@ export function classifyTouchPanAxis(dx: number, dy: number): 'horizontal' | 've
  * and past/future whitespace.
  */
 export function timeToLogicalIndex(time: number, candles: Candle[], tfSec: number): number {
-  const safeTf = Math.max(1, tfSec);
+  const safeTf = Math.max(1, Number.isFinite(tfSec) ? tfSec : 1);
+  if (!Number.isFinite(time)) return 0;
   const len = candles.length;
   if (len === 0) return time / safeTf;
 
@@ -147,8 +149,9 @@ export function timeToLogicalIndex(time: number, candles: Candle[], tfSec: numbe
  * Preserves exact bar-width across weekends, holiday gaps, and future whitespace.
  */
 export function logicalIndexToTime(logical: number, candles: Candle[], tfSec: number): number {
-  const safeTf = Math.max(1, tfSec);
+  const safeTf = Math.max(1, Number.isFinite(tfSec) ? tfSec : 1);
   const len = candles.length;
+  if (!Number.isFinite(logical)) return len > 0 ? candles[len - 1].time : 0;
   if (len === 0) return Math.round(logical * safeTf);
 
   if (logical <= 0) {
@@ -182,15 +185,17 @@ export function translatePointsPreservingSize(
   tfSec: number,
   isLogScale = false
 ): Array<{ time: number; price: number }> {
-  const dp = curPrice - startPrice;
-  const useLogRatio = isLogScale && startPrice > 0 && curPrice > 0;
+  const safeDLogical = Number.isFinite(dLogical) ? dLogical : 0;
+  const dp = Number.isFinite(curPrice) && Number.isFinite(startPrice) ? curPrice - startPrice : 0;
+  const useLogRatio =
+    isLogScale && Number.isFinite(startPrice) && Number.isFinite(curPrice) && startPrice > 0 && curPrice > 0;
   const priceRatio = useLogRatio ? curPrice / startPrice : 1;
 
   return origPoints.map((p, idx) => {
     const baseLogical = origLogicals[idx] ?? timeToLogicalIndex(p.time, candles, tfSec);
-    const nextTime = logicalIndexToTime(baseLogical + dLogical, candles, tfSec);
+    const nextTime = logicalIndexToTime(baseLogical + safeDLogical, candles, tfSec);
     const nextPrice = useLogRatio && p.price > 0 ? p.price * priceRatio : p.price + dp;
-    return { time: nextTime, price: nextPrice };
+    return { time: nextTime, price: Number.isFinite(nextPrice) ? nextPrice : p.price };
   });
 }
 
@@ -207,7 +212,7 @@ export function mapTimeToXMonotonic(
   timeToCoordinate: (t: number) => number | null
 ): number | null {
   if (!Number.isFinite(time) || candles.length === 0) return null;
-  const safeTf = Math.max(1, tfSec);
+  const safeTf = Math.max(1, Number.isFinite(tfSec) ? tfSec : 1);
   const safeSpacing = barSpacing > 0 && Number.isFinite(barSpacing) ? barSpacing : 8;
 
   const direct = timeToCoordinate(time);
@@ -216,17 +221,19 @@ export function mapTimeToXMonotonic(
   const first = candles[0];
   const last = candles[candles.length - 1];
 
-  if (time <= first.time) {
+  if (time < first.time) {
     const xFirst = timeToCoordinate(first.time);
     if (xFirst == null || !Number.isFinite(xFirst)) return null;
     return xFirst + ((time - first.time) / safeTf) * safeSpacing;
   }
+  if (time === first.time) return null;
 
-  if (time >= last.time) {
+  if (time > last.time) {
     const xLast = timeToCoordinate(last.time);
     if (xLast == null || !Number.isFinite(xLast)) return null;
     return xLast + ((time - last.time) / safeTf) * safeSpacing;
   }
+  if (time === last.time) return null;
 
   let lo = 0;
   let hi = candles.length - 1;

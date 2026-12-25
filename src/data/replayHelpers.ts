@@ -46,7 +46,7 @@ function getNyOffsetSec(tsSec: number): number {
   }
   const nyLocalAsUtcSec = Math.floor(Date.UTC(y, m - 1, d, h, min, s) / 1000);
   const offsetSec = nyLocalAsUtcSec - sampleSec;
-  if (nyOffsetHourCache.size > 16384) {
+  if (nyOffsetHourCache.size > 65536) {
     nyOffsetHourCache.clear();
   }
   nyOffsetHourCache.set(hourKey, offsetSec);
@@ -309,6 +309,26 @@ export function aggregateCandlesByTimeframe(
   return out;
 }
 
+function isSortedByTimeAsc(bars: Candle[]): boolean {
+  for (let i = 1; i < bars.length; i++) {
+    if (bars[i].time < bars[i - 1].time) return false;
+  }
+  return true;
+}
+
+function findCandleIndexOrInsertPos(arr: Candle[], ts: number): { foundIdx: number; insertIdx: number } {
+  let lo = 0;
+  let hi = arr.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const mt = arr[mid].time;
+    if (mt === ts) return { foundIdx: mid, insertIdx: mid };
+    if (mt < ts) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return { foundIdx: -1, insertIdx: lo };
+}
+
 /**
  * O(k) pure incremental merger that folds newly stepped 1-minute execution bars
  * onto an existing array of chart candles of timeframe `tf`, preserving exact
@@ -322,14 +342,16 @@ export function mergeExecBarsIntoChartCandles(
 ): Candle[] {
   if (execBars.length === 0) return existing;
 
-  const out = existing.slice();
+  let out: Candle[] | null = null;
+  const ensureOut = () => (out ??= existing.slice());
 
   for (let i = 0; i < execBars.length; i++) {
     const b = execBars[i];
     const bucket = getUtcBucketStart(b.time, tf, symbol);
+    const cur = out ?? existing;
 
-    if (out.length === 0) {
-      out.push({
+    if (cur.length === 0) {
+      ensureOut().push({
         time: bucket,
         open: b.open,
         high: b.high,
@@ -340,11 +362,12 @@ export function mergeExecBarsIntoChartCandles(
       continue;
     }
 
-    const lastIdx = out.length - 1;
-    const last = out[lastIdx];
+    const lastIdx = cur.length - 1;
+    const last = cur[lastIdx];
 
     if (bucket === last.time) {
-      out[lastIdx] = {
+      const target = ensureOut();
+      target[lastIdx] = {
         time: last.time,
         open: last.open,
         high: Math.max(last.high, b.high),
@@ -353,7 +376,7 @@ export function mergeExecBarsIntoChartCandles(
         volume: last.volume + b.volume,
       };
     } else if (bucket > last.time) {
-      out.push({
+      ensureOut().push({
         time: bucket,
         open: b.open,
         high: b.high,
@@ -365,7 +388,7 @@ export function mergeExecBarsIntoChartCandles(
     // Older bars (< last.time) are already reflected in history; ignore safely
   }
 
-  return out;
+  return out ?? existing;
 }
 
 function isFlatBar(c: Candle): boolean {
@@ -426,39 +449,52 @@ export function applyLiveCandleTick(
   // reconcile the matching/latest bucket directly so mid-candle opens match TradingView 1:1.
   const directTfBar = tf !== '1m' ? tfCandles?.[tf] : undefined;
   if (directTfBar) {
-    const work = existing.slice();
+    let work: Candle[] | null = null;
+    const ensureWork = () => (work ??= existing.slice());
     let changed = false;
     let reconciledPastBar = false;
 
     // First fold any finalized recent 1m bars older than directTfBar so intermediate buckets self-heal
     if (recentBars && recentBars.length > 0) {
-      const olderMins = recentBars
-        .filter((b) => getUtcBucketStart(b.time, tf, symbol) < directTfBar.time)
-        .sort((a, b) => a.time - b.time);
+      const olderMins = recentBars.filter((b) => getUtcBucketStart(b.time, tf, symbol) < directTfBar.time);
       if (olderMins.length > 0) {
+        if (!isSortedByTimeAsc(olderMins)) {
+          olderMins.sort((a, b) => a.time - b.time);
+        }
         const rolled = aggregateCandlesByTimeframe(olderMins, tf, symbol);
+        // Track last minute seen per rolled bucket so partial recentBars never clobber a newer close
+        const lastMinByBucket = new Map<number, number>();
+        for (let i = 0; i < olderMins.length; i++) {
+          const m = olderMins[i];
+          const bk = getUtcBucketStart(m.time, tf, symbol);
+          const prevM = lastMinByBucket.get(bk);
+          if (prevM === undefined || m.time > prevM) lastMinByBucket.set(bk, m.time);
+        }
         for (let i = 0; i < rolled.length; i++) {
           const rb = rolled[i];
-          const existingIdx = work.findIndex((c) => c.time === rb.time);
-          if (existingIdx >= 0) {
-            const cur = work[existingIdx];
+          const arr = work ?? existing;
+          const { foundIdx, insertIdx } = findCandleIndexOrInsertPos(arr, rb.time);
+          if (foundIdx >= 0) {
+            const cur = arr[foundIdx];
             const nextH = Math.max(cur.high, rb.high);
             const nextL = Math.min(cur.low, rb.low);
-            if (nextH !== cur.high || nextL !== cur.low || rb.close !== cur.close) {
-              work[existingIdx] = {
+            const lastMin = lastMinByBucket.get(rb.time);
+            const isClosingMin =
+              lastMin != null && getUtcBucketStart(lastMin + 60, tf, symbol) > rb.time;
+            const nextC = isClosingMin ? rb.close : cur.close;
+            if (nextH !== cur.high || nextL !== cur.low || nextC !== cur.close) {
+              ensureWork()[foundIdx] = {
                 ...cur,
                 high: nextH,
                 low: nextL,
-                close: rb.close,
+                close: nextC,
                 volume: rb.volume > cur.volume ? rb.volume : cur.volume,
               };
               changed = true;
-              if (existingIdx < work.length - 1) reconciledPastBar = true;
+              if (foundIdx < arr.length - 1) reconciledPastBar = true;
             }
-          } else if (rb.time > work[0].time) {
-            let insertAt = work.length;
-            while (insertAt > 0 && work[insertAt - 1].time > rb.time) insertAt--;
-            work.splice(insertAt, 0, rb);
+          } else if (rb.time > arr[0].time) {
+            ensureWork().splice(insertIdx, 0, rb);
             changed = true;
             reconciledPastBar = true;
           }
@@ -466,11 +502,12 @@ export function applyLiveCandleTick(
       }
     }
 
-    const prevLastIdx = work.length - 1;
-    const last = work[prevLastIdx];
+    const curAfterRoll = work ?? existing;
+    const prevLastIdx = curAfterRoll.length - 1;
+    const last = curAfterRoll[prevLastIdx];
 
     if (directTfBar.time > last.time) {
-      work.push({ ...directTfBar });
+      ensureWork().push({ ...directTfBar });
       changed = true;
     } else if (directTfBar.time === last.time) {
       const merged = mergeSameBucketCandle(last, directTfBar);
@@ -481,11 +518,11 @@ export function applyLiveCandleTick(
         last.close !== merged.close ||
         last.volume !== merged.volume
       ) {
-        work[prevLastIdx] = merged;
+        ensureWork()[prevLastIdx] = merged;
         changed = true;
       }
-    } else if (prevLastIdx - 1 >= 0 && work[prevLastIdx - 1].time === directTfBar.time) {
-      const prevBar = work[prevLastIdx - 1];
+    } else if (prevLastIdx - 1 >= 0 && curAfterRoll[prevLastIdx - 1].time === directTfBar.time) {
+      const prevBar = curAfterRoll[prevLastIdx - 1];
       const merged = mergeSameBucketCandle(prevBar, directTfBar);
       if (
         prevBar.open !== merged.open ||
@@ -493,7 +530,7 @@ export function applyLiveCandleTick(
         prevBar.low !== merged.low ||
         prevBar.close !== merged.close
       ) {
-        work[prevLastIdx - 1] = merged;
+        ensureWork()[prevLastIdx - 1] = merged;
         changed = true;
         reconciledPastBar = true;
       }
@@ -501,10 +538,11 @@ export function applyLiveCandleTick(
 
     // Also update current bucket from liveBar if liveBar belongs to a newer bucket than directTfBar
     const liveBucket = getUtcBucketStart(liveBar.time, tf, symbol);
-    const curLastIdx = work.length - 1;
-    const curLast = work[curLastIdx];
+    const curFinal = work ?? existing;
+    const curLastIdx = curFinal.length - 1;
+    const curLast = curFinal[curLastIdx];
     if (liveBucket > curLast.time) {
-      work.push({
+      ensureWork().push({
         time: liveBucket,
         open: liveBar.open,
         high: liveBar.high,
@@ -521,7 +559,7 @@ export function applyLiveCandleTick(
         nextLow !== curLast.low ||
         liveBar.close !== curLast.close
       ) {
-        work[curLastIdx] = {
+        ensureWork()[curLastIdx] = {
           ...curLast,
           high: nextHigh,
           low: nextLow,
@@ -531,49 +569,60 @@ export function applyLiveCandleTick(
       }
     }
 
-    if (!changed) {
+    const getWork = (): Candle[] | null => work;
+    const finalWork = getWork();
+    if (!changed || !finalWork) {
       return { candles: existing, changed: false, reconciledPastBar: false, nextLive1m };
     }
-    const bounded = work.length >= 5500 ? work.slice(work.length - 5000) : work;
+    const bounded = finalWork.length >= 5500 ? finalWork.slice(finalWork.length - 5000) : finalWork;
     return { candles: bounded, changed: true, reconciledPastBar, nextLive1m };
   }
 
   // Reconcile recent authoritative 1m bars (e.g. last 2-12 completed + forming minutes)
   // so low timeframes (1m/3m/5m/15m) finalize closed bars with exact OHLC and auto-heal any gaps.
   if (recentBars && recentBars.length > 0) {
-    const sorted = recentBars.slice().sort((a, b) => a.time - b.time);
-    let out: Candle[] | null = null;
+    const sorted = isSortedByTimeAsc(recentBars)
+      ? recentBars
+      : recentBars.slice().sort((a, b) => a.time - b.time);
     let changed = false;
     let reconciledPastBar = false;
     let curPrevLive1m = prevLive1m ?? null;
+    let work: Candle[] | null = null;
+    const ensureWork = () => (work ??= existing.slice());
+    const getWork = (): Candle[] | null => work;
 
     if (tf === '1m') {
-      const work = existing.slice();
       for (let i = 0; i < sorted.length; i++) {
         const b = sorted[i];
-        const lastIdx = work.length - 1;
-        const last = work[lastIdx];
+        const arr = work ?? existing;
+        const lastIdx = arr.length - 1;
+        const last = arr[lastIdx];
         if (b.time > last.time) {
-          work.push({ ...b });
+          ensureWork().push({ ...b });
           changed = true;
         } else {
           // Search near the tail for matching timestamp OR sorted insertion point to heal any gap
-          const scanStart = Math.max(0, work.length - 40);
+          const scanStart = Math.max(0, arr.length - 40);
           let foundIdx = -1;
-          let insertIdx = work.length;
-          for (let j = work.length - 1; j >= scanStart; j--) {
-            if (work[j].time === b.time) {
+          let insertIdx = arr.length;
+          for (let j = arr.length - 1; j >= scanStart; j--) {
+            if (arr[j].time === b.time) {
               foundIdx = j;
               break;
             }
-            if (work[j].time > b.time) {
+            if (arr[j].time > b.time) {
               insertIdx = j;
             } else {
               break;
             }
           }
+          if (foundIdx === -1 && b.time < arr[scanStart].time && b.time > arr[0].time) {
+            const bin = findCandleIndexOrInsertPos(arr, b.time);
+            foundIdx = bin.foundIdx;
+            insertIdx = bin.insertIdx;
+          }
           if (foundIdx >= 0) {
-            const cur = work[foundIdx];
+            const cur = arr[foundIdx];
             const merged = mergeSameBucketCandle(cur, b);
             if (
               cur.open !== merged.open ||
@@ -582,19 +631,20 @@ export function applyLiveCandleTick(
               cur.close !== merged.close ||
               cur.volume !== merged.volume
             ) {
-              work[foundIdx] = merged;
+              ensureWork()[foundIdx] = merged;
               changed = true;
-              if (foundIdx < work.length - 1) reconciledPastBar = true;
+              if (foundIdx < arr.length - 1) reconciledPastBar = true;
             }
-          } else if (b.time > work[0].time && insertIdx < work.length) {
-            work.splice(insertIdx, 0, { ...b });
+          } else if (b.time > arr[0].time && insertIdx < arr.length) {
+            ensureWork().splice(insertIdx, 0, { ...b });
             changed = true;
             reconciledPastBar = true;
           }
         }
       }
-      if (!changed) {
-        const lastRecent = sorted[sorted.length - 1];
+      const lastRecent = sorted[sorted.length - 1];
+      const finalWork = getWork();
+      if (!changed || !finalWork) {
         return {
           candles: existing,
           changed: false,
@@ -602,8 +652,7 @@ export function applyLiveCandleTick(
           nextLive1m: { time: lastRecent.time, volume: lastRecent.volume },
         };
       }
-      const bounded = work.length >= 5500 ? work.slice(work.length - 5000) : work;
-      const lastRecent = sorted[sorted.length - 1];
+      const bounded = finalWork.length >= 5500 ? finalWork.slice(finalWork.length - 5000) : finalWork;
       return {
         candles: bounded,
         changed: true,
@@ -614,15 +663,15 @@ export function applyLiveCandleTick(
 
     // Higher timeframes (3m, 5m, 15m, 30m, 1H+): fold each recent 1m bar in order so
     // any finalized minute or backfilled gap updates or inserts its bucket cleanly.
-    const work = existing.slice();
     for (let i = 0; i < sorted.length; i++) {
       const b = sorted[i];
       const bucket = getUtcBucketStart(b.time, tf, symbol);
-      const lastIdx = work.length - 1;
-      const last = work[lastIdx];
+      const arr = work ?? existing;
+      const lastIdx = arr.length - 1;
+      const last = arr[lastIdx];
 
       if (bucket > last.time) {
-        work.push({
+        ensureWork().push({
           time: bucket,
           open: b.open,
           high: b.high,
@@ -631,7 +680,9 @@ export function applyLiveCandleTick(
           volume: b.volume,
         });
         changed = true;
-        curPrevLive1m = { time: b.time, volume: b.volume };
+        if (!curPrevLive1m || b.time >= curPrevLive1m.time) {
+          curPrevLive1m = { time: b.time, volume: b.volume };
+        }
       } else if (bucket === last.time) {
         let nextVolume = last.volume;
         if (curPrevLive1m && curPrevLive1m.time === b.time) {
@@ -641,14 +692,14 @@ export function applyLiveCandleTick(
         }
         const nextHigh = Math.max(last.high, b.high);
         const nextLow = Math.min(last.low, b.low);
-        const nextClose = b.close;
+        const nextClose = !curPrevLive1m || b.time >= curPrevLive1m.time ? b.close : last.close;
         if (
           nextHigh !== last.high ||
           nextLow !== last.low ||
           nextClose !== last.close ||
           nextVolume !== last.volume
         ) {
-          work[lastIdx] = {
+          ensureWork()[lastIdx] = {
             time: last.time,
             open: last.open,
             high: nextHigh,
@@ -658,32 +709,40 @@ export function applyLiveCandleTick(
           };
           changed = true;
         }
-        curPrevLive1m = { time: b.time, volume: b.volume };
+        // Never move curPrevLive1m backwards, or the next minute in sorted[] would double-count volume
+        if (!curPrevLive1m || b.time >= curPrevLive1m.time) {
+          curPrevLive1m = { time: b.time, volume: b.volume };
+        }
       } else {
         // Reconcile or insert preceding bucket near the tail
-        const scanStart = Math.max(0, work.length - 20);
+        const scanStart = Math.max(0, arr.length - 20);
         let foundIdx = -1;
-        let insertIdx = work.length;
-        for (let j = work.length - 1; j >= scanStart; j--) {
-          if (work[j].time === bucket) {
+        let insertIdx = arr.length;
+        for (let j = arr.length - 1; j >= scanStart; j--) {
+          if (arr[j].time === bucket) {
             foundIdx = j;
             break;
           }
-          if (work[j].time > bucket) {
+          if (arr[j].time > bucket) {
             insertIdx = j;
           } else {
             break;
           }
         }
+        if (foundIdx === -1 && bucket < arr[scanStart].time && bucket > arr[0].time) {
+          const bin = findCandleIndexOrInsertPos(arr, bucket);
+          foundIdx = bin.foundIdx;
+          insertIdx = bin.insertIdx;
+        }
         if (foundIdx >= 0) {
-          const prevC = work[foundIdx];
+          const prevC = arr[foundIdx];
           const nextHigh = Math.max(prevC.high, b.high);
           const nextLow = Math.min(prevC.low, b.low);
           const isLastMinuteOfBucket =
             getUtcBucketStart(b.time + 60, tf, symbol) > bucket;
           const nextClose = isLastMinuteOfBucket ? b.close : prevC.close;
           if (nextHigh !== prevC.high || nextLow !== prevC.low || nextClose !== prevC.close) {
-            work[foundIdx] = {
+            ensureWork()[foundIdx] = {
               ...prevC,
               high: nextHigh,
               low: nextLow,
@@ -692,8 +751,8 @@ export function applyLiveCandleTick(
             changed = true;
             reconciledPastBar = true;
           }
-        } else if (bucket > work[0].time && insertIdx < work.length) {
-          work.splice(insertIdx, 0, {
+        } else if (bucket > arr[0].time && insertIdx < arr.length) {
+          ensureWork().splice(insertIdx, 0, {
             time: bucket,
             open: b.open,
             high: b.high,
@@ -707,13 +766,17 @@ export function applyLiveCandleTick(
       }
     }
 
-    out = changed ? (work.length >= 5500 ? work.slice(work.length - 5000) : work) : existing;
+    const finalWork = getWork();
+    const out = changed && finalWork ? (finalWork.length >= 5500 ? finalWork.slice(finalWork.length - 5000) : finalWork) : existing;
     const lastRecent = sorted[sorted.length - 1];
     return {
       candles: out,
       changed,
       reconciledPastBar,
-      nextLive1m: { time: lastRecent.time, volume: lastRecent.volume },
+      nextLive1m:
+        curPrevLive1m && curPrevLive1m.time >= lastRecent.time
+          ? curPrevLive1m
+          : { time: lastRecent.time, volume: lastRecent.volume },
     };
   }
 

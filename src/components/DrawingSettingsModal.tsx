@@ -4,7 +4,7 @@ import { DrawingObject, DrawingStyle, Timeframe } from '../data/types';
 import { INSTRUMENTS, TIMEFRAMES } from '../data/instruments';
 import { DEFAULT_FIB_LEVELS, cloneDrawingStyle, createDefaultDrawingStyle } from '../drawings/catalog';
 import { getActiveDrawingAccent, isLightHexColor } from '../chart/chartThemes';
-import { hexToRgba } from '../drawings/math';
+import { hexToRgba, normalizeHexColor } from '../drawings/math';
 import { useTradingStore } from '../store/useTradingStore';
 
 const TV_PALETTE: string[] = [
@@ -18,6 +18,7 @@ const CHECKERBOARD_BG =
   'linear-gradient(45deg, #2A2E39 25%, transparent 25%), linear-gradient(-45deg, #2A2E39 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #2A2E39 75%), linear-gradient(-45deg, transparent 75%, #2A2E39 75%)';
 
 function unixToUtcInput(sec: number): string {
+  if (!Number.isFinite(sec)) return '';
   try {
     return new Date(sec * 1000).toISOString().slice(0, 16);
   } catch {
@@ -77,8 +78,26 @@ const TvColorOpacityPicker: React.FC<TvColorOpacityPickerProps> = ({
       if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && popRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
   }, [open]);
 
   const toggleOpen = () => {
@@ -156,7 +175,7 @@ const TvColorOpacityPicker: React.FC<TvColorOpacityPickerProps> = ({
               <input
                 type="color"
                 aria-label={`Custom ${ariaLabel}`}
-                value={color}
+                value={normalizeHexColor(color)}
                 onChange={(e) =>
                   onChange({ color: e.target.value, opacity: opacity === 0 ? 1 : opacity })
                 }
@@ -217,8 +236,26 @@ const TvWidthDropdown: React.FC<TvWidthDropdownProps> = ({
       if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && popRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
   }, [open]);
 
   const widths = allowNone ? [0, 1, 2, 3, 4] : [1, 2, 3, 4];
@@ -313,8 +350,26 @@ const TvLineStyleDropdown: React.FC<TvLineStyleDropdownProps> = ({
       if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && popRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
   }, [open]);
 
   const toggleOpen = () => {
@@ -394,6 +449,8 @@ export const DrawingSettingsModal: React.FC = () => {
   const snapshotRef = useRef<{
     id: string;
     drawing: DrawingObject;
+    storeDrawings: DrawingObject[];
+    changed: boolean;
     prevToolStyle: Partial<DrawingStyle> | undefined;
     prevToolVis: Timeframe[] | undefined;
   } | null>(null);
@@ -416,8 +473,10 @@ export const DrawingSettingsModal: React.FC = () => {
           visibleTimeframes: [...drawing.visibleTimeframes],
           positionMeta: drawing.positionMeta ? { ...drawing.positionMeta } : undefined,
         },
+        storeDrawings: st.drawings,
+        changed: false,
         prevToolStyle: st.toolDefaultStyles[drawing.tool]
-          ? { ...st.toolDefaultStyles[drawing.tool] }
+          ? cloneDrawingStyle(st.toolDefaultStyles[drawing.tool] as DrawingStyle)
           : undefined,
         prevToolVis: st.toolDefaultVisibility[drawing.tool]
           ? [...st.toolDefaultVisibility[drawing.tool]!]
@@ -441,9 +500,42 @@ export const DrawingSettingsModal: React.FC = () => {
     return () => document.removeEventListener('mousedown', onDown);
   }, [tplOpen]);
 
+  useEffect(() => {
+    if (!drawing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (savingTpl) {
+        setSavingTpl(false);
+        return;
+      }
+      if (tplOpen) {
+        setTplOpen(false);
+        return;
+      }
+      const snap = snapshotRef.current;
+      if (snap && snap.id === drawing.id) {
+        updateDrawing(
+          drawing.id,
+          {
+            points: snap.drawing.points,
+            style: snap.drawing.style,
+            text: snap.drawing.text,
+            visibleTimeframes: snap.drawing.visibleTimeframes,
+            positionMeta: snap.drawing.positionMeta,
+          },
+          false
+        );
+        setToolDefaults(drawing.tool, snap.prevToolStyle, snap.prevToolVis ?? []);
+      }
+      setEditingDrawingSettingsId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawing, tplOpen, savingTpl, updateDrawing, setToolDefaults, setEditingDrawingSettingsId]);
+
   if (!drawing) return null;
 
-  const spec = INSTRUMENTS[drawing.symbol];
+  const spec = INSTRUMENTS[drawing.symbol] ?? { decimals: 5, tickSize: 0.00001 };
   const isPosition = drawing.tool === 'long_position' || drawing.tool === 'short_position';
   const isRect = drawing.tool === 'rectangle';
   const isFib = drawing.tool === 'fib_retracement';
@@ -457,6 +549,7 @@ export const DrawingSettingsModal: React.FC = () => {
     'rectangle',
     'fib_retracement',
     'fib_extension',
+    'fib_channel',
     'frvp',
   ].includes(drawing.tool);
 
@@ -476,13 +569,22 @@ export const DrawingSettingsModal: React.FC = () => {
     'disjoint_channel',
     'fib_retracement',
     'gann_box',
+    'xabcd_pattern',
+    'abcd_pattern',
+    'head_shoulders',
+    'triangle_pattern',
     'price_range',
     'date_range',
     'date_price_range',
   ].includes(drawing.tool);
 
+  const applyLiveUpdate = (patch: Partial<DrawingObject>) => {
+    if (snapshotRef.current) snapshotRef.current.changed = true;
+    updateDrawing(drawing.id, patch, false);
+  };
+
   const patchStyle = (partial: Partial<DrawingStyle>) => {
-    updateDrawing(drawing.id, { style: { ...drawing.style, ...partial } }, true);
+    applyLiveUpdate({ style: cloneDrawingStyle({ ...drawing.style, ...partial }) });
   };
 
   const handleCancel = () => {
@@ -505,6 +607,10 @@ export const DrawingSettingsModal: React.FC = () => {
   };
 
   const handleOk = () => {
+    const snap = snapshotRef.current;
+    if (snap && snap.id === drawing.id && snap.changed) {
+      useTradingStore.getState().pushDrawingUndoSnapshot(snap.storeDrawings);
+    }
     // Ensure current drawing style & visibility are saved as permanent one-time defaults for this tool
     setToolDefaults(drawing.tool, drawing.style, drawing.visibleTimeframes);
     setEditingDrawingSettingsId(null);
@@ -517,7 +623,7 @@ export const DrawingSettingsModal: React.FC = () => {
       getActiveDrawingAccent(cs),
       isLightHexColor(cs.backgroundColor)
     );
-    updateDrawing(drawing.id, { style: factory, visibleTimeframes: [...TIMEFRAMES] }, true);
+    applyLiveUpdate({ style: factory, visibleTimeframes: [...TIMEFRAMES] });
     setToolDefaults(drawing.tool, undefined, []);
     setTplOpen(false);
   };
@@ -847,7 +953,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         />
                         <input
                           type="color"
-                          value={lv.color}
+                          value={normalizeHexColor(lv.color)}
                           onChange={(e) => {
                             const next = fibLevels.map((item, i) =>
                               i === idx ? { ...item, color: e.target.value } : item
@@ -858,12 +964,13 @@ export const DrawingSettingsModal: React.FC = () => {
                         />
                         <button
                           type="button"
+                          disabled={fibLevels.length <= 1}
                           onClick={() => {
                             const next = fibLevels.filter((_, i) => i !== idx);
                             if (next.length > 0) patchStyle({ fibLevels: next });
                           }}
                           aria-label={`Remove fib level ${lv.level}`}
-                          className="text-[#787B86] hover:text-[#F23645]"
+                          className="text-[#787B86] hover:text-[#F23645] disabled:opacity-30 disabled:pointer-events-none"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -957,7 +1064,7 @@ export const DrawingSettingsModal: React.FC = () => {
                 rows={3}
                 value={drawing.text ?? ''}
                 placeholder="Add text..."
-                onChange={(e) => updateDrawing(drawing.id, { text: e.target.value }, false)}
+                onChange={(e) => applyLiveUpdate({ text: e.target.value })}
                 className="w-full bg-[#131722] border border-[#363A45] rounded-[4px] px-3 py-2 text-[13px] text-[#F2F2F2] placeholder:text-[#787B86] focus:outline-none focus:border-[#2962FF] resize-none"
               />
 
@@ -1009,11 +1116,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         onChange={(e) => {
                           const v = parseFloat(e.target.value);
                           if (!Number.isFinite(v)) return;
-                          updateDrawing(
-                            drawing.id,
-                            { points: drawing.points.map((pt) => ({ ...pt, price: v })) },
-                            true
-                          );
+                          applyLiveUpdate({ points: drawing.points.map((pt) => ({ ...pt, price: v })) });
                         }}
                         className="w-full h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                       />
@@ -1027,13 +1130,10 @@ export const DrawingSettingsModal: React.FC = () => {
                         max="25"
                         value={drawing.positionMeta.riskPercent}
                         onChange={(e) => {
-                          const v = parseFloat(e.target.value);
-                          if (!Number.isFinite(v) || v <= 0) return;
-                          updateDrawing(
-                            drawing.id,
-                            { positionMeta: { ...drawing.positionMeta!, riskPercent: v } },
-                            true
-                          );
+                          const raw = parseFloat(e.target.value);
+                          if (!Number.isFinite(raw) || raw <= 0) return;
+                          const v = Math.min(100, Math.max(0.01, raw));
+                          applyLiveUpdate({ positionMeta: { ...drawing.positionMeta!, riskPercent: v } });
                         }}
                         className="w-full h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                       />
@@ -1047,11 +1147,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         onChange={(e) => {
                           const v = parseFloat(e.target.value);
                           if (!Number.isFinite(v)) return;
-                          updateDrawing(
-                            drawing.id,
-                            { positionMeta: { ...drawing.positionMeta!, targetPrice: v } },
-                            true
-                          );
+                          applyLiveUpdate({ positionMeta: { ...drawing.positionMeta!, targetPrice: v } });
                         }}
                         className="w-full h-[30px] bg-[#131722] border border-[#089981]/50 rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#089981]"
                       />
@@ -1065,11 +1161,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         onChange={(e) => {
                           const v = parseFloat(e.target.value);
                           if (!Number.isFinite(v)) return;
-                          updateDrawing(
-                            drawing.id,
-                            { positionMeta: { ...drawing.positionMeta!, stopPrice: v } },
-                            true
-                          );
+                          applyLiveUpdate({ positionMeta: { ...drawing.positionMeta!, stopPrice: v } });
                         }}
                         className="w-full h-[30px] bg-[#131722] border border-[#F23645]/50 rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#F23645]"
                       />
@@ -1090,8 +1182,10 @@ export const DrawingSettingsModal: React.FC = () => {
                       onChange={(e) => {
                         const val = parseFloat(e.target.value);
                         if (!Number.isFinite(val)) return;
-                        const next = drawing.points.map((p, i) => (i === idx ? { ...p, price: val } : p));
-                        updateDrawing(drawing.id, { points: next }, true);
+                        const next = isPosition
+                          ? drawing.points.map((p) => ({ ...p, price: val }))
+                          : drawing.points.map((p, i) => (i === idx ? { ...p, price: val } : p));
+                        applyLiveUpdate({ points: next });
                       }}
                       className="w-[116px] h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                     />
@@ -1102,7 +1196,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       onChange={(e) => {
                         const nextTime = utcInputToUnix(e.target.value, pt.time);
                         const next = drawing.points.map((p, i) => (i === idx ? { ...p, time: nextTime } : p));
-                        updateDrawing(drawing.id, { points: next }, true);
+                        applyLiveUpdate({ points: next });
                       }}
                       className="flex-1 min-w-0 h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                     />
@@ -1119,7 +1213,7 @@ export const DrawingSettingsModal: React.FC = () => {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => updateDrawing(drawing.id, { visibleTimeframes: [...TIMEFRAMES] }, true)}
+                    onClick={() => applyLiveUpdate({ visibleTimeframes: [...TIMEFRAMES] })}
                     className="px-2 py-0.5 rounded-[4px] bg-[#2A2E39] hover:bg-[#363A45] text-[11px] text-[#DBDBDB]"
                   >
                     All
@@ -1127,11 +1221,7 @@ export const DrawingSettingsModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() =>
-                      updateDrawing(
-                        drawing.id,
-                        { visibleTimeframes: ['1m', '3m', '5m', '15m', '30m', '1H'] },
-                        true
-                      )
+                      applyLiveUpdate({ visibleTimeframes: ['1m', '3m', '5m', '15m', '30m', '1H'] })
                     }
                     className="px-2 py-0.5 rounded-[4px] bg-[#2A2E39] hover:bg-[#363A45] text-[11px] text-[#DBDBDB]"
                   >
@@ -1139,13 +1229,7 @@ export const DrawingSettingsModal: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      updateDrawing(
-                        drawing.id,
-                        { visibleTimeframes: ['4H', '1D', '1W', '1M'] },
-                        true
-                      )
-                    }
+                    onClick={() => applyLiveUpdate({ visibleTimeframes: ['4H', '1D', '1W', '1M'] })}
                     className="px-2 py-0.5 rounded-[4px] bg-[#2A2E39] hover:bg-[#363A45] text-[11px] text-[#DBDBDB]"
                   >
                     HTF
@@ -1164,7 +1248,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         const next = active
                           ? drawing.visibleTimeframes.filter((x) => x !== tf)
                           : [...drawing.visibleTimeframes, tf];
-                        updateDrawing(drawing.id, { visibleTimeframes: next.length ? next : [tf] }, true);
+                        applyLiveUpdate({ visibleTimeframes: next.length ? next : [tf] });
                       }}
                       className={`h-[30px] rounded-[4px] tabular-nums text-[12px] border transition-colors ${
                         active

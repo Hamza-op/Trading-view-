@@ -496,8 +496,8 @@ export function invertCandles(candles: Candle[]): Candle[] {
 export function getUsdPerPriceUnitPerLot(symbol: SymbolId, currentPrice: number): number {
   const spec = INSTRUMENTS[symbol];
   if (symbol === 'USDJPY' || symbol === 'USDCAD' || symbol === 'USDCHF') {
-    const px = Math.max(0.01, currentPrice || spec.basePrice);
-    return spec.contractSize / px;
+    const px = Number.isFinite(currentPrice) && currentPrice > 0 ? currentPrice : spec.basePrice;
+    return spec.contractSize / Math.max(0.01, px);
   }
   return spec.pointValuePerLot;
 }
@@ -543,17 +543,22 @@ export function calculatePositionSize(params: {
   pipValuePerLotUsd: number;
 } {
   const spec = INSTRUMENTS[params.symbol];
+  const safeBalance = Number.isFinite(params.accountBalance) ? Math.max(0, params.accountBalance) : 0;
+  const safeRiskVal = Number.isFinite(params.riskValue) ? Math.max(0, params.riskValue) : 0;
   const riskUsd =
     params.riskMode === 'percent'
-      ? Math.max(0, (params.accountBalance * params.riskValue) / 100)
-      : Math.max(0, params.riskValue);
+      ? Math.max(0, (safeBalance * safeRiskVal) / 100)
+      : safeRiskVal;
 
-  const priceDist = Math.abs(params.entryPrice - params.stopLossPrice);
+  const priceDist =
+    Number.isFinite(params.entryPrice) && Number.isFinite(params.stopLossPrice)
+      ? Math.abs(params.entryPrice - params.stopLossPrice)
+      : 0;
   const stopDistancePips = priceDist / spec.pipSize;
   const usdPerPriceUnit = getUsdPerPriceUnitPerLot(params.symbol, params.entryPrice);
   const pipValuePerLotUsd = spec.pipSize * usdPerPriceUnit;
 
-  if (priceDist <= 0 || usdPerPriceUnit <= 0) {
+  if (!Number.isFinite(priceDist) || priceDist <= 0 || !Number.isFinite(usdPerPriceUnit) || usdPerPriceUnit <= 0) {
     return {
       lots: spec.minLot,
       riskUsd,
@@ -563,6 +568,14 @@ export function calculatePositionSize(params: {
   }
 
   const rawLots = riskUsd / (priceDist * usdPerPriceUnit);
+  if (!Number.isFinite(rawLots) || rawLots <= 0) {
+    return {
+      lots: spec.minLot,
+      riskUsd,
+      stopDistancePips: Number(stopDistancePips.toFixed(1)),
+      pipValuePerLotUsd: Number(pipValuePerLotUsd.toFixed(2)),
+    };
+  }
   const steppedLots = Math.max(spec.minLot, Math.floor(rawLots / spec.lotStep + 1e-9) * spec.lotStep);
   return {
     lots: Number(steppedLots.toFixed(2)),
@@ -605,7 +618,9 @@ function getLocalMinutes(date: Date, formatter: Intl.DateTimeFormat): number {
  * - Off-Session: outside Asian/London/NY active hours
  */
 export function getTradingSession(timestampSec: number): 'Asian' | 'London' | 'New York' | 'Off-Session' {
+  if (!Number.isFinite(timestampSec)) return 'Off-Session';
   const date = new Date(timestampSec * 1000);
+  if (Number.isNaN(date.getTime())) return 'Off-Session';
   const nyMins = getLocalMinutes(date, nyFormatter);
   if (nyMins >= 8 * 60 && nyMins < 17 * 60) {
     return 'New York';

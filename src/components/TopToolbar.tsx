@@ -144,8 +144,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const replayActive = useTradingStore((s) => s.replayActive);
   const blindMode = useTradingStore((s) => s.blindMode);
   const blindRevealed = useTradingStore((s) => s.blindRevealed);
-  const undoStack = useTradingStore((s) => s.undoStack);
-  const redoStack = useTradingStore((s) => s.redoStack);
+  const canUndo = useTradingStore((s) => s.undoStack.length > 0);
+  const canRedo = useTradingStore((s) => s.redoStack.length > 0);
   const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
   const orderPanelOpen = useTradingStore((s) => s.orderPanelOpen);
   const serverDatasets = useTradingStore((s) => s.serverDatasets);
@@ -166,7 +166,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const setRightSidebarOpen = useTradingStore((s) => s.setRightSidebarOpen);
   const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
   const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
-  const activeAlertsCount = useTradingStore((s) => s.alerts.filter((a) => a.active).length);
+  const activeAlertsCount = useTradingStore((s) => {
+    let n = 0;
+    for (const a of s.alerts) if (a.active) n++;
+    return n;
+  });
   const activeProfileUsername = useTradingStore((s) => s.activeProfileUsername);
   const activeProfileDisplayName = useTradingStore((s) => s.activeProfileDisplayName);
   const activeProfileAvatarColor = useTradingStore((s) => s.activeProfileAvatarColor);
@@ -178,14 +182,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const isBlindHidden = replayActive && blindMode && !blindRevealed;
   const displayTicker = isBlindHidden
     ? 'Hidden'
-    : getDisplayTicker(activePane.symbol, activePane.invertJpyUsd).replace('/', '');
+    : activePane
+    ? getDisplayTicker(activePane.symbol, activePane.invertJpyUsd).replace('/', '')
+    : '—';
 
   const syncedRealCount = INSTRUMENT_LIST.filter(
     (inst) => (serverDatasets[inst.id]?.barCount ?? 0) > 0
   ).length;
 
   const [openMenu, setOpenMenu] = useState<null | 'tf' | 'chartType' | 'layout' | 'camera' | 'mobileMore'>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
   const barRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -194,9 +200,29 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
         setOpenMenu(null);
       }
     };
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpenMenu(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [openMenu]);
 
   const handleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -219,6 +245,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     }
     setActiveModal('symbol_search');
   };
+
+  if (!activePane) return null;
 
   const favTfs = TIMEFRAMES.filter((tf) => favoriteTimeframes.includes(tf));
   const activeIsFav = favoriteTimeframes.includes(activePane.timeframe);
@@ -260,7 +288,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   return (
     <header
       ref={barRef}
-      className="h-[44px] sm:h-[38px] shrink-0 bg-[#0F0F0F] flex items-center justify-between pl-1 pr-1 sm:pr-1.5 gap-0.5 sm:gap-1 select-none z-30 w-full overflow-visible"
+      className="h-[44px] sm:h-[38px] shrink-0 bg-[#0F0F0F] flex items-center justify-between pl-1 pr-1 sm:pr-1.5 gap-0.5 sm:gap-1 select-none z-[40] w-full overflow-visible"
     >
       {/* Left cluster */}
       <div className="flex items-center min-w-0 h-full">
@@ -560,7 +588,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
         <button
           type="button"
           onClick={undo}
-          disabled={undoStack.length === 0}
+          disabled={!canUndo}
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
           className="tv-btn tv-btn-icon hidden lg:inline-flex shrink-0"
@@ -570,7 +598,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
         <button
           type="button"
           onClick={redo}
-          disabled={redoStack.length === 0}
+          disabled={!canRedo}
           title="Redo (Ctrl+Y)"
           aria-label="Redo"
           className="tv-btn tv-btn-icon hidden lg:inline-flex shrink-0"

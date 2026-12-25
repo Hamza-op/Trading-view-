@@ -302,7 +302,7 @@ export function createDefaultDrawingStyle(
       strokeColor: '#FBC02D',
       fillColor: '#FBC02D',
       fillOpacity: 0.35,
-      lineWidth: 10,
+      lineWidth: 3,
       lineStyle: 'solid',
       fontSize: 12,
     };

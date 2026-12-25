@@ -548,23 +548,28 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
 
       const indicatorApi = {
         ema: (len: number, offset = 0) => {
-          const idx = i - offset;
+          const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+          const idx = i - safeOffset;
           return idx >= 0 ? getEmaSeries(len)[idx] : null;
         },
         sma: (len: number, offset = 0) => {
-          const idx = i - offset;
+          const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+          const idx = i - safeOffset;
           return idx >= 0 ? getSmaSeries(len)[idx] : null;
         },
         rsi: (len: number, offset = 0) => {
-          const idx = i - offset;
+          const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+          const idx = i - safeOffset;
           return idx >= 0 ? getRsiSeries(len)[idx] : null;
         },
         atr: (len: number, offset = 0) => {
-          const idx = i - offset;
+          const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+          const idx = i - safeOffset;
           return idx >= 0 ? getAtrSeries(len)[idx] : null;
         },
         donchian: (len: number, offset = 0) => {
-          const idx = i - offset;
+          const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+          const idx = i - safeOffset;
           if (idx < 0) return null;
           const dc = getDonchianSeries(len);
           const upper = dc.upper[idx];
@@ -577,10 +582,12 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
         side: OrderSide,
         opts?: { sl?: number; tp?: number; riskPct?: number; lots?: number; tag?: string }
       ) => {
-        const sl = opts?.sl ?? null;
-        const tp = opts?.tp ?? null;
+        const sl = opts?.sl != null && Number.isFinite(opts.sl) ? opts.sl : null;
+        const tp = opts?.tp != null && Number.isFinite(opts.tp) ? opts.tp : null;
+        const explicitLots =
+          opts?.lots != null && Number.isFinite(opts.lots) && opts.lots > 0 ? opts.lots : null;
         const lots =
-          opts?.lots ??
+          explicitLots ??
           (sl != null
             ? calculatePositionSize({
                 symbol,
@@ -641,10 +648,10 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
           positions = [];
         },
         updateStopLoss: (price: number) => {
-          if (positions[0]) positions[0].stopLoss = price;
+          if (positions[0] && Number.isFinite(price) && price > 0) positions[0].stopLoss = price;
         },
         updateTakeProfit: (price: number) => {
-          if (positions[0]) positions[0].takeProfit = price;
+          if (positions[0] && Number.isFinite(price) && price > 0) positions[0].takeProfit = price;
         },
       };
 
@@ -738,14 +745,15 @@ export function optimizeStrategyParams(options: RunStrategyOptions): Optimizatio
   const sampleValues = (def: typeof p0): number[] => {
     const vals: number[] = [];
     const span = def.max - def.min;
+    const step = Number.isFinite(def.step) && def.step > 0 ? def.step : 0;
     const count = 4;
     for (let i = 0; i < count; i++) {
       const raw = def.min + (span * i) / (count - 1);
-      const snapped = Math.round(raw / def.step) * def.step;
+      const snapped = step > 0 ? Math.round(raw / step) * step : raw;
       const clean = Number(Math.min(def.max, Math.max(def.min, snapped)).toFixed(2));
-      if (!vals.includes(clean)) vals.push(clean);
+      if (Number.isFinite(clean) && !vals.includes(clean)) vals.push(clean);
     }
-    if (!vals.includes(def.value)) vals.push(def.value);
+    if (Number.isFinite(def.value) && !vals.includes(def.value)) vals.push(def.value);
     return vals.sort((a, b) => a - b);
   };
 

@@ -8,6 +8,9 @@ interface AnalyticsTabProps {
   startingBalance: number;
 }
 
+const fmtFixed = (v: number, digits = 2, infLabel = '∞'): string =>
+  Number.isFinite(v) ? v.toFixed(digits) : v > 0 ? infLabel : v < 0 ? `-${infLabel}` : (0).toFixed(digits);
+
 export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({ analytics, startingBalance }) => (
   <div className="space-y-3">
     {/* Sample-Size Warning */}
@@ -28,32 +31,32 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({ analytics, startingB
       {[
         {
           label: 'Net Profit / Net R',
-          value: `${analytics.netProfitUsd >= 0 ? '+' : ''}$${analytics.netProfitUsd.toFixed(2)} (${analytics.netR >= 0 ? '+' : ''}${analytics.netR}R)`,
+          value: `${analytics.netProfitUsd >= 0 ? '+' : ''}$${fmtFixed(analytics.netProfitUsd)} (${analytics.netR >= 0 ? '+' : ''}${Number.isFinite(analytics.netR) ? analytics.netR : 0}R)`,
           color: analytics.netProfitUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]',
         },
         {
           label: 'Win Rate',
-          value: `${analytics.winRatePct}% (${analytics.wins}W / ${analytics.losses}L)`,
+          value: `${Number.isFinite(analytics.winRatePct) ? analytics.winRatePct : 0}% (${analytics.wins}W / ${analytics.losses}L)`,
           color: 'text-[#DBDBDB]',
         },
         {
           label: 'Profit Factor',
-          value: analytics.profitFactor.toFixed(2),
+          value: fmtFixed(analytics.profitFactor),
           color: analytics.profitFactor >= 1.5 ? 'text-[#089981]' : 'text-[#DBDBDB]',
         },
         {
           label: 'Expectancy',
-          value: `${analytics.expectancyR >= 0 ? '+' : ''}${analytics.expectancyR}R / $${analytics.expectancyUsd}`,
+          value: `${analytics.expectancyR >= 0 ? '+' : ''}${Number.isFinite(analytics.expectancyR) ? analytics.expectancyR : 0}R / $${fmtFixed(analytics.expectancyUsd)}`,
           color: analytics.expectancyUsd >= 0 ? 'text-[#089981]' : 'text-[#F23645]',
         },
         {
           label: 'Max Drawdown',
-          value: `-$${analytics.maxDrawdownUsd.toFixed(2)} (-${analytics.maxDrawdownPct}%)`,
+          value: `-$${fmtFixed(Math.abs(analytics.maxDrawdownUsd))} (-${Math.abs(Number.isFinite(analytics.maxDrawdownPct) ? analytics.maxDrawdownPct : 0)}%)`,
           color: 'text-[#F23645]',
         },
         {
           label: 'Sharpe / Avg R:R',
-          value: `${analytics.sharpeRatio} / 1:${analytics.avgRR}`,
+          value: `${Number.isFinite(analytics.sharpeRatio) ? analytics.sharpeRatio : 0} / 1:${Number.isFinite(analytics.avgRR) ? analytics.avgRR : 0}`,
           color: 'text-[#DBDBDB]',
         },
       ].map((kpi) => (

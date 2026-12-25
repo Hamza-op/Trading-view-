@@ -85,8 +85,24 @@ export function calcMTFLiquidity(
     const provided = htfCandlesMap[tf];
 
     if (provided && provided.length >= 2) {
-      // Strictly clamp to replay/current timestamp (zero look-ahead)
-      tfCandles = provided.filter((c) => c.time <= lastChartTime);
+      // Strictly clamp to replay/current timestamp (zero look-ahead) without O(n) copy when already <= lastChartTime
+      if (provided[provided.length - 1].time <= lastChartTime) {
+        tfCandles = provided;
+      } else {
+        let lo = 0;
+        let hi = provided.length - 1;
+        let end = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1;
+          if (provided[mid].time <= lastChartTime) {
+            end = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        tfCandles = end >= 0 ? provided.slice(0, end + 1) : [];
+      }
     } else if (tf === currentTf) {
       tfCandles = chartCandles;
     } else if (TIMEFRAME_SECONDS[tf] > TIMEFRAME_SECONDS[currentTf]) {
@@ -202,8 +218,9 @@ export function calcMTFLiquidity(
           if (tfCandles[k].low < c.low) isSwingL = false;
         }
 
+        const nextPeriodStart = tfCandles[i + 1]?.time ?? c.time + tfSec;
         if (isSwingH && !bestSwingBsl && Math.abs(c.high - prevCompleted.high) > dedupTol) {
-          const sw = checkSweep('bsl', c.high, c.time, c.time + tfSec);
+          const sw = checkSweep('bsl', c.high, c.time, nextPeriodStart);
           if (!sw.swept) {
             bestSwingBsl = {
               id: `${tf}:swing:bsl:${c.time}`,
@@ -220,7 +237,7 @@ export function calcMTFLiquidity(
         }
 
         if (isSwingL && !bestSwingSsl && Math.abs(c.low - prevCompleted.low) > dedupTol) {
-          const sw = checkSweep('ssl', c.low, c.time, c.time + tfSec);
+          const sw = checkSweep('ssl', c.low, c.time, nextPeriodStart);
           if (!sw.swept) {
             bestSwingSsl = {
               id: `${tf}:swing:ssl:${c.time}`,

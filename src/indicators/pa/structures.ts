@@ -13,8 +13,9 @@ export interface MsnrLevel {
 }
 
 export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrLevel[] {
+  const safeSwing = Math.max(1, Math.round(swingLen));
   const n = candles.length;
-  if (n < swingLen * 2 + 3) return [];
+  if (n < safeSwing * 2 + 3) return [];
 
   const levels: MsnrLevel[] = [];
   const lastTime = candles[n - 1].time;
@@ -30,7 +31,7 @@ export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrL
 
   const pivots: BodyPivot[] = [];
 
-  for (let i = swingLen; i < n - 1; i++) {
+  for (let i = safeSwing; i < n - safeSwing; i++) {
     const prev = candles[i - 1];
     const curr = candles[i];
     const next = candles[i + 1];
@@ -40,7 +41,7 @@ export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrL
     // Local structural A-shape (Resistance): bull->bear body turn at local high
     let isLocalHigh = true;
     let isLocalLow = true;
-    for (let k = Math.max(0, i - swingLen); k <= Math.min(n - 1, i + Math.min(swingLen, n - 1 - i)); k++) {
+    for (let k = i - safeSwing; k <= i + safeSwing; k++) {
       if (k === i) continue;
       if (candles[k].high > curr.high) isLocalHigh = false;
       if (candles[k].low < curr.low) isLocalLow = false;
@@ -114,7 +115,13 @@ export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrL
         const midLow = lastLows[lastLows.length - 1];
         if (p.wickExtreme > leftShoulder.wickExtreme && midLow.idx > leftShoulder.idx && midLow.idx < p.idx) {
           // Confirm subsequent break below midLow (LL)
-          const brokeLower = candles.slice(p.idx + 1).some((c) => c.close < midLow.wickExtreme);
+          let brokeLower = false;
+          for (let k = p.idx + 1; k < n; k++) {
+            if (candles[k].close < midLow.wickExtreme) {
+              brokeLower = true;
+              break;
+            }
+          }
           if (brokeLower) {
             levels.push({
               time: leftShoulder.time,
@@ -134,7 +141,13 @@ export function calcMSNR(candles: Candle[], swingLen = 4, maxLevels = 12): MsnrL
         const leftShoulder = lastLows[lastLows.length - 1];
         const midHigh = lastHighs[lastHighs.length - 1];
         if (p.wickExtreme < leftShoulder.wickExtreme && midHigh.idx > leftShoulder.idx && midHigh.idx < p.idx) {
-          const brokeHigher = candles.slice(p.idx + 1).some((c) => c.close > midHigh.wickExtreme);
+          let brokeHigher = false;
+          for (let k = p.idx + 1; k < n; k++) {
+            if (candles[k].close > midHigh.wickExtreme) {
+              brokeHigher = true;
+              break;
+            }
+          }
           if (brokeHigher) {
             levels.push({
               time: leftShoulder.time,
@@ -253,7 +266,7 @@ export function calcSMCZones(candles: Candle[], lookback = 80): SmcResult {
 
     // Bullish FVG (BISI): c2.low > c0.high
     const bullGap = c2.low - c0.high;
-    if (bullGap > avgRange * 0.28) {
+    if (avgRange > 0 && bullGap > avgRange * 0.28) {
       let mitigated = false;
       let endTime = lastTime;
       for (let j = i + 1; j < n; j++) {
@@ -304,7 +317,7 @@ export function calcSMCZones(candles: Candle[], lookback = 80): SmcResult {
 
     // Bearish FVG (SIBI): c0.low > c2.high
     const bearGap = c0.low - c2.high;
-    if (bearGap > avgRange * 0.28) {
+    if (avgRange > 0 && bearGap > avgRange * 0.28) {
       let mitigated = false;
       let endTime = lastTime;
       for (let j = i + 1; j < n; j++) {
@@ -356,10 +369,11 @@ export function calcSMCZones(candles: Candle[], lookback = 80): SmcResult {
   }
 
   // Dealing Range (Premium > 50% / Equilibrium 50% / Discount < 50%) over trailing window
-  const rangeWindow = candles.slice(Math.max(0, n - 60));
+  const rangeStartIdx = Math.max(0, n - 60);
   let hi = -Infinity;
   let lo = Infinity;
-  for (const c of rangeWindow) {
+  for (let i = rangeStartIdx; i < n; i++) {
+    const c = candles[i];
     if (c.high > hi) hi = c.high;
     if (c.low < lo) lo = c.low;
   }
@@ -367,7 +381,7 @@ export function calcSMCZones(candles: Candle[], lookback = 80): SmcResult {
   const dealingRange: SmcDealingRange | null =
     hi > lo
       ? {
-          startTime: rangeWindow[0].time,
+          startTime: candles[rangeStartIdx].time,
           endTime: lastTime,
           high: hi,
           low: lo,
@@ -442,23 +456,23 @@ export function calcICTConcepts(candles: Candle[]): IctResult {
   avgRange /= Math.max(1, n - rangeStart);
 
   // B. OTE (Optimal Trade Entry 0.618 - 0.705 - 0.79) on most recent major impulse leg
-  const win = candles.slice(Math.max(0, n - 48));
-  let hiIdx = 0;
-  let loIdx = 0;
-  for (let i = 1; i < win.length; i++) {
-    if (win[i].high > win[hiIdx].high) hiIdx = i;
-    if (win[i].low < win[loIdx].low) loIdx = i;
+  const winStart = Math.max(0, n - 48);
+  let hiIdx = winStart;
+  let loIdx = winStart;
+  for (let i = winStart + 1; i < n; i++) {
+    if (candles[i].high > candles[hiIdx].high) hiIdx = i;
+    if (candles[i].low < candles[loIdx].low) loIdx = i;
   }
 
   let oteZone: IctOteZone | null = null;
-  const hiPrice = win[hiIdx].high;
-  const loPrice = win[loIdx].low;
+  const hiPrice = candles[hiIdx].high;
+  const loPrice = candles[loIdx].low;
   const span = hiPrice - loPrice;
   if (span > avgRange * 1.2 && hiIdx !== loIdx) {
     if (loIdx < hiIdx) {
       // Bullish impulse leg (low -> high): OTE retracement sits in Discount below 50%
       oteZone = {
-        startTime: win[hiIdx].time,
+        startTime: candles[hiIdx].time,
         endTime: candles[n - 1].time,
         direction: 'bull',
         level618: hiPrice - span * 0.618,
@@ -468,7 +482,7 @@ export function calcICTConcepts(candles: Candle[]): IctResult {
     } else {
       // Bearish impulse leg (high -> low): OTE retracement sits in Premium above 50%
       oteZone = {
-        startTime: win[loIdx].time,
+        startTime: candles[loIdx].time,
         endTime: candles[n - 1].time,
         direction: 'bear',
         level618: loPrice + span * 0.618,
@@ -576,7 +590,7 @@ export function calcCRTRanges(candles: Candle[], minRangeMult = 1.45): CrtRange[
 
     const ref = candles[i];
     const refRange = ref.high - ref.low;
-    if (refRange < avgR * minRangeMult) continue;
+    if (refRange <= 0 || avgR <= 0 || refRange < avgR * minRangeMult) continue;
 
     // Look ahead up to 10 bars (strictly inside available candles <= replayTimestamp) for CRT sweep + close back inside
     let sweepTime: number | undefined;
@@ -635,6 +649,7 @@ export interface LitInducement {
 }
 
 export function calcLITInducement(candles: Candle[], swingLen = 3): LitInducement[] {
+  const safeSwing = Math.max(1, Math.round(swingLen));
   const n = candles.length;
   if (n < 20) return [];
 
@@ -649,12 +664,12 @@ export function calcLITInducement(candles: Candle[], swingLen = 3): LitInducemen
     isHigh: boolean;
   }
   const swings: MinorSwing[] = [];
-  const startIdx = Math.max(swingLen, n - 110);
+  const startIdx = Math.max(safeSwing, n - 110);
 
-  for (let i = startIdx; i < n - swingLen; i++) {
+  for (let i = startIdx; i < n - safeSwing; i++) {
     let isH = true;
     let isL = true;
-    for (let k = i - swingLen; k <= i + swingLen; k++) {
+    for (let k = i - safeSwing; k <= i + safeSwing; k++) {
       if (k === i) continue;
       if (candles[k].high > candles[i].high) isH = false;
       if (candles[k].low < candles[i].low) isL = false;

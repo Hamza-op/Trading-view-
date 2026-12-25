@@ -34,6 +34,7 @@ export type StrategyWorkerResponse =
 
 self.onmessage = (event: MessageEvent<StrategyWorkerRequest>) => {
   const req = event.data;
+  if (!req || !req.options) return;
   try {
     if (req.mode === 'run') {
       const { result, error } = runAutomatedStrategy(req.options);
@@ -60,10 +61,10 @@ self.onmessage = (event: MessageEvent<StrategyWorkerRequest>) => {
         id: req.id,
         mode: 'run',
         result: {
-          strategyId: req.options.strategy.id,
-          strategyName: req.options.strategy.name,
-          symbol: req.options.symbol,
-          timeframe: req.options.timeframe,
+          strategyId: req.options?.strategy?.id ?? 'unknown',
+          strategyName: req.options?.strategy?.name ?? 'Unknown',
+          symbol: req.options?.symbol ?? 'BTCUSD',
+          timeframe: req.options?.timeframe ?? '15m',
           trades: [],
           markers: [],
           connectors: [],
