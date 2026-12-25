@@ -130,14 +130,23 @@ export const FloatingPropertiesBar: React.FC = () => {
       'triangle',
       'arc',
       'parallel_channel',
+      'regression_trend',
       'flat_channel',
       'disjoint_channel',
       'fib_retracement',
+      'fib_circles',
+      'fib_wedge',
       'gann_box',
+      'gann_square',
+      'gann_square_fixed',
       'xabcd_pattern',
+      'cypher_pattern',
       'abcd_pattern',
       'head_shoulders',
       'triangle_pattern',
+      'three_drives',
+      'forecast',
+      'projection',
       'price_range',
       'date_range',
       'date_price_range',
@@ -147,6 +156,10 @@ export const FloatingPropertiesBar: React.FC = () => {
     (drawing.tool === 'trend_line' ||
       drawing.tool === 'info_line' ||
       drawing.tool === 'trend_angle' ||
+      drawing.tool === 'regression_trend' ||
+      drawing.tool === 'inside_pitchfork' ||
+      drawing.tool === 'pitchfan' ||
+      drawing.tool === 'trend_fib_time' ||
       isChannel ||
       isRect ||
       isFib ||
@@ -158,7 +171,9 @@ export const FloatingPropertiesBar: React.FC = () => {
       drawing.tool === 'anchored_text' ||
       drawing.tool === 'note' ||
       drawing.tool === 'price_note' ||
+      drawing.tool === 'pin' ||
       drawing.tool === 'callout' ||
+      drawing.tool === 'comment' ||
       drawing.tool === 'signpost');
   const hasText =
     !isMulti &&

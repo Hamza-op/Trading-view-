@@ -157,6 +157,88 @@ export function renderAnnotationDrawing(
     for (let i = 0; i < lines.length; i++) {
       ctx.fillText(lines[i], bx + 9, startY + i * lineHeight + 0.5);
     }
+  } else if (tool === 'pin') {
+    const color = style.strokeColor || '#2962FF';
+    // Pin needle anchored at p0
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p0.x, p0.y - 14);
+    ctx.stroke();
+
+    // Pin base collar
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(p0.x, p0.y - 14, 7, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pin head
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y - 22, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.beginPath();
+    ctx.arc(p0.x - 2, p0.y - 24, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Compact label pill if text is set
+    if (drawing.text && drawing.text.trim()) {
+      const txt = drawing.text.trim();
+      ctx.font = `600 ${Math.max(10, fontSize - 1)}px "Plus Jakarta Sans", sans-serif`;
+      const tw = ctx.measureText(txt).width + 12;
+      const bx = Math.max(4, Math.min(plotW - tw - 4, p0.x - tw / 2));
+      const by = Math.max(4, p0.y - 50);
+      ctx.fillStyle = 'rgba(30, 34, 45, 0.94)';
+      drawRoundedRectPath(ctx, bx, by, tw, 19, 4);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = style.textColor || '#F2F2F2';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, bx + tw / 2, by + 10);
+    }
+  } else if (tool === 'comment') {
+    const color = style.strokeColor || '#2962FF';
+    const textContent = drawing.text?.trim() || 'Comment';
+    const lines = textContent.split('\n');
+    const maxW = lines.reduce((m, ln) => Math.max(m, ctx.measureText(ln).width), 0);
+    const tw = Math.max(48, maxW + 18);
+    const bh = Math.max(26, lines.length * lineHeight + 12);
+    const bx = Math.max(4, Math.min(plotW - tw - 4, p0.x - 16));
+    const by = Math.max(4, p0.y - bh - 10);
+    const tailX = Math.max(bx + 10, Math.min(bx + tw - 10, p0.x));
+
+    // Speech bubble background + tail
+    ctx.fillStyle = 'rgba(30, 34, 45, 0.96)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(bx + 6, by);
+    ctx.lineTo(bx + tw - 6, by);
+    ctx.quadraticCurveTo(bx + tw, by, bx + tw, by + 6);
+    ctx.lineTo(bx + tw, by + bh - 6);
+    ctx.quadraticCurveTo(bx + tw, by + bh, bx + tw - 6, by + bh);
+    ctx.lineTo(tailX + 6, by + bh);
+    ctx.lineTo(p0.x, p0.y);
+    ctx.lineTo(tailX - 4, by + bh);
+    ctx.lineTo(bx + 6, by + bh);
+    ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - 6);
+    ctx.lineTo(bx, by + 6);
+    ctx.quadraticCurveTo(bx, by, bx + 6, by);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = style.textColor || '#F2F2F2';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const startY = by + bh / 2 - ((lines.length - 1) * lineHeight) / 2;
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], bx + 9, startY + i * lineHeight + 0.5);
+    }
   }
 
   ctx.restore();

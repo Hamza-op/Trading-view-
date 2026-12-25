@@ -132,8 +132,30 @@ export default function App() {
       (connected) => useTradingStore.getState().setWsConnected(connected),
       () => {
         const st = useTradingStore.getState();
-        const activePane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
-        return activePane ? [activePane.symbol] : [];
+        const paneCount =
+          st.layoutMode === '1'
+            ? 1
+            : st.layoutMode === '2h' || st.layoutMode === '2v'
+            ? 2
+            : st.layoutMode === '3'
+            ? 3
+            : 4;
+        const visible = st.panes.slice(0, paneCount);
+        const activePane =
+          visible.find((p) => p.id === st.activePaneId) ??
+          st.panes.find((p) => p.id === st.activePaneId) ??
+          visible[0];
+        const ordered: (typeof visible)[number]['symbol'][] = [];
+        const seen = new Set<string>();
+        const push = (sym: (typeof visible)[number]['symbol']) => {
+          if (!seen.has(sym)) {
+            seen.add(sym);
+            ordered.push(sym);
+          }
+        };
+        if (activePane) push(activePane.symbol);
+        for (const p of visible) push(p.symbol);
+        return ordered;
       }
     );
     if (typeof window === 'undefined') {
@@ -181,6 +203,7 @@ export default function App() {
 
       // Esc closes dialogs/modals or resets tool to crosshair
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         if (isPaletteOpen) {
           e.preventDefault();
           setCommandPaletteOpen(false);
@@ -680,38 +703,83 @@ export default function App() {
           );
           return;
         }
-        const px = activeQuote.price;
-        if (st.quickOrderMode === 'risk') {
-          const slDist = pipsToPrice(20, pane.symbol);
-          const tpDist = pipsToPrice(40, pane.symbol);
-          const sl = Number((side === 'buy' ? px - slDist : px + slDist).toFixed(spec.decimals));
-          const tp = Number((side === 'buy' ? px + tpDist : px - tpDist).toFixed(spec.decimals));
+        const prefs = st.orderPanelPrefs;
+        const lotsForSym = st.quickOrderLotsBySymbol[pane.symbol] ?? 0.1;
+        const mode = prefs.sizeMode ?? (st.quickOrderMode === 'risk' ? 'risk_pct' : 'lots');
+        const roundedEntry = Number(activeQuote.price.toFixed(spec.decimals));
+
+        const slDist = pipsToPrice(Math.max(0, prefs.slPips || 0), pane.symbol);
+        const tpDist = pipsToPrice(Math.max(0, prefs.tpPips || 0), pane.symbol);
+        const sl =
+          prefs.slEnabled && slDist > 0
+            ? Number(
+                Math.max(
+                  spec.tickSize,
+                  side === 'buy' ? roundedEntry - slDist : roundedEntry + slDist
+                ).toFixed(spec.decimals)
+              )
+            : null;
+        const tp =
+          prefs.tpEnabled && tpDist > 0
+            ? Number(
+                Math.max(
+                  spec.tickSize,
+                  side === 'buy' ? roundedEntry + tpDist : roundedEntry - tpDist
+                ).toFixed(spec.decimals)
+              )
+            : null;
+
+        if (prefs.oneClickTrading === false) {
+          st.openOrderTicketWithDraft({
+            symbol: pane.symbol,
+            side,
+            type: 'market',
+            entryPrice: roundedEntry,
+            stopLoss: sl,
+            takeProfit: tp,
+            lots: mode === 'lots' ? lotsForSym : undefined,
+          });
+          return;
+        }
+
+        if (mode === 'risk_pct' || mode === 'risk_usd') {
+          const riskSl =
+            sl ??
+            Number(
+              Math.max(
+                spec.tickSize,
+                side === 'buy'
+                  ? roundedEntry - pipsToPrice(Math.max(1, prefs.slPips || 20), pane.symbol)
+                  : roundedEntry + pipsToPrice(Math.max(1, prefs.slPips || 20), pane.symbol)
+              ).toFixed(spec.decimals)
+            );
           st.placeOrder({
             symbol: pane.symbol,
             side,
             type: 'market',
-            entryPrice: px,
-            stopLoss: sl,
+            entryPrice: roundedEntry,
+            stopLoss: riskSl,
             takeProfit: tp,
-            riskMode: 'percent',
-            riskValue: 1,
+            riskMode: mode === 'risk_usd' ? 'fixed' : 'percent',
+            riskValue: prefs.riskValue > 0 ? prefs.riskValue : mode === 'risk_usd' ? 100 : 1,
             timeframe: pane.timeframe,
-            tag: 'Hotkey Entry',
+            tag: prefs.tag?.trim() || 'Hotkey Entry',
+            source: 'Hotkey Entry',
             entryScreenshot: captureActiveChart() ?? undefined,
             checklist: st.selectedChecklistIds,
           });
         } else {
-          const lots = st.quickOrderLotsBySymbol[pane.symbol] ?? 0.1;
           st.placeOrder({
             symbol: pane.symbol,
             side,
             type: 'market',
-            entryPrice: px,
-            stopLoss: null,
-            takeProfit: null,
-            lots,
+            entryPrice: roundedEntry,
+            stopLoss: sl,
+            takeProfit: tp,
+            lots: lotsForSym,
             timeframe: pane.timeframe,
-            tag: 'Hotkey Entry',
+            tag: prefs.tag?.trim() || 'Hotkey Entry',
+            source: 'Hotkey Entry',
             entryScreenshot: captureActiveChart() ?? undefined,
             checklist: st.selectedChecklistIds,
           });

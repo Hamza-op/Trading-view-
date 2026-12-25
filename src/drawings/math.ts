@@ -266,11 +266,21 @@ export function applyShiftConstraint(
     'flat_channel',
     'disjoint_channel',
     'fib_channel',
+    'regression_trend',
+    'forecast',
+    'double_curve',
     'path',
     'polyline',
   ].includes(tool);
 
-  const isSquareLike = ['rectangle', 'ellipse', 'gann_box'].includes(tool);
+  const isSquareLike = [
+    'rectangle',
+    'ellipse',
+    'gann_box',
+    'gann_square',
+    'gann_square_fixed',
+    'fib_circles',
+  ].includes(tool);
 
   if (isLineLike) {
     const angle = Math.atan2(dy, dx);
@@ -365,6 +375,24 @@ export function getDrawingAnchorEntries(drawing: DrawingObject, mapper: CanvasMa
  */
 export function getDrawingAnchors(drawing: DrawingObject, mapper: CanvasMapper): ScreenPoint[] {
   return getDrawingAnchorEntries(drawing, mapper).map((e) => e.point);
+}
+
+/**
+ * Returns the set of visible/interactive anchor indices for a rectangle of given screen dimensions.
+ * Corners (0..3) are always included; top/bottom midpoints (4,5) when width >= 24;
+ * left/right midpoints (6,7) when height >= 24.
+ */
+export function getVisibleRectAnchorSet(width: number, height: number): Set<number> {
+  const set = new Set<number>([0, 1, 2, 3]);
+  if (Math.abs(width) >= 24) {
+    set.add(4);
+    set.add(5);
+  }
+  if (Math.abs(height) >= 24) {
+    set.add(6);
+    set.add(7);
+  }
+  return set;
 }
 
 /**
@@ -611,22 +639,24 @@ export function hitTestDrawing(
   // 1. Check anchor handles ONLY when the drawing is already selected (allowAnchors=true),
   //    so clicking/dragging an unselected drawing always moves it cleanly without accidental resizing!
   if (allowAnchors) {
-    let effAnchorTol = anchorTol;
-    let skipRectMidpoints = false;
+    let rectVisibleAnchors: Set<number> | null = null;
     if (drawing.tool === 'rectangle' && byIndex.has(0) && byIndex.has(1)) {
       const a0 = byIndex.get(0)!;
       const a1 = byIndex.get(1)!;
-      const minDim = Math.min(Math.abs(a1.x - a0.x), Math.abs(a1.y - a0.y));
-      if (minDim < 36) {
-        skipRectMidpoints = true;
-        effAnchorTol = Math.max(5, Math.min(anchorTol, minDim * 0.28));
+      rectVisibleAnchors = getVisibleRectAnchorSet(Math.abs(a1.x - a0.x), Math.abs(a1.y - a0.y));
+    }
+    let bestEntry: AnchorEntry | null = null;
+    let bestDist = Infinity;
+    for (const entry of anchorEntries) {
+      if (rectVisibleAnchors && !rectVisibleAnchors.has(entry.index)) continue;
+      const d = Math.hypot(pos.x - entry.point.x, pos.y - entry.point.y);
+      if (d <= anchorTol && d < bestDist) {
+        bestDist = d;
+        bestEntry = entry;
       }
     }
-    for (const entry of anchorEntries) {
-      if (skipRectMidpoints && entry.index >= 4) continue;
-      if (Math.hypot(pos.x - entry.point.x, pos.y - entry.point.y) <= effAnchorTol) {
-        return { hit: true, anchorIndex: entry.index, cursor: getAnchorCursor(drawing, entry.index) };
-      }
+    if (bestEntry) {
+      return { hit: true, anchorIndex: bestEntry.index, cursor: getAnchorCursor(drawing, bestEntry.index) };
     }
   }
 
@@ -660,16 +690,33 @@ export function hitTestDrawing(
     const maxY = Math.max(yEntry, yStop, yTarget);
 
     if (allowAnchors) {
+      let bestIdx = -1;
+      let bestDist = Infinity;
       if (pos.x >= minX - 4 && pos.x <= maxX + 4) {
-        if (Math.abs(pos.y - yStop) <= borderTol) {
-          return { hit: true, anchorIndex: 2, cursor: 'ns-resize' };
+        const dStop = Math.abs(pos.y - yStop);
+        if (dStop <= borderTol && dStop < bestDist) {
+          bestDist = dStop;
+          bestIdx = 2;
         }
-        if (Math.abs(pos.y - yTarget) <= borderTol) {
-          return { hit: true, anchorIndex: 3, cursor: 'ns-resize' };
+        const dTarget = Math.abs(pos.y - yTarget);
+        if (dTarget <= borderTol && dTarget < bestDist) {
+          bestDist = dTarget;
+          bestIdx = 3;
         }
       }
-      if (pos.y >= minY - 4 && pos.y <= maxY + 4 && Math.abs(pos.x - maxX) <= 6) {
-        return { hit: true, anchorIndex: 1, cursor: 'ew-resize' };
+      if (pos.y >= minY - 4 && pos.y <= maxY + 4) {
+        const dRight = Math.abs(pos.x - maxX);
+        if (dRight <= borderTol && dRight < bestDist) {
+          bestDist = dRight;
+          bestIdx = 1;
+        }
+      }
+      if (bestIdx !== -1) {
+        return {
+          hit: true,
+          anchorIndex: bestIdx,
+          cursor: bestIdx === 1 ? 'ew-resize' : 'ns-resize',
+        };
       }
     }
     if (pos.x >= minX - 4 && pos.x <= maxX + 4 && pos.y >= minY - 4 && pos.y <= maxY + 4) {
@@ -678,29 +725,80 @@ export function hitTestDrawing(
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
 
-  // 4. Rectangles, Fib Retracement, Gann Box, FRVP, Ranges, Bars Pattern
+  // 4. Rectangles, Fib Retracement, Gann Box/Squares, FRVP, Ranges, Bars Pattern, Forecast
   if (
     [
       'rectangle',
       'fib_retracement',
       'gann_box',
+      'gann_square',
+      'gann_square_fixed',
       'frvp',
       'price_range',
       'date_range',
       'date_price_range',
       'bars_pattern',
       'ghost_feed',
+      'forecast',
     ].includes(drawing.tool) &&
     byIndex.has(0) &&
     byIndex.has(1)
   ) {
     const a0 = byIndex.get(0)!;
     const a1 = byIndex.get(1)!;
-    const minX = drawing.style.extendLeft ? 0 : Math.min(a0.x, a1.x);
-    const maxX = drawing.style.extendRight ? plotW : Math.max(a0.x, a1.x);
+    const rMinX = Math.min(a0.x, a1.x);
+    const rMaxX = Math.max(a0.x, a1.x);
+    const minX = drawing.style.extendLeft ? 0 : rMinX;
+    const maxX = drawing.style.extendRight ? plotW : rMaxX;
     const minY = Math.min(a0.y, a1.y);
     const maxY = Math.max(a0.y, a1.y);
+
+    // For selected rectangles, allow resizing from edges when thin/narrow or outside inner drag core
+    if (allowAnchors && drawing.tool === 'rectangle') {
+      const rw = Math.abs(a1.x - a0.x);
+      const rh = Math.abs(a1.y - a0.y);
+      const inInnerCore =
+        pos.x > rMinX + borderTol &&
+        pos.x < rMaxX - borderTol &&
+        pos.y > minY + borderTol &&
+        pos.y < maxY - borderTol;
+      if (Math.min(rw, rh) < 28 || !inInnerCore) {
+        let bestEdgeIdx = -1;
+        let bestEdgeDist = Infinity;
+        if (pos.x >= rMinX - borderTol && pos.x <= rMaxX + borderTol) {
+          const d4 = Math.abs(pos.y - a0.y);
+          if (d4 <= borderTol && d4 < bestEdgeDist) {
+            bestEdgeDist = d4;
+            bestEdgeIdx = 4;
+          }
+          const d5 = Math.abs(pos.y - a1.y);
+          if (d5 <= borderTol && d5 < bestEdgeDist) {
+            bestEdgeDist = d5;
+            bestEdgeIdx = 5;
+          }
+        }
+        if (pos.y >= minY - borderTol && pos.y <= maxY + borderTol) {
+          const d6 = Math.abs(pos.x - a0.x);
+          if (d6 <= borderTol && d6 < bestEdgeDist) {
+            bestEdgeDist = d6;
+            bestEdgeIdx = 6;
+          }
+          const d7 = Math.abs(pos.x - a1.x);
+          if (d7 <= borderTol && d7 < bestEdgeDist) {
+            bestEdgeDist = d7;
+            bestEdgeIdx = 7;
+          }
+        }
+        if (bestEdgeIdx !== -1) {
+          return { hit: true, anchorIndex: bestEdgeIdx, cursor: getAnchorCursor(drawing, bestEdgeIdx) };
+        }
+      }
+    }
+
     if (pos.x >= minX - tol && pos.x <= maxX + tol && pos.y >= minY - tol && pos.y <= maxY + tol) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    if (drawing.tool === 'forecast' && distToSegment(pos, a0, a1) <= tol) {
       return { hit: true, anchorIndex: -1, cursor: 'grab' };
     }
     // Also hit Fib Retracement levels extending outside [0, 1] (e.g. 1.618 or custom negative/ext ratios)
@@ -811,11 +909,12 @@ export function hitTestDrawing(
     return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
   }
 
-  // 9. Pitchforks
+  // 9. Pitchforks (Standard, Schiff, Modified Schiff, Inside Pitchfork)
   if (
     (drawing.tool === 'pitchfork' ||
       drawing.tool === 'schiff_pitchfork' ||
-      drawing.tool === 'mod_schiff_pitchfork') &&
+      drawing.tool === 'mod_schiff_pitchfork' ||
+      drawing.tool === 'inside_pitchfork') &&
     byIndex.has(0) &&
     byIndex.has(1)
   ) {
@@ -826,6 +925,7 @@ export function hitTestDrawing(
     let origin = p0;
     if (drawing.tool === 'schiff_pitchfork') origin = { x: p0.x, y: (p0.y + p1.y) / 2 };
     else if (drawing.tool === 'mod_schiff_pitchfork') origin = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+    else if (drawing.tool === 'inside_pitchfork') origin = { x: (p0.x + mid.x) / 2, y: (p0.y + mid.y) / 2 };
     const vx = mid.x - origin.x;
     const vy = mid.y - origin.y;
     const hit =
@@ -833,6 +933,25 @@ export function hitTestDrawing(
       distToExtendedLine(pos, p1, { x: p1.x + vx, y: p1.y + vy }, false, true) <= tol ||
       distToExtendedLine(pos, anchor2, { x: anchor2.x + vx, y: anchor2.y + vy }, false, true) <= tol ||
       distToSegment(pos, p1, anchor2) <= tol;
+    return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+  }
+
+  // 9b. Regression Trend (channel lines between p0 and p1 + optional extension)
+  if (drawing.tool === 'regression_trend' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const extL = !!drawing.style.extendLeft;
+    const extR = !!drawing.style.extendRight;
+    const halfBand = Math.max(18, Math.abs(p1.y - p0.y) * 0.35);
+    const u0 = { x: p0.x, y: p0.y - halfBand };
+    const u1 = { x: p1.x, y: p1.y - halfBand };
+    const l0 = { x: p0.x, y: p0.y + halfBand };
+    const l1 = { x: p1.x, y: p1.y + halfBand };
+    const hit =
+      distToExtendedLine(pos, p0, p1, extL, extR) <= tol ||
+      distToExtendedLine(pos, u0, u1, extL, extR) <= tol ||
+      distToExtendedLine(pos, l0, l1, extL, extR) <= tol ||
+      pointInPolygon(pos, [u0, u1, l1, l0]);
     return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
   }
 
@@ -864,6 +983,30 @@ export function hitTestDrawing(
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
 
+  // 10b. Anchored Volume Profile (anchor pin + profile box from p0.x to plotW)
+  if (drawing.tool === 'anchored_volume_profile' && drawing.points[0]) {
+    const a0 = byIndex.get(0);
+    if (!a0) return { hit: false, anchorIndex: -1, cursor: 'default' };
+    if (Math.hypot(pos.x - a0.x, pos.y - a0.y) <= 14) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    let minP = Infinity;
+    let maxP = -Infinity;
+    for (const c of mapper.candles) {
+      if (c.time < drawing.points[0].time) continue;
+      if (c.low < minP) minP = c.low;
+      if (c.high > maxP) maxP = c.high;
+    }
+    const yTopRaw = Number.isFinite(maxP) ? mapper.priceToY(maxP) : null;
+    const yBotRaw = Number.isFinite(minP) ? mapper.priceToY(minP) : null;
+    const yMin = yTopRaw != null && yBotRaw != null ? Math.min(yTopRaw, yBotRaw) : 0;
+    const yMax = yTopRaw != null && yBotRaw != null ? Math.max(yTopRaw, yBotRaw) : plotH;
+    const hit =
+      (Math.abs(pos.x - a0.x) <= tol && pos.y >= yMin - tol && pos.y <= yMax + tol) ||
+      (pos.x >= a0.x - tol && pos.x <= plotW + tol && pos.y >= yMin - tol && pos.y <= yMax + tol);
+    return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+  }
+
   // 11. Fib Extension (legs + horizontal level area)
   if (drawing.tool === 'fib_extension' && byIndex.has(0) && byIndex.has(1)) {
     const p0 = byIndex.get(0)!;
@@ -889,13 +1032,124 @@ export function hitTestDrawing(
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
 
-  // 12. Fib Time Zone, Cyclic Lines & Time Cycles (semicircle arcs!)
+  // 11b. Fib Circles & Fib Speed Arcs (concentric circles/arcs centered at p0)
+  if ((drawing.tool === 'fib_circles' || drawing.tool === 'fib_speed_arcs') && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const r = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    if (distToSegment(pos, p0, p1) <= tol) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    const d = Math.hypot(pos.x - p0.x, pos.y - p0.y);
+    const ratios =
+      drawing.tool === 'fib_circles'
+        ? [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618]
+        : [0.236, 0.382, 0.5, 0.618, 0.786, 1];
+    for (const lv of ratios) {
+      if (Math.abs(d - r * lv) <= tol) {
+        return { hit: true, anchorIndex: -1, cursor: 'grab' };
+      }
+    }
+    return { hit: false, anchorIndex: -1, cursor: 'default' };
+  }
+
+  // 11c. Fib Spiral (sampled logarithmic spiral from p0 through p1)
+  if (drawing.tool === 'fib_spiral' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    if (distToSegment(pos, p0, p1) <= tol) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    const baseR = Math.max(4, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+    const baseAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+    const b = Math.log(1.6180339887) / (Math.PI / 2);
+    let prev: ScreenPoint | null = null;
+    const steps = 64;
+    const maxTheta = Math.PI * 4;
+    for (let i = 0; i <= steps; i++) {
+      const theta = (i / steps) * maxTheta;
+      const rr = baseR * 0.15 * Math.exp(b * theta);
+      const cur = { x: p0.x + Math.cos(baseAngle + theta) * rr, y: p0.y + Math.sin(baseAngle + theta) * rr };
+      if (prev && distToSegment(pos, prev, cur) <= tol) {
+        return { hit: true, anchorIndex: -1, cursor: 'grab' };
+      }
+      prev = cur;
+    }
+    return { hit: false, anchorIndex: -1, cursor: 'default' };
+  }
+
+  // 11d. Fib Wedge (origin p0, boundary rays p1/p2, concentric arcs)
+  if (drawing.tool === 'fib_wedge' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: p1.x, y: p0.y };
+    if (distToSegment(pos, p0, p1) <= tol || distToSegment(pos, p0, p2) <= tol) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    const r = Math.max(Math.hypot(p1.x - p0.x, p1.y - p0.y), Math.hypot(p2.x - p0.x, p2.y - p0.y));
+    const d = Math.hypot(pos.x - p0.x, pos.y - p0.y);
+    for (const lv of [0.236, 0.382, 0.5, 0.618, 0.786, 1]) {
+      if (Math.abs(d - r * lv) <= tol && pointInPolygon(pos, [p0, p1, p2])) {
+        return { hit: true, anchorIndex: -1, cursor: 'grab' };
+      }
+    }
+    return { hit: false, anchorIndex: -1, cursor: 'default' };
+  }
+
+  // 11e. Pitchfan (origin p0, base p1-p2, fan rays through base ratios)
+  if (drawing.tool === 'pitchfan' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: p1.x + 40, y: p0.y + (p0.y - p1.y) * 0.5 };
+    if (distToSegment(pos, p1, p2) <= tol) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    for (const r of [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1]) {
+      const target = { x: p1.x + (p2.x - p1.x) * r, y: p1.y + (p2.y - p1.y) * r };
+      if (distToExtendedLine(pos, p0, target, false, true) <= tol) {
+        return { hit: true, anchorIndex: -1, cursor: 'grab' };
+      }
+    }
+    return { hit: false, anchorIndex: -1, cursor: 'default' };
+  }
+
+  // 11f. Projection (3-pt triangle/fan + interior fill)
+  if (drawing.tool === 'projection' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: p1.x + (p1.x - p0.x), y: p0.y };
+    const hit =
+      distToSegment(pos, p0, p1) <= tol ||
+      distToSegment(pos, p1, p2) <= tol ||
+      distToSegment(pos, p0, p2) <= tol ||
+      pointInPolygon(pos, [p0, p1, p2]);
+    return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+  }
+
+  // 12. Fib Time Zone, Trend-Based Fib Time, Cyclic Lines & Time Cycles (semicircle arcs!)
   if (drawing.tool === 'fib_time_zone' && byIndex.has(0) && byIndex.has(1)) {
     const a0 = byIndex.get(0)!;
     const a1 = byIndex.get(1)!;
     const dx = Math.max(6, Math.abs(a1.x - a0.x));
     for (const k of [0, 1, 2, 3, 5, 8, 13, 21, 34]) {
       const x = a0.x + k * dx;
+      if (x > plotW + tol) break;
+      if (Math.abs(pos.x - x) <= tol) {
+        return { hit: true, anchorIndex: -1, cursor: 'grab' };
+      }
+    }
+    return { hit: false, anchorIndex: -1, cursor: 'default' };
+  }
+  if (drawing.tool === 'trend_fib_time' && byIndex.has(0) && byIndex.has(1)) {
+    const a0 = byIndex.get(0)!;
+    const a1 = byIndex.get(1)!;
+    const a2 = byIndex.get(2) ?? a1;
+    if (distToSegment(pos, a0, a1) <= tol || distToSegment(pos, a1, a2) <= tol) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    const dx = Math.max(6, Math.abs(a1.x - a0.x));
+    for (const k of [0, 0.382, 0.5, 0.618, 1, 1.618, 2, 2.618, 3, 5, 8]) {
+      const x = a2.x + k * dx;
       if (x > plotW + tol) break;
       if (Math.abs(pos.x - x) <= tol) {
         return { hit: true, anchorIndex: -1, cursor: 'grab' };
@@ -930,6 +1184,24 @@ export function hitTestDrawing(
           return { hit: true, anchorIndex: -1, cursor: 'grab' };
         }
       }
+    }
+    return { hit: false, anchorIndex: -1, cursor: 'default' };
+  }
+  if (drawing.tool === 'sine_line' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const dx = p1.x - p0.x;
+    const amp = Math.max(8, Math.abs(p1.y - p0.y) * 0.5);
+    const midY = (p0.y + p1.y) / 2;
+    let prev: ScreenPoint | null = null;
+    const steps = 32;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cur = { x: p0.x + dx * t, y: midY - Math.sin(t * Math.PI * 2) * amp };
+      if (prev && distToSegment(pos, prev, cur) <= tol) {
+        return { hit: true, anchorIndex: -1, cursor: 'grab' };
+      }
+      prev = cur;
     }
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
@@ -976,7 +1248,7 @@ export function hitTestDrawing(
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
 
-  // 14. Curve / Arc (sampled quadratic bezier)
+  // 14. Curve / Arc (sampled quadratic bezier) & Double Curve (sampled cubic bezier)
   if ((drawing.tool === 'curve' || drawing.tool === 'arc') && byIndex.has(0) && byIndex.has(1)) {
     const p0 = byIndex.get(0)!;
     const p1 = byIndex.get(1)!;
@@ -996,21 +1268,67 @@ export function hitTestDrawing(
     }
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
+  if (drawing.tool === 'double_curve' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: (p0.x + p1.x) / 2, y: p1.y - 35 };
+    const p3 = byIndex.get(3) ?? p2;
+    let prev = p0;
+    for (let i = 1; i <= 16; i++) {
+      const t = i / 16;
+      const mt = 1 - t;
+      const cur = {
+        x: mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x,
+        y: mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y,
+      };
+      if (distToSegment(pos, prev, cur) <= tol) {
+        return { hit: true, anchorIndex: -1, cursor: 'grab' };
+      }
+      prev = cur;
+    }
+    return { hit: false, anchorIndex: -1, cursor: 'default' };
+  }
 
-  // 15. Text & Annotations (multiline-aware label bounding box + leader line)
+  // 15. Text, Markers & Annotations (multiline-aware label bounding box + leader line)
   if (
-    ['text', 'anchored_text', 'price_label', 'flag_mark', 'signpost', 'note', 'price_note', 'callout'].includes(
-      drawing.tool
-    ) &&
+    [
+      'text',
+      'anchored_text',
+      'price_label',
+      'flag_mark',
+      'signpost',
+      'note',
+      'price_note',
+      'callout',
+      'pin',
+      'comment',
+      'arrow_mark_up',
+      'arrow_mark_down',
+    ].includes(drawing.tool) &&
     byIndex.has(0)
   ) {
     const p0 = byIndex.get(0)!;
+    if (drawing.tool === 'arrow_mark_up' || drawing.tool === 'arrow_mark_down') {
+      const hit = Math.hypot(pos.x - p0.x, pos.y - p0.y) <= Math.max(16, tol + 8);
+      return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+    }
+    if (drawing.tool === 'pin') {
+      const hit = pos.x >= p0.x - 16 && pos.x <= p0.x + 16 && pos.y >= p0.y - 30 && pos.y <= p0.y + 10;
+      return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+    }
     const fontSize = drawing.style.fontSize || 12;
     const textContent =
       drawing.tool === 'price_note'
         ? `${drawing.points[0].price} · ${drawing.text || 'Note'}`
-        : drawing.text || 'Note';
+        : drawing.text || (drawing.tool === 'comment' ? 'Comment' : 'Note');
     const { w: estW, h: estH } = estimateTextBounds(textContent, fontSize);
+    if (drawing.tool === 'comment') {
+      const bh = Math.max(24, estH + 4);
+      const hit =
+        Math.hypot(pos.x - p0.x, pos.y - p0.y) <= 14 ||
+        (pos.x >= p0.x - 6 && pos.x <= p0.x + estW + 10 && pos.y >= p0.y - bh - 12 && pos.y <= p0.y + 6);
+      return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
+    }
     if (drawing.tool === 'text' || drawing.tool === 'anchored_text') {
       const hit =
         pos.x >= p0.x - 8 &&
@@ -1187,12 +1505,14 @@ export function doesDrawingIntersectRect(
     return bMinX <= maxX && bMaxX >= minX && bMinY <= maxY && bMaxY >= minY;
   }
 
-  // 4. Box-like tools (Rectangle, Fib Retracement, Ellipse, Circle, Ranges, Gann Box, FRVP)
+  // 4. Box-like tools (Rectangle, Fib Retracement, Ellipse, Circle, Ranges, Gann Box/Squares, FRVP, Forecast)
   if (
     [
       'rectangle',
       'fib_retracement',
       'gann_box',
+      'gann_square',
+      'gann_square_fixed',
       'frvp',
       'price_range',
       'date_range',
@@ -1200,6 +1520,8 @@ export function doesDrawingIntersectRect(
       'bars_pattern',
       'ghost_feed',
       'ellipse',
+      'forecast',
+      'sine_line',
     ].includes(drawing.tool) &&
     byIndex.has(0) &&
     byIndex.has(1)
@@ -1213,25 +1535,57 @@ export function doesDrawingIntersectRect(
     return bMinX <= maxX && bMaxX >= minX && bMinY <= maxY && bMaxY >= minY;
   }
 
-  if (drawing.tool === 'circle' && byIndex.has(0) && byIndex.has(1)) {
+  if (
+    (drawing.tool === 'circle' ||
+      drawing.tool === 'fib_circles' ||
+      drawing.tool === 'fib_speed_arcs' ||
+      drawing.tool === 'fib_spiral') &&
+    byIndex.has(0) &&
+    byIndex.has(1)
+  ) {
     const a0 = byIndex.get(0)!;
     const a1 = byIndex.get(1)!;
     const r = Math.hypot(a1.x - a0.x, a1.y - a0.y);
     const closestX = Math.max(minX, Math.min(a0.x, maxX));
     const closestY = Math.max(minY, Math.min(a0.y, maxY));
-    return Math.hypot(a0.x - closestX, a0.y - closestY) <= r;
+    const maxR = drawing.tool === 'fib_circles' ? r * 1.618 : r;
+    return Math.hypot(a0.x - closestX, a0.y - closestY) <= maxR;
   }
 
-  // 5. Text & Annotations bounding boxes
+  // 5. Text, Markers & Annotations bounding boxes
   if (
-    ['text', 'anchored_text', 'price_label', 'flag_mark', 'signpost', 'note', 'price_note', 'callout'].includes(
-      drawing.tool
-    ) &&
+    [
+      'text',
+      'anchored_text',
+      'price_label',
+      'flag_mark',
+      'signpost',
+      'note',
+      'price_note',
+      'callout',
+      'pin',
+      'comment',
+      'arrow_mark_up',
+      'arrow_mark_down',
+    ].includes(drawing.tool) &&
     byIndex.has(0)
   ) {
     const p0 = byIndex.get(0)!;
+    if (drawing.tool === 'arrow_mark_up' || drawing.tool === 'arrow_mark_down') {
+      return p0.x - 16 <= maxX && p0.x + 16 >= minX && p0.y - 16 <= maxY && p0.y + 16 >= minY;
+    }
+    if (drawing.tool === 'pin') {
+      return p0.x - 16 <= maxX && p0.x + 16 >= minX && p0.y - 30 <= maxY && p0.y + 10 >= minY;
+    }
     const fontSize = drawing.style.fontSize || 12;
-    const { w: estW, h: estH } = estimateTextBounds(drawing.text || 'Note', fontSize);
+    const { w: estW, h: estH } = estimateTextBounds(
+      drawing.text || (drawing.tool === 'comment' ? 'Comment' : 'Note'),
+      fontSize
+    );
+    if (drawing.tool === 'comment') {
+      const bh = Math.max(24, estH + 4);
+      return p0.x - 6 <= maxX && p0.x + estW + 10 >= minX && p0.y - bh - 12 <= maxY && p0.y + 6 >= minY;
+    }
     if (drawing.tool === 'note' || drawing.tool === 'price_note' || drawing.tool === 'callout') {
       const boxPos = byIndex.get(1) ?? { x: p0.x + 28, y: p0.y - 28 };
       const bh = Math.max(24, estH + 4);
@@ -1249,20 +1603,24 @@ export function doesDrawingIntersectRect(
     return bMinX <= maxX && bMaxX >= minX && bMinY <= maxY && bMaxY >= minY;
   }
 
-  // 6. Extended Trend Line / Ray / Extended Line / Info Line / Trend Angle
+  // 6. Extended Trend Line / Ray / Extended Line / Info Line / Trend Angle / Regression Trend
   if (
     (drawing.tool === 'trend_line' ||
       drawing.tool === 'ray' ||
       drawing.tool === 'extended_line' ||
       drawing.tool === 'info_line' ||
-      drawing.tool === 'trend_angle') &&
+      drawing.tool === 'trend_angle' ||
+      drawing.tool === 'regression_trend') &&
     byIndex.has(0) &&
     byIndex.has(1)
   ) {
     const a = byIndex.get(0)!;
     const b = byIndex.get(1)!;
     const canCustomExtend =
-      drawing.tool === 'trend_line' || drawing.tool === 'info_line' || drawing.tool === 'trend_angle';
+      drawing.tool === 'trend_line' ||
+      drawing.tool === 'info_line' ||
+      drawing.tool === 'trend_angle' ||
+      drawing.tool === 'regression_trend';
     const extL = drawing.tool === 'extended_line' || (canCustomExtend && !!drawing.style.extendLeft);
     const extR =
       drawing.tool === 'ray' ||
@@ -1286,7 +1644,15 @@ export function doesDrawingIntersectRect(
       if (extL) pA = { x: a.x, y: dy >= 0 ? 0 : plotH };
       if (extR) pB = { x: a.x, y: dy >= 0 ? plotH : 0 };
     }
-    return segmentIntersectsBox(pA, pB, minX, maxX, minY, maxY);
+    if (segmentIntersectsBox(pA, pB, minX, maxX, minY, maxY)) return true;
+    if (drawing.tool === 'regression_trend') {
+      const halfBand = Math.max(18, Math.abs(b.y - a.y) * 0.35);
+      return (
+        segmentIntersectsBox({ x: pA.x, y: pA.y - halfBand }, { x: pB.x, y: pB.y - halfBand }, minX, maxX, minY, maxY) ||
+        segmentIntersectsBox({ x: pA.x, y: pA.y + halfBand }, { x: pB.x, y: pB.y + halfBand }, minX, maxX, minY, maxY)
+      );
+    }
+    return false;
   }
 
   // 7. Channels
@@ -1320,7 +1686,72 @@ export function doesDrawingIntersectRect(
     );
   }
 
-  // 8. Anchored VWAP curve
+  // 7b. Pitchforks (including inside_pitchfork), Pitchfan, Fib Wedge, Projection
+  if (
+    (drawing.tool === 'pitchfork' ||
+      drawing.tool === 'schiff_pitchfork' ||
+      drawing.tool === 'mod_schiff_pitchfork' ||
+      drawing.tool === 'inside_pitchfork') &&
+    byIndex.has(0) &&
+    byIndex.has(1)
+  ) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const anchor2 = byIndex.get(2) ?? { x: p1.x + 30, y: p0.y + (p0.y - p1.y) * 0.5 };
+    const mid = { x: (p1.x + anchor2.x) / 2, y: (p1.y + anchor2.y) / 2 };
+    let origin = p0;
+    if (drawing.tool === 'schiff_pitchfork') origin = { x: p0.x, y: (p0.y + p1.y) / 2 };
+    else if (drawing.tool === 'mod_schiff_pitchfork') origin = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+    else if (drawing.tool === 'inside_pitchfork') origin = { x: (p0.x + mid.x) / 2, y: (p0.y + mid.y) / 2 };
+    const vx = mid.x - origin.x;
+    const vy = mid.y - origin.y;
+    return (
+      segmentIntersectsBox(origin, mid, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(p1, { x: p1.x + vx, y: p1.y + vy }, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(anchor2, { x: anchor2.x + vx, y: anchor2.y + vy }, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(p1, anchor2, minX, maxX, minY, maxY)
+    );
+  }
+  if (drawing.tool === 'trend_fib_time' && byIndex.has(0) && byIndex.has(1)) {
+    const a0 = byIndex.get(0)!;
+    const a1 = byIndex.get(1)!;
+    const a2 = byIndex.get(2) ?? a1;
+    if (
+      segmentIntersectsBox(a0, a1, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(a1, a2, minX, maxX, minY, maxY)
+    ) {
+      return true;
+    }
+    const dx = Math.max(6, Math.abs(a1.x - a0.x));
+    for (const k of [0, 0.382, 0.5, 0.618, 1, 1.618, 2, 2.618, 3, 5, 8]) {
+      const x = a2.x + k * dx;
+      if (x > plotW) break;
+      if (x >= minX && x <= maxX) return true;
+    }
+    return false;
+  }
+  if (drawing.tool === 'fib_wedge' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: p1.x, y: p0.y };
+    return (
+      segmentIntersectsBox(p0, p1, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(p0, p2, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(p1, p2, minX, maxX, minY, maxY)
+    );
+  }
+  if (drawing.tool === 'pitchfan' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: p1.x + 40, y: p0.y + (p0.y - p1.y) * 0.5 };
+    return (
+      segmentIntersectsBox(p1, p2, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(p0, p1, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(p0, p2, minX, maxX, minY, maxY)
+    );
+  }
+
+  // 8. Anchored VWAP curve & Anchored Volume Profile
   if (drawing.tool === 'anchored_vwap' && drawing.points[0]) {
     const series = computeAnchoredVWAP(mapper.candles, drawing.points[0].time);
     let prev: ScreenPoint | null = null;
@@ -1336,14 +1767,41 @@ export function doesDrawingIntersectRect(
     }
     return false;
   }
+  if (drawing.tool === 'anchored_volume_profile' && byIndex.has(0)) {
+    const a0 = byIndex.get(0)!;
+    return a0.x <= maxX && plotW >= minX && 0 <= maxY && plotH >= minY;
+  }
 
-  // 9. Generic segments (Brush, Highlighter, Path, Polyline, Arrow, Patterns, Triangle, etc.)
+  // 8b. Double Curve (sampled cubic Bezier)
+  if (drawing.tool === 'double_curve' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: (p0.x + p1.x) / 2, y: p1.y - 35 };
+    const p3 = byIndex.get(3) ?? p2;
+    let prev = p0;
+    for (let i = 1; i <= 16; i++) {
+      const t = i / 16;
+      const mt = 1 - t;
+      const cur = {
+        x: mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x,
+        y: mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y,
+      };
+      if (segmentIntersectsBox(prev, cur, minX, maxX, minY, maxY)) return true;
+      prev = cur;
+    }
+    return false;
+  }
+
+  // 9. Generic segments (Brush, Highlighter, Path, Polyline, Arrow, Patterns, Triangle, Projection, etc.)
   for (let i = 0; i < anchors.length - 1; i++) {
     if (segmentIntersectsBox(anchors[i], anchors[i + 1], minX, maxX, minY, maxY)) {
       return true;
     }
   }
-  if ((drawing.tool === 'triangle' || drawing.tool === 'triangle_pattern') && anchors.length >= 3) {
+  if (
+    (drawing.tool === 'triangle' || drawing.tool === 'triangle_pattern' || drawing.tool === 'projection') &&
+    anchors.length >= 3
+  ) {
     if (segmentIntersectsBox(anchors[anchors.length - 1], anchors[0], minX, maxX, minY, maxY)) {
       return true;
     }

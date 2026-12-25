@@ -92,7 +92,7 @@ export const LeftDrawingToolbar: React.FC = () => {
 
   const openMenuAt = (key: DrawingCategory | 'visibility' | 'trash', e: React.MouseEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const estH = Math.min(window.innerHeight * 0.65, 420);
+    const estH = Math.min(window.innerHeight * 0.7, 560);
     setFlyoutTop(Math.min(Math.max(46, window.innerHeight - estH - 12), Math.max(46, rect.top)));
     setOpenFlyout((prev) => (prev === key ? null : key));
   };
@@ -332,7 +332,7 @@ export const LeftDrawingToolbar: React.FC = () => {
       {openFlyout && openFlyout !== 'visibility' && openFlyout !== 'trash' && (
         <div
           style={{ top: flyoutTop, left: 54 }}
-          className="tv-menu fixed w-64 max-w-[calc(100vw-60px)] max-h-[65dvh] overflow-y-auto z-50"
+          className="tv-menu fixed w-64 max-w-[calc(100vw-60px)] max-h-[70dvh] overflow-y-auto z-50"
         >
           {(() => {
             const grp = DRAWING_GROUPS.find((g) => g.category === openFlyout);
@@ -340,42 +340,55 @@ export const LeftDrawingToolbar: React.FC = () => {
             return (
               <>
                 <div className="px-4 py-1.5 text-[11px] text-[#787B86]">{grp.label}</div>
-                {grp.tools.map((tool) => {
+                {grp.tools.map((tool, idx) => {
+                  const prevSection = idx > 0 ? grp.tools[idx - 1].section : undefined;
+                  const showSectionHeader = Boolean(tool.section && tool.section !== prevSection);
+                  const isFirstSection = idx === 0;
                   const isFav = favoriteTools.includes(tool.id);
                   const isActive = activeTool === tool.id;
                   return (
-                    <div
-                      key={tool.id}
-                      className={`tv-menu-item group !h-[34px] !px-3.5 text-[13px] ${
-                        isActive ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => selectToolFromFlyout(grp.category, tool.id)}
-                        className="flex-1 text-left flex items-center justify-between gap-2 min-w-0 h-full"
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <DrawingToolIcon tool={tool.id} className="w-[22px] h-[22px] shrink-0" />
-                          <span className="truncate">{tool.label}</span>
-                        </span>
-                        {tool.shortcut && (
-                          <span className="text-[11px] text-[#787B86] shrink-0">{tool.shortcut}</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleFavoriteTool(tool.id)}
-                        aria-label={`Favorite ${tool.label}`}
-                        className={`p-1 sm:p-0.5 shrink-0 ${
-                          isFav
-                            ? 'text-[#F7A600]'
-                            : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
+                    <React.Fragment key={tool.id}>
+                      {showSectionHeader && (
+                        <div
+                          className={`text-[10px] uppercase tracking-wider text-[#787B86] px-3.5 pt-2 pb-1 ${
+                            isFirstSection ? '' : 'border-t border-[#2E2E2E] mt-1'
+                          }`}
+                        >
+                          {tool.section}
+                        </div>
+                      )}
+                      <div
+                        className={`tv-menu-item group !h-[34px] !px-3.5 text-[13px] ${
+                          isActive ? 'text-[#2962FF]' : 'text-[#DBDBDB]'
                         }`}
                       >
-                        <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-[#F7A600]' : ''}`} strokeWidth={1.5} />
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => selectToolFromFlyout(grp.category, tool.id)}
+                          className="flex-1 text-left flex items-center justify-between gap-2 min-w-0 h-full"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <DrawingToolIcon tool={tool.id} className="w-[22px] h-[22px] shrink-0" />
+                            <span className="truncate">{tool.label}</span>
+                          </span>
+                          {tool.shortcut && (
+                            <span className="text-[11px] text-[#787B86] shrink-0">{tool.shortcut}</span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleFavoriteTool(tool.id)}
+                          aria-label={`Favorite ${tool.label}`}
+                          className={`p-1 sm:p-0.5 shrink-0 ${
+                            isFav
+                              ? 'text-[#F7A600]'
+                              : 'text-[#787B86] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#DBDBDB]'
+                          }`}
+                        >
+                          <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-[#F7A600]' : ''}`} strokeWidth={1.5} />
+                        </button>
+                      </div>
+                    </React.Fragment>
                   );
                 })}
               </>

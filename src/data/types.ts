@@ -198,43 +198,64 @@ export type DrawingToolId =
   | 'vertical_line'
   | 'cross_line'
   | 'parallel_channel'
+  | 'regression_trend'
   | 'flat_channel'
   | 'disjoint_channel'
   | 'pitchfork'
   | 'schiff_pitchfork'
   | 'mod_schiff_pitchfork'
+  | 'inside_pitchfork'
   // 3. Fib & Gann
   | 'fib_retracement'
   | 'fib_extension'
   | 'fib_channel'
   | 'fib_time_zone'
   | 'fib_speed_fan'
+  | 'trend_fib_time'
+  | 'fib_circles'
+  | 'fib_spiral'
+  | 'fib_speed_arcs'
+  | 'fib_wedge'
+  | 'pitchfan'
   | 'gann_box'
+  | 'gann_square_fixed'
+  | 'gann_square'
   | 'gann_fan'
   // 4. Patterns & Cycles
   | 'xabcd_pattern'
+  | 'cypher_pattern'
   | 'abcd_pattern'
   | 'head_shoulders'
   | 'triangle_pattern'
+  | 'three_drives'
   | 'elliott_impulse'
   | 'elliott_correction'
+  | 'elliott_triangle'
+  | 'elliott_double_combo'
+  | 'elliott_triple_combo'
   | 'cyclic_lines'
   | 'time_cycles'
+  | 'sine_line'
   // 5. Forecasting, Measurement & Volume
   | 'long_position'
   | 'short_position'
+  | 'forecast'
   | 'bars_pattern'
   | 'ghost_feed'
+  | 'projection'
   | 'price_range'
   | 'date_range'
   | 'date_price_range'
   | 'anchored_vwap'
   | 'frvp'
+  | 'anchored_volume_profile'
   // 6. Geometric Shapes & Brushes
   | 'brush'
   | 'highlighter'
   | 'arrow'
   | 'arrow_marker'
+  | 'arrow_mark_up'
+  | 'arrow_mark_down'
   | 'rectangle'
   | 'rotated_rectangle'
   | 'path'
@@ -242,6 +263,7 @@ export type DrawingToolId =
   | 'ellipse'
   | 'triangle'
   | 'curve'
+  | 'double_curve'
   | 'arc'
   | 'polyline'
   // 7. Annotations
@@ -249,7 +271,9 @@ export type DrawingToolId =
   | 'anchored_text'
   | 'note'
   | 'price_note'
+  | 'pin'
   | 'callout'
+  | 'comment'
   | 'price_label'
   | 'flag_mark'
   | 'signpost'
@@ -302,6 +326,8 @@ export interface DrawingStyle {
 export interface DrawingObject {
   id: string;
   symbol: SymbolId;
+  /** Optional pane owner for per-pane isolation when syncDrawings is OFF */
+  paneId?: string;
   tool: DrawingToolId;
   name: string;
   folder?: string;
@@ -401,6 +427,12 @@ export interface ChartPaneState {
   autoScale: boolean;
   invertJpyUsd: boolean;
   invertScale?: boolean;
+}
+
+export interface ChartJumpEvent {
+  seq: number;
+  paneId: string;
+  timestamp: number;
 }
 
 export type OrderSide = 'buy' | 'sell';

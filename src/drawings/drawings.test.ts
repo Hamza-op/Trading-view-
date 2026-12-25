@@ -10,12 +10,13 @@ import {
   doesDrawingIntersectRect,
   getDrawingAnchorEntries,
   getDrawingAnchors,
+  getVisibleRectAnchorSet,
   hexToRgba,
   hitTestDrawing,
   normalizeHexColor,
   snapPointToOHLCWithMeta,
 } from './math';
-import { createDefaultDrawingStyle } from './catalog';
+import { ALL_DRAWING_TOOLS, createDefaultDrawingStyle, DRAWING_GROUPS } from './catalog';
 import { Candle, DrawingObject, DrawingStyle, DrawingToolId } from '../data/types';
 
 function makeCandles(count = 20): Candle[] {
@@ -757,3 +758,246 @@ test('regression: hexToRgba, normalizeHexColor, right-to-left channels, anchor i
 function t8Or(candles: Candle[], idx: number): number {
   return candles[idx].time;
 }
+
+const NEW_24_DRAWING_TOOLS: DrawingToolId[] = [
+  'regression_trend',
+  'inside_pitchfork',
+  'trend_fib_time',
+  'fib_circles',
+  'fib_spiral',
+  'fib_speed_arcs',
+  'fib_wedge',
+  'pitchfan',
+  'gann_square',
+  'gann_square_fixed',
+  'cypher_pattern',
+  'three_drives',
+  'elliott_triangle',
+  'elliott_double_combo',
+  'elliott_triple_combo',
+  'sine_line',
+  'forecast',
+  'projection',
+  'anchored_volume_profile',
+  'arrow_mark_up',
+  'arrow_mark_down',
+  'double_curve',
+  'pin',
+  'comment',
+];
+
+test('small-drawing stretch/resize fix: thin rectangles, tiny square nearest corner, short trend line, compact long_position, and normal center drag', () => {
+  const candles = makeCandles(20);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  // 1. Thin horizontal rectangle (300px × 14px)
+  const hVis = getVisibleRectAnchorSet(300, 14);
+  for (const idx of [0, 1, 2, 3, 4, 5]) assert.equal(hVis.has(idx), true, `Expected anchor ${idx} visible`);
+  assert.equal(hVis.has(6), false, 'Left midpoint 6 should be hidden for height 14px');
+  assert.equal(hVis.has(7), false, 'Right midpoint 7 should be hidden for height 14px');
+
+  const thinH = makeDrawing('rectangle', [
+    { time: xToTime(200), price: yToPrice(200) },
+    { time: xToTime(500), price: yToPrice(214) },
+  ]);
+  const thinHAnchors = getDrawingAnchors(thinH, mapper);
+  const hitTop = hitTestDrawing(thinH, thinHAnchors[4], mapper);
+  assert.equal(hitTop.hit, true);
+  assert.equal(hitTop.anchorIndex, 4);
+  assert.equal(hitTop.cursor, 'ns-resize');
+
+  const hitBot = hitTestDrawing(thinH, thinHAnchors[5], mapper);
+  assert.equal(hitBot.hit, true);
+  assert.equal(hitBot.anchorIndex, 5);
+  assert.equal(hitBot.cursor, 'ns-resize');
+
+  // Left/right edge midpoints (6/7) are skipped, so clicking them does NOT return 6 or 7
+  const hitLeftMid = hitTestDrawing(thinH, thinHAnchors[6], mapper);
+  assert.notEqual(hitLeftMid.anchorIndex, 6);
+  const hitRightMid = hitTestDrawing(thinH, thinHAnchors[7], mapper);
+  assert.notEqual(hitRightMid.anchorIndex, 7);
+
+  // 2. Thin vertical rectangle (14px × 200px)
+  const vVis = getVisibleRectAnchorSet(14, 200);
+  for (const idx of [0, 1, 2, 3, 6, 7]) assert.equal(vVis.has(idx), true, `Expected anchor ${idx} visible`);
+  assert.equal(vVis.has(4), false, 'Top midpoint 4 should be hidden for width 14px');
+  assert.equal(vVis.has(5), false, 'Bottom midpoint 5 should be hidden for width 14px');
+
+  const thinV = makeDrawing('rectangle', [
+    { time: xToTime(300), price: yToPrice(150) },
+    { time: xToTime(314), price: yToPrice(350) },
+  ]);
+  const thinVAnchors = getDrawingAnchors(thinV, mapper);
+  const hitLeft = hitTestDrawing(thinV, thinVAnchors[6], mapper);
+  assert.equal(hitLeft.hit, true);
+  assert.equal(hitLeft.anchorIndex, 6);
+  assert.equal(hitLeft.cursor, 'ew-resize');
+
+  const hitRight = hitTestDrawing(thinV, thinVAnchors[7], mapper);
+  assert.equal(hitRight.hit, true);
+  assert.equal(hitRight.anchorIndex, 7);
+  assert.equal(hitRight.cursor, 'ew-resize');
+
+  // 3. Tiny square rectangle (12px × 12px): picks nearest corner, grabbable within anchorTol (10px)
+  const tiny = makeDrawing('rectangle', [
+    { time: xToTime(400), price: yToPrice(200) }, // corner 0: (400, 200)
+    { time: xToTime(412), price: yToPrice(212) }, // corner 1: (412, 212)
+  ]);
+  // Corner 0 (top-left) - slightly outside top-left by 4px
+  const hitC0 = hitTestDrawing(tiny, { x: 396, y: 196 }, mapper);
+  assert.equal(hitC0.hit, true);
+  assert.equal(hitC0.anchorIndex, 0);
+  // Corner 1 (bottom-right) - slightly outside bottom-right by 5px
+  const hitC1 = hitTestDrawing(tiny, { x: 417, y: 217 }, mapper);
+  assert.equal(hitC1.hit, true);
+  assert.equal(hitC1.anchorIndex, 1);
+  // Corner 2 (top-right) - slightly outside top-right by 5px
+  const hitC2 = hitTestDrawing(tiny, { x: 417, y: 195 }, mapper);
+  assert.equal(hitC2.hit, true);
+  assert.equal(hitC2.anchorIndex, 2);
+  // Corner 3 (bottom-left) - slightly outside bottom-left by 5px
+  const hitC3 = hitTestDrawing(tiny, { x: 395, y: 217 }, mapper);
+  assert.equal(hitC3.hit, true);
+  assert.equal(hitC3.anchorIndex, 3);
+
+  // Grabbable from outside within anchorTol = tolerancePx + 2 = 10px
+  const hitJustInsideTol = hitTestDrawing(tiny, { x: 391, y: 200 }, mapper, 8);
+  assert.equal(hitJustInsideTol.hit, true);
+  assert.equal(hitJustInsideTol.anchorIndex, 0);
+
+  // 4. Short trend line (10px long): selects nearer endpoint
+  const shortLine = makeDrawing('trend_line', [
+    { time: xToTime(300), price: yToPrice(200) },
+    { time: xToTime(310), price: yToPrice(200) },
+  ]);
+  const hitEnd1 = hitTestDrawing(shortLine, { x: 312, y: 200 }, mapper);
+  assert.equal(hitEnd1.hit, true);
+  assert.equal(hitEnd1.anchorIndex, 1);
+  const hitEnd0 = hitTestDrawing(shortLine, { x: 298, y: 200 }, mapper);
+  assert.equal(hitEnd0.hit, true);
+  assert.equal(hitEnd0.anchorIndex, 0);
+
+  // 5. Compact long_position: selects closer of Target (3) vs Stop (2)
+  const compactLong = makeDrawing(
+    'long_position',
+    [
+      { time: xToTime(300), price: yToPrice(200) },
+      { time: xToTime(320), price: yToPrice(200) },
+    ],
+    {
+      positionMeta: {
+        stopPrice: yToPrice(206),   // stop at y=206 (6px below entry)
+        targetPrice: yToPrice(194), // target at y=194 (6px above entry)
+        riskPercent: 1,
+        accountSize: 10000,
+      },
+    }
+  );
+  const hitTarget = hitTestDrawing(compactLong, { x: 310, y: 192 }, mapper);
+  assert.equal(hitTarget.hit, true);
+  assert.equal(hitTarget.anchorIndex, 3);
+  const hitStop = hitTestDrawing(compactLong, { x: 310, y: 208 }, mapper);
+  assert.equal(hitStop.hit, true);
+  assert.equal(hitStop.anchorIndex, 2);
+
+  // 6. Normal large rectangle: clicking center moves the body (anchorIndex: -1, cursor: 'grab')
+  const largeRect = makeDrawing('rectangle', [
+    { time: xToTime(200), price: yToPrice(150) },
+    { time: xToTime(500), price: yToPrice(350) },
+  ]);
+  const hitCenter = hitTestDrawing(largeRect, { x: 350, y: 250 }, mapper);
+  assert.equal(hitCenter.hit, true);
+  assert.equal(hitCenter.anchorIndex, -1);
+  assert.equal(hitCenter.cursor, 'grab');
+});
+
+test('catalog integrity: all DRAWING_GROUPS tools exist in ALL_DRAWING_TOOLS with valid requiredPoints and all 24 new IDs are present', () => {
+  const groupIds = new Set<string>();
+  for (const group of DRAWING_GROUPS) {
+    for (const def of group.tools) {
+      groupIds.add(def.id);
+      assert.ok(ALL_DRAWING_TOOLS[def.id], `Tool ${def.id} missing in ALL_DRAWING_TOOLS`);
+      assert.equal(typeof def.requiredPoints, 'number', `Tool ${def.id} requiredPoints must be a number`);
+      assert.ok(
+        def.requiredPoints >= -1 && Number.isInteger(def.requiredPoints),
+        `Tool ${def.id} has invalid requiredPoints: ${def.requiredPoints}`
+      );
+    }
+  }
+
+  for (const newId of NEW_24_DRAWING_TOOLS) {
+    assert.ok(groupIds.has(newId), `New tool ${newId} missing from DRAWING_GROUPS`);
+    assert.ok(ALL_DRAWING_TOOLS[newId], `New tool ${newId} missing from ALL_DRAWING_TOOLS`);
+    assert.ok(
+      ALL_DRAWING_TOOLS[newId].requiredPoints >= 1,
+      `New tool ${newId} should require at least 1 point`
+    );
+  }
+});
+
+test('all 24 new TradingView drawing tools support hitTestDrawing, doesDrawingIntersectRect, and computeResizedDrawingPoints', () => {
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  const makePointsForCount = (count: number): Array<{ time: number; price: number }> => {
+    const basePoints = [
+      { time: xToTime(220), price: yToPrice(220) },
+      { time: xToTime(380), price: yToPrice(180) },
+      { time: xToTime(300), price: yToPrice(140) },
+      { time: xToTime(440), price: yToPrice(240) },
+      { time: xToTime(490), price: yToPrice(160) },
+      { time: xToTime(540), price: yToPrice(210) },
+      { time: xToTime(600), price: yToPrice(150) },
+    ];
+    return basePoints.slice(0, count);
+  };
+
+  const fullMarquee = { x1: 150, y1: 80, x2: 700, y2: 360 };
+  const farMarquee = { x1: 20, y1: 580, x2: 100, y2: 650 };
+
+  for (const toolId of NEW_24_DRAWING_TOOLS) {
+    const def = ALL_DRAWING_TOOLS[toolId];
+    const pts = makePointsForCount(Math.max(1, def.requiredPoints));
+    const drawing = makeDrawing(toolId, pts, {
+      text: toolId === 'pin' ? 'Pin' : toolId === 'comment' ? 'Comment' : undefined,
+    });
+
+    // Anchor hit-test at point 0
+    const p0Screen = {
+      x: mapper.timeToX(pts[0].time)!,
+      y: mapper.priceToY(pts[0].price)!,
+    };
+    const hitP0 = hitTestDrawing(drawing, p0Screen, mapper);
+    assert.equal(hitP0.hit, true, `${toolId}: expected hit at point 0`);
+
+    // Marquee intersection includes drawing when overlapping and excludes when far away
+    assert.equal(
+      doesDrawingIntersectRect(drawing, fullMarquee, mapper),
+      true,
+      `${toolId}: expected marquee intersection inside fullMarquee`
+    );
+    assert.equal(
+      doesDrawingIntersectRect(drawing, farMarquee, mapper),
+      false,
+      `${toolId}: expected no marquee intersection in farMarquee`
+    );
+
+    // Multi-point resize updates the targeted anchor cleanly
+    if (pts.length >= 2) {
+      const targetIdx = pts.length - 1;
+      const movedPt = { time: xToTime(620), price: yToPrice(120) };
+      const resized = computeResizedDrawingPoints(drawing, targetIdx, movedPt, pts);
+      assert.ok(resized.points, `${toolId}: resize should return updated points`);
+      assert.deepEqual(
+        resized.points[targetIdx],
+        movedPt,
+        `${toolId}: resize should update anchor ${targetIdx}`
+      );
+    }
+  }
+});
+

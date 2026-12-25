@@ -82,6 +82,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const timezone = useTradingStore((s) => s.chartSettings.timezone);
   const marketDataRevision = useTradingStore((s) => s.marketDataRevision);
   const startReplayAtTimestamp = useTradingStore((s) => s.startReplayAtTimestamp);
+  const jumpChartToTimestamp = useTradingStore((s) => s.jumpChartToTimestamp);
   const showToast = useTradingStore((s) => s.showToast);
 
   void marketDataRevision;
@@ -113,6 +114,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
   const initialParts = useMemo(() => secToUtcParts(initialSec), [initialSec]);
 
+  const [mode, setMode] = useState<'scroll' | 'replay'>(replayActive ? 'replay' : 'scroll');
   const [selectedDate, setSelectedDate] = useState<string>(initialParts.dateStr);
   const [selectedTime, setSelectedTime] = useState<string>(initialParts.timeStr);
   const [viewYear, setViewYear] = useState<number>(initialParts.year);
@@ -178,7 +180,11 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     if (clampedTargetSec == null || jumping) return;
     setJumping(true);
     try {
-      await startReplayAtTimestamp(clampedTargetSec, { contextHours });
+      if (mode === 'scroll') {
+        jumpChartToTimestamp(clampedTargetSec);
+      } else {
+        await startReplayAtTimestamp(clampedTargetSec, { contextHours });
+      }
       onClose();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to jump to date', 'error');
@@ -220,6 +226,42 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       </div>
 
       <div className="p-3.5 space-y-3 max-h-[82dvh] overflow-y-auto">
+        {/* Mode Toggle: Scroll to Date vs Replay from Date */}
+        <div
+          className="grid grid-cols-2 gap-1 p-1 rounded-md bg-[#0F0F0F] border border-[#2E2E2E]"
+          role="tablist"
+          aria-label="Go to Date mode"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'scroll'}
+            data-testid="go-to-date-mode-scroll"
+            onClick={() => setMode('scroll')}
+            className={`py-1.5 rounded text-[11px] font-semibold transition-colors ${
+              mode === 'scroll'
+                ? 'bg-[#2962FF] text-white shadow-sm'
+                : 'text-[#9598A1] hover:text-[#DBDBDB]'
+            }`}
+          >
+            Go to Date
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'replay'}
+            data-testid="go-to-date-mode-replay"
+            onClick={() => setMode('replay')}
+            className={`py-1.5 rounded text-[11px] font-semibold transition-colors ${
+              mode === 'replay'
+                ? 'bg-[#2962FF] text-white shadow-sm'
+                : 'text-[#9598A1] hover:text-[#DBDBDB]'
+            }`}
+          >
+            Replay from Date
+          </button>
+        </div>
+
         {/* Quick Relative Lookback Chips */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px] text-[#787B86]">
@@ -405,34 +447,36 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           })}
         </div>
 
-        {/* Clean Back-Data Window Selector (Default 24H) */}
-        <div className="flex items-center justify-between gap-2 bg-[#0F0F0F] border border-[#2E2E2E] rounded-md px-3 py-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Layers className="w-3.5 h-3.5 text-[#089981] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-[#DBDBDB]">Clean Chart Context</div>
-              <div className="text-[10px] text-[#787B86] truncate">
-                Shows {contextHours}h candles + full indicator warmup
+        {/* Clean Back-Data Window Selector (Default 24H) — shown in Replay mode */}
+        {mode === 'replay' && (
+          <div className="flex items-center justify-between gap-2 bg-[#0F0F0F] border border-[#2E2E2E] rounded-md px-3 py-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Layers className="w-3.5 h-3.5 text-[#089981] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-[#DBDBDB]">Clean Chart Context</div>
+                <div className="text-[10px] text-[#787B86] truncate">
+                  Shows {contextHours}h candles + full indicator warmup
+                </div>
               </div>
             </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {CONTEXT_WINDOWS.map((w) => (
+                <button
+                  key={w.hours}
+                  type="button"
+                  onClick={() => setContextHours(w.hours)}
+                  className={`px-2 py-1 rounded text-[10px] font-mono font-semibold transition-colors ${
+                    contextHours === w.hours
+                      ? 'bg-[#2962FF] text-white'
+                      : 'bg-[#1E1E1E] text-[#9598A1] hover:text-[#DBDBDB]'
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {CONTEXT_WINDOWS.map((w) => (
-              <button
-                key={w.hours}
-                type="button"
-                onClick={() => setContextHours(w.hours)}
-                className={`px-2 py-1 rounded text-[10px] font-mono font-semibold transition-colors ${
-                  contextHours === w.hours
-                    ? 'bg-[#2962FF] text-white'
-                    : 'bg-[#1E1E1E] text-[#9598A1] hover:text-[#DBDBDB]'
-                }`}
-              >
-                {w.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Footer */}
@@ -454,7 +498,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             disabled={clampedTargetSec == null || jumping}
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] disabled:opacity-50 text-white font-semibold text-xs transition-colors"
           >
-            <span>{jumping ? 'Opening…' : 'Go'}</span>
+            <span>{jumping ? 'Opening…' : mode === 'replay' ? 'Start Replay' : 'Go'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

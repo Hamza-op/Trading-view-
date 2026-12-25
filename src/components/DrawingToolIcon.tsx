@@ -224,6 +224,32 @@ export const DrawingToolIcon: React.FC<Props> = ({ tool, className = 'w-[22px] h
         </Svg>
       );
 
+    case 'regression_trend':
+      return (
+        <Svg className={className}>
+          <path d="M4.5 14.2L20.5 5.2" />
+          <path d="M6 19.2L22 10.2" strokeDasharray="2 1.8" strokeWidth={1.1} />
+          <path d="M7.5 23.8L23.5 14.8" />
+          <path d="M5.5 15.5l1.5 6.8M21 6.5l1.5 6.8" strokeDasharray="1.5 1.5" strokeWidth={1} />
+          <Node cx={6.5} cy={19} r={1.7} />
+          <Node cx={21.5} cy={10.5} r={1.7} />
+        </Svg>
+      );
+
+    case 'inside_pitchfork':
+      return (
+        <Svg className={className}>
+          <path d="M12.2 14.2L24 5.5" />
+          <path d="M7.2 17.8l10.2-7.5" strokeDasharray="1.8 1.6" strokeWidth={1.1} />
+          <path d="M10.4 9.2L22.2 3.2" />
+          <path d="M17.8 18.2L25 12.8" />
+          <path d="M10.8 10.8l6.2 6.6" strokeDasharray="1.6 1.5" strokeWidth={1.05} />
+          <Node cx={6.2} cy={21} r={1.7} />
+          <Node cx={10.2} cy={9.6} r={1.7} />
+          <Node cx={17.4} cy={18.2} r={1.7} />
+        </Svg>
+      );
+
     // ── Fib & Gann Tools ───────────────────────────────────────────────────────
     case 'fib_retracement':
       return (
@@ -299,6 +325,97 @@ export const DrawingToolIcon: React.FC<Props> = ({ tool, className = 'w-[22px] h
         <Svg className={className}>
           <path d="M7.4 20.2L11 5M7.7 20.5L17.5 5M7.9 20.8L23 8.5M8.1 21.2L23 15.5M8.2 21.6H23.5" />
           <Node cx={6.2} cy={21.6} r={1.8} />
+        </Svg>
+      );
+
+    case 'trend_fib_time':
+      return (
+        <Svg className={className}>
+          <path d="M5 5v18M11 5v18M17 5v18M23 5v18" strokeWidth={1.15} />
+          <path d="M6.4 18.2L10.1 10.6M12.2 10.6l3.9 5.6" strokeDasharray="1.8 1.5" strokeWidth={1.1} />
+          <Node cx={5.6} cy={19.4} r={1.6} />
+          <Node cx={11} cy={9.4} r={1.6} />
+          <Node cx={17} cy={17.2} r={1.6} />
+        </Svg>
+      );
+
+    case 'fib_circles':
+      return (
+        <Svg className={className}>
+          <circle cx={14} cy={14} r={9.2} strokeWidth={1.1} />
+          <circle cx={14} cy={14} r={5.4} />
+          <path d="M14 14l4-4" strokeDasharray="1.6 1.4" strokeWidth={1.1} />
+          <Node cx={14} cy={14} r={1.6} />
+          <Node cx={19.2} cy={8.8} r={1.6} />
+        </Svg>
+      );
+
+    case 'fib_spiral':
+      return (
+        <Svg className={className}>
+          <path d="M14 14c0-1.6 1.3-2.9 2.9-2.9 2.4 0 4.3 2 4.3 4.4 0 3.7-3 6.7-6.8 6.7-5 0-9-4.1-9-9.1 0-4.2 2.8-7.8 6.8-8.8" />
+          <Node cx={14} cy={14} r={1.6} />
+          <Node cx={19.6} cy={11.8} r={1.6} />
+        </Svg>
+      );
+
+    case 'fib_speed_arcs':
+      return (
+        <Svg className={className}>
+          <path d="M8.5 19.5L19.5 8.5" strokeDasharray="2 1.8" strokeWidth={1.1} />
+          <path d="M12.5 19.5a7 7 0 0 0 7-7" strokeWidth={1.2} />
+          <path d="M9.5 19.5a10 10 0 0 0 10-10" strokeWidth={1.2} />
+          <path d="M6.5 19.5a13 13 0 0 0 13-13" strokeWidth={1.1} />
+          <Node cx={7.2} cy={20.8} r={1.6} />
+          <Node cx={20.8} cy={7.2} r={1.6} />
+        </Svg>
+      );
+
+    case 'fib_wedge':
+      return (
+        <Svg className={className}>
+          <path d="M7 20.5L11.5 5.5M7 20.5L23 15.5" />
+          <path d="M9.8 11.4a9.5 9.5 0 0 1 6.7 6" strokeWidth={1.15} />
+          <path d="M11 7.6a13.4 13.4 0 0 1 9.5 8.5" strokeWidth={1.1} />
+          <Node cx={6.4} cy={21.6} r={1.6} />
+          <Node cx={11.6} cy={5.4} r={1.6} />
+          <Node cx={23.2} cy={15.6} r={1.6} />
+        </Svg>
+      );
+
+    case 'pitchfan':
+      return (
+        <Svg className={className}>
+          <path d="M7.2 19.8L22.5 6" />
+          <path d="M7.6 19.2L12.5 5.5" />
+          <path d="M8 20.2L23.5 14.5" />
+          <path d="M11.6 9.8l7.2 7.2" strokeDasharray="1.8 1.6" strokeWidth={1.1} />
+          <Node cx={6.2} cy={21} r={1.6} />
+          <Node cx={10.8} cy={8.8} r={1.6} />
+          <Node cx={19.4} cy={17.4} r={1.6} />
+        </Svg>
+      );
+
+    case 'gann_square_fixed':
+      return (
+        <Svg className={className}>
+          <rect x={5.5} y={5.5} width={17} height={17} />
+          <path d="M5.5 22.5L22.5 5.5M5.5 14h17M14 5.5v17" strokeWidth={1.05} />
+          <path d="M5.5 5.5L22.5 22.5" strokeWidth={1} strokeDasharray="1.8 1.8" />
+          <circle cx={14} cy={14} r={2} fill="currentColor" stroke="none" />
+          <Node cx={5.5} cy={22.5} r={1.6} />
+          <Node cx={22.5} cy={5.5} r={1.6} />
+        </Svg>
+      );
+
+    case 'gann_square':
+      return (
+        <Svg className={className}>
+          <rect x={5.5} y={5.5} width={17} height={17} />
+          <path d="M5.5 22.5L22.5 5.5M5.5 14h17M14 5.5v17" strokeWidth={1.05} />
+          <path d="M5.5 22.5a17 17 0 0 1 17-17" strokeWidth={1.1} />
+          <Node cx={5.5} cy={22.5} r={1.6} />
+          <Node cx={22.5} cy={5.5} r={1.6} />
         </Svg>
       );
 
@@ -388,6 +505,74 @@ export const DrawingToolIcon: React.FC<Props> = ({ tool, className = 'w-[22px] h
         </Svg>
       );
 
+    case 'cypher_pattern':
+      return (
+        <Svg className={className}>
+          <path d="M5.2 19.2L9.2 11.2M10.4 11.2l3 4.8M14.6 15.8l3.5-8.5M19.2 7.5l3.8 9.2" />
+          <path d="M6.2 19.6l11.6-12.5" strokeDasharray="1.8 1.5" strokeWidth={1} />
+          <Node cx={4.6} cy={20.5} r={1.55} />
+          <Node cx={9.8} cy={9.8} r={1.55} />
+          <Node cx={14} cy={17.2} r={1.55} />
+          <Node cx={18.6} cy={6} r={1.55} />
+          <Node cx={23.4} cy={18.1} r={1.55} />
+        </Svg>
+      );
+
+    case 'three_drives':
+      return (
+        <Svg className={className}>
+          <path d="M4 21l3-6.5 2.4 3 3.4-7.2 2.4 3L19 5.5l2.5 5" />
+          <path d="M7 14.5l12-9" strokeDasharray="1.7 1.5" strokeWidth={1} />
+          <Node cx={7} cy={14.5} r={1.45} />
+          <Node cx={12.8} cy={10.3} r={1.45} />
+          <Node cx={19} cy={5.5} r={1.45} />
+        </Svg>
+      );
+
+    case 'elliott_triangle':
+      return (
+        <Svg className={className}>
+          <path d="M5 20.5l4-13 4.2 10.5 3.8-7.5 3.2 5.2 3-2.4" />
+          <path d="M9 7.5l14.2 5.8M5 20.5l18.2-7.2" strokeDasharray="1.8 1.5" strokeWidth={1} />
+          <Node cx={9} cy={7.5} r={1.4} />
+          <Node cx={13.2} cy={18} r={1.4} />
+          <Node cx={20.2} cy={15.7} r={1.4} />
+        </Svg>
+      );
+
+    case 'elliott_double_combo':
+      return (
+        <Svg className={className}>
+          <path d="M5 9l5.5 9 4.5-6.5 7.5 8.5" />
+          <Node cx={5} cy={9} r={1.5} />
+          <Node cx={10.5} cy={18} r={1.5} />
+          <Node cx={15} cy={11.5} r={1.5} />
+          <Node cx={22.5} cy={20} r={1.5} />
+        </Svg>
+      );
+
+    case 'elliott_triple_combo':
+      return (
+        <Svg className={className}>
+          <path d="M4.2 10l3.6 7 3.4-5.2 3.8 6.8 3.6-5.6 5 7" />
+          <Node cx={7.8} cy={17} r={1.35} />
+          <Node cx={11.2} cy={11.8} r={1.35} />
+          <Node cx={15} cy={18.6} r={1.35} />
+          <Node cx={18.6} cy={13} r={1.35} />
+          <Node cx={23.6} cy={20} r={1.35} />
+        </Svg>
+      );
+
+    case 'sine_line':
+      return (
+        <Svg className={className}>
+          <path d="M3.5 14h21" strokeDasharray="2 2" strokeWidth={1.05} />
+          <path d="M4 14c2-7 4.5-7 6.5 0s4.5 7 6.5 0 4.5-7 6.5 0" />
+          <Node cx={7.25} cy={8.7} r={1.5} />
+          <Node cx={13.75} cy={19.3} r={1.5} />
+        </Svg>
+      );
+
     // ── Forecasting, Measurement & Volume ──────────────────────────────────────
     case 'long_position':
       return (
@@ -472,6 +657,37 @@ export const DrawingToolIcon: React.FC<Props> = ({ tool, className = 'w-[22px] h
         </Svg>
       );
 
+    case 'forecast':
+      return (
+        <Svg className={className}>
+          <rect x={6.5} y={6.5} width={15} height={15} fill="currentColor" fillOpacity={0.08} strokeDasharray="2 1.8" strokeWidth={1.05} />
+          <path d="M7.5 19.5L20 7.5" />
+          <path d="M14.5 7.5H20v5.5" />
+          <Node cx={6.5} cy={20.5} r={1.65} />
+          <Node cx={21.5} cy={6.5} r={1.65} />
+        </Svg>
+      );
+
+    case 'projection':
+      return (
+        <Svg className={className}>
+          <path d="M6.5 18.5L13 8.5l8.5 7z" fill="currentColor" fillOpacity={0.12} />
+          <path d="M6.5 18.5L21.5 15.5" strokeDasharray="1.8 1.6" strokeWidth={1.1} />
+          <Node cx={6.5} cy={18.5} r={1.65} />
+          <Node cx={13} cy={8.5} r={1.65} />
+          <Node cx={21.5} cy={15.5} r={1.65} />
+        </Svg>
+      );
+
+    case 'anchored_volume_profile':
+      return (
+        <Svg className={className}>
+          <path d="M6.5 5v13.5" strokeWidth={1.25} />
+          <path d="M6.5 7.5h7M6.5 10.5h12.5M6.5 13.5h16M6.5 16.5h10.5" strokeWidth={1.7} />
+          <Node cx={6.5} cy={20.5} r={1.8} />
+        </Svg>
+      );
+
     case 'measure':
       return (
         <Svg className={className}>
@@ -531,6 +747,20 @@ export const DrawingToolIcon: React.FC<Props> = ({ tool, className = 'w-[22px] h
         </Svg>
       );
 
+    case 'arrow_mark_up':
+      return (
+        <Svg className={className}>
+          <path d="M14 5.5l6.5 7.5h-4v9.5h-5V13h-4L14 5.5z" fill="currentColor" fillOpacity={0.22} />
+        </Svg>
+      );
+
+    case 'arrow_mark_down':
+      return (
+        <Svg className={className}>
+          <path d="M14 22.5l6.5-7.5h-4V5.5h-5V15h-4L14 22.5z" fill="currentColor" fillOpacity={0.22} />
+        </Svg>
+      );
+
     case 'path':
       return (
         <Svg className={className}>
@@ -575,6 +805,17 @@ export const DrawingToolIcon: React.FC<Props> = ({ tool, className = 'w-[22px] h
           <path d="M6.5 19.2Q14 5.5 21.5 19.2" />
           <Node cx={5.5} cy={20.5} r={1.7} />
           <Node cx={22.5} cy={20.5} r={1.7} />
+        </Svg>
+      );
+
+    case 'double_curve':
+      return (
+        <Svg className={className}>
+          <path d="M5.5 20C9 6.5 19 21.5 22.5 8" />
+          <Node cx={5.2} cy={21} r={1.55} />
+          <Node cx={10.2} cy={9.5} r={1.4} />
+          <Node cx={17.8} cy={18.5} r={1.4} />
+          <Node cx={22.8} cy={7} r={1.55} />
         </Svg>
       );
 
@@ -662,6 +903,24 @@ export const DrawingToolIcon: React.FC<Props> = ({ tool, className = 'w-[22px] h
       return (
         <Svg className={className}>
           <path d="M14 5.5v17M7.5 8h11.5l3 2.8-3 2.8H7.5V8z" />
+        </Svg>
+      );
+
+    case 'pin':
+      return (
+        <Svg className={className}>
+          <path d="M14 23s6.5-5.6 6.5-10.5a6.5 6.5 0 1 0-13 0C7.5 17.4 14 23 14 23z" />
+          <circle cx={14} cy={12.2} r={2.4} />
+        </Svg>
+      );
+
+    case 'comment':
+      return (
+        <Svg className={className}>
+          <path d="M6.5 6.5h15a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H11l-4.5 4V8.5a2 2 0 0 1 2-2z" />
+          <circle cx={10.5} cy={12.5} r={1} fill="currentColor" stroke="none" />
+          <circle cx={14} cy={12.5} r={1} fill="currentColor" stroke="none" />
+          <circle cx={17.5} cy={12.5} r={1} fill="currentColor" stroke="none" />
         </Svg>
       );
 

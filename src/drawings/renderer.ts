@@ -16,7 +16,14 @@ import {
   calcWickStrategy,
 } from '../indicators/priceAction';
 import { ALL_DRAWING_TOOLS } from './catalog';
-import { CanvasMapper, ScreenPoint, getDrawingAnchorEntries, hexToRgba, normalizeHexColor } from './math';
+import {
+  CanvasMapper,
+  ScreenPoint,
+  getDrawingAnchorEntries,
+  getVisibleRectAnchorSet,
+  hexToRgba,
+  normalizeHexColor,
+} from './math';
 import { renderTrendDrawing } from './trend/renderTrend';
 import { renderFibDrawing } from './fib/renderFib';
 import { renderPatternDrawing } from './patterns/renderPatterns';
@@ -95,7 +102,14 @@ function renderSingleDrawing(
     const rawEndX = drawing.points[1] ? mapper.timeToX(drawing.points[1].time) : null;
     const endX = rawEndX != null && Number.isFinite(rawEndX) ? rawEndX : null;
     pts = endX != null ? [mappedPts[0], { x: endX, y: mappedPts[0].y }] : [mappedPts[0]];
-  } else if (drawing.tool === 'anchored_vwap') {
+  } else if (
+    drawing.tool === 'anchored_vwap' ||
+    drawing.tool === 'anchored_volume_profile' ||
+    drawing.tool === 'arrow_mark_up' ||
+    drawing.tool === 'arrow_mark_down' ||
+    drawing.tool === 'pin' ||
+    drawing.tool === 'comment'
+  ) {
     if (!mappedPts[0]) return;
     pts = [mappedPts[0]];
   } else {
@@ -160,12 +174,22 @@ function renderSingleDrawing(
     // For dense freehand brush/highlighter strokes, draw clean start/mid/end handles instead of every sampled point
     const isDenseFreehand =
       (drawing.tool === 'brush' || drawing.tool === 'highlighter') && anchorEntries.length > 6;
+    let rectVisibleAnchors: Set<number> | null = null;
+    if (drawing.tool === 'rectangle') {
+      const p0 = anchorEntries.find((e) => e.index === 0)?.point;
+      const p1 = anchorEntries.find((e) => e.index === 1)?.point;
+      if (p0 && p1) {
+        rectVisibleAnchors = getVisibleRectAnchorSet(Math.abs(p1.x - p0.x), Math.abs(p1.y - p0.y));
+      }
+    }
     const visibleEntries = isDenseFreehand
       ? [
           anchorEntries[0],
           anchorEntries[Math.floor(anchorEntries.length / 2)],
           anchorEntries[anchorEntries.length - 1],
         ]
+      : rectVisibleAnchors
+      ? anchorEntries.filter((e) => rectVisibleAnchors!.has(e.index))
       : anchorEntries;
 
     for (const entry of visibleEntries) {
@@ -208,6 +232,22 @@ function renderSingleDrawing(
   }
 }
 
+const sessionHoursCache = new Map<number, { lonStart: number; nyStart: number; nyEnd: number }>();
+
+function getCachedSessionHours(dayStart: number): { lonStart: number; nyStart: number; nyEnd: number } {
+  let cached = sessionHoursCache.get(dayStart);
+  if (!cached) {
+    // DST-aware session hours for this exact UTC date (Europe/London & America/New_York)
+    const isLondonDst = getTradingSession(dayStart + 7 * 3600) === 'London';
+    const isNyDst = getTradingSession(dayStart + 12 * 3600) === 'New York';
+    const lonStart = isLondonDst ? 7 : 8;
+    const nyStart = isNyDst ? 12 : 13;
+    cached = { lonStart, nyStart, nyEnd: nyStart + 8 };
+    sessionHoursCache.set(dayStart, cached);
+  }
+  return cached;
+}
+
 function renderTradingSessions(
   ctx: CanvasRenderingContext2D,
   mapper: CanvasMapper,
@@ -216,6 +256,7 @@ function renderTradingSessions(
   const candles = mapper.candles;
   if (candles.length < 2) return;
 
+  const clipW = mapper.plotWidth ?? mapper.width;
   const showAsian = ind.params.showAsian !== false;
   const showLondon = ind.params.showLondon !== false;
   const showNewYork = ind.params.showNewYork !== false;
@@ -224,21 +265,24 @@ function renderTradingSessions(
   const londonColor = hexToRgba(ind.colors.london || '#2962FF', 0.08);
   const nyColor = hexToRgba(ind.colors.ny || '#089981', 0.08);
 
-  // Collect distinct UTC days in visible candles
-  const dayBuckets = new Set<number>();
-  for (const c of candles) {
-    dayBuckets.add(Math.floor(c.time / 86400) * 86400);
-  }
+  // Memoize distinct UTC days across candle dataset
+  const dayBuckets = memoizeCandleCalc(candles, 'session_days', () => {
+    const seen = new Set<number>();
+    for (const c of candles) {
+      seen.add(Math.floor(c.time / 86400) * 86400);
+    }
+    return Array.from(seen);
+  });
 
   ctx.save();
   ctx.font = '600 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
   for (const dayStart of dayBuckets) {
-    // DST-aware session hours for this exact UTC date (Europe/London & America/New_York)
-    const isLondonDst = getTradingSession(dayStart + 7 * 3600) === 'London';
-    const isNyDst = getTradingSession(dayStart + 12 * 3600) === 'New York';
-    const lonStart = isLondonDst ? 7 : 8;
-    const nyStart = isNyDst ? 12 : 13;
-    const nyEnd = nyStart + 8;
+    const { lonStart, nyStart, nyEnd } = getCachedSessionHours(dayStart);
+
+    // Skip off-screen days early before processing individual sessions
+    const dayX1 = mapper.timeToX(dayStart);
+    const dayX2 = mapper.timeToX(dayStart + nyEnd * 3600);
+    if (dayX1 != null && dayX2 != null && (dayX2 < 0 || dayX1 > clipW)) continue;
 
     const daySessions = [
       { name: 'ASIA', startH: 0, endH: lonStart, color: asianColor, stroke: ind.colors.asian || '#AB47BC', enabled: showAsian },
@@ -254,8 +298,8 @@ function renderTradingSessions(
       const x2 = mapper.timeToX(tEnd);
       if (x1 == null && x2 == null) continue;
       const left = x1 ?? 0;
-      const right = x2 ?? mapper.width;
-      if (right < 0 || left > mapper.width || right <= left) continue;
+      const right = x2 ?? clipW;
+      if (right < 0 || left > clipW || right <= left) continue;
 
       ctx.fillStyle = s.color;
       ctx.fillRect(left, 0, right - left, mapper.height);
@@ -1385,23 +1429,30 @@ export function renderChartOverlay(params: OverlayRenderParams) {
 
   // 1. Session Break vertical guides (midnight UTC)
   if (showSessionBreaks && mapper.candles.length > 1) {
+    const breakTimes = memoizeCandleCalc(mapper.candles, 'session_breaks', () => {
+      const times: number[] = [];
+      let prevDay = -1;
+      for (const c of mapper.candles) {
+        const day = Math.floor(c.time / 86400);
+        if (prevDay !== -1 && day !== prevDay) {
+          times.push(c.time);
+        }
+        prevDay = day;
+      }
+      return times;
+    });
     ctx.save();
     ctx.strokeStyle = 'rgba(42, 46, 57, 0.9)';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
-    let prevDay = -1;
-    for (const c of mapper.candles) {
-      const day = Math.floor(c.time / 86400);
-      if (prevDay !== -1 && day !== prevDay) {
-        const x = mapper.timeToX(c.time);
-        if (x != null && x >= 0 && x <= mapper.width) {
-          ctx.beginPath();
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, mapper.height);
-          ctx.stroke();
-        }
+    for (const t of breakTimes) {
+      const x = mapper.timeToX(t);
+      if (x != null && x >= 0 && x <= clipW) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, clipH);
+        ctx.stroke();
       }
-      prevDay = day;
     }
     ctx.restore();
   }

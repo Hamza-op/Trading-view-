@@ -133,11 +133,11 @@ export function renderForecastingDrawing(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
-    // Target badge (clamped neatly inside plot area)
+    // Target badge (clamped neatly inside plot area, honoring actual screen orientation for invertScale)
     const tpText = `Target: ${formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd)} (+${targetPips.toFixed(1)}p · +${targetPct.toFixed(2)}%) · +$${rewardUsd.toFixed(0)}`;
     const tpW = ctx.measureText(tpText).width + 12;
     const tpX = Math.max(4, Math.min(plotW - tpW - 4, x1));
-    const tpY = isLong ? Math.max(4, yTarget - 19) : Math.min(plotH - 20, yTarget + 2);
+    const tpY = yTarget < yEntry ? Math.max(4, yTarget - 19) : Math.min(plotH - 20, yTarget + 2);
     ctx.fillStyle = '#089981';
     drawRoundedRectPath(ctx, tpX, tpY, tpW, 17, 3);
     ctx.fill();
@@ -162,7 +162,7 @@ export function renderForecastingDrawing(
     const slText = `Stop: ${formatPrice(stopPrice, mapper.symbol, mapper.invertJpyUsd)} (-${stopPips.toFixed(1)}p · -${stopPct.toFixed(2)}%) · -$${riskUsd.toFixed(0)}`;
     const slW = ctx.measureText(slText).width + 12;
     const slX = Math.max(4, Math.min(plotW - slW - 4, x1));
-    const slY = isLong ? Math.min(plotH - 20, yStop + 2) : Math.max(4, yStop - 19);
+    const slY = yStop < yEntry ? Math.max(4, yStop - 19) : Math.min(plotH - 20, yStop + 2);
     ctx.fillStyle = '#F23645';
     drawRoundedRectPath(ctx, slX, slY, slW, 17, 3);
     ctx.fill();
@@ -414,6 +414,181 @@ export function renderForecastingDrawing(
         );
       }
     }
+  } else if (tool === 'forecast' && p1 && drawing.points[0] && drawing.points[1]) {
+    const startPrice = drawing.points[0].price;
+    const targetPrice = drawing.points[1].price;
+    const dp = targetPrice - startPrice;
+    const isBull = dp >= 0;
+    const accent = isBull ? '#089981' : '#F23645';
+
+    // Shaded target zone between p0 and p1
+    const zx = Math.min(p0.x, p1.x);
+    const zy = Math.min(p0.y, p1.y);
+    const zw = Math.max(2, Math.abs(p1.x - p0.x));
+    const zh = Math.max(2, Math.abs(p1.y - p0.y));
+    if (style.showFill !== false) {
+      ctx.fillStyle = hexToRgba(accent, Math.max(0.1, Math.min(0.28, fillAlpha || 0.14)));
+      ctx.fillRect(zx, zy, zw, zh);
+    }
+
+    // Forecast line from p0 to p1
+    if (strokeAlpha > 0 && style.lineWidth > 0) {
+      ctx.strokeStyle = hexToRgba(style.strokeColor || accent, strokeAlpha);
+      ctx.lineWidth = Math.max(1.5, style.lineWidth);
+      applyLineStyle(ctx, style.lineStyle);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+
+    // Determine whether subsequent candles reached target
+    const t0 = drawing.points[0].time;
+    const t1 = drawing.points[1].time;
+    const hitTarget = mapper.candles.some(
+      (c) =>
+        c.time > t0 &&
+        c.time <= t1 &&
+        (isBull ? c.high >= targetPrice : c.low <= targetPrice)
+    );
+    const pct = Math.abs(startPrice) > 1e-9 ? (dp / Math.abs(startPrice)) * 100 : 0;
+    const pips = priceToPips(dp, mapper.symbol);
+    const status = hitTarget ? 'Success' : 'In Progress';
+    const label = `${formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · ${pips >= 0 ? '+' : ''}${pips.toFixed(1)}p) · ${status}`;
+
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = '600 10px "JetBrains Mono", monospace';
+    const tw = ctx.measureText(label).width + 14;
+    const bx = Math.max(4, Math.min(plotW - tw - 4, p1.x + 6 > plotW - tw - 4 ? p1.x - tw - 6 : p1.x + 6));
+    const by = Math.max(4, Math.min(plotH - 22, p1.y - 9.5));
+    ctx.fillStyle = hitTarget ? '#089981' : 'rgba(30, 34, 45, 0.95)';
+    drawRoundedRectPath(ctx, bx, by, tw, 19, 3);
+    ctx.fill();
+    ctx.strokeStyle = hitTarget ? '#089981' : accent;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + 7, by + 10);
+    ctx.restore();
+  } else if (tool === 'projection' && p1) {
+    const p2 = pts[2] ?? { x: p1.x + (p1.x - p0.x), y: p0.y };
+    const r = Math.max(
+      Math.hypot(p1.x - p0.x, p1.y - p0.y),
+      Math.hypot(p2.x - p0.x, p2.y - p0.y)
+    );
+    if (Number.isFinite(r) && r >= 2) {
+      const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+      let diff = Math.atan2(p2.y - p0.y, p2.x - p0.x) - a1;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const startA = diff >= 0 ? a1 : a1 + diff;
+      const endA = diff >= 0 ? a1 + diff : a1;
+      const midA = (startA + endA) / 2;
+
+      if (fillAlpha > 0) {
+        ctx.fillStyle = hexToRgba(style.fillColor || style.strokeColor, Math.min(0.26, fillAlpha));
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.arc(p0.x, p0.y, r, startA, endA);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (strokeAlpha > 0 && style.lineWidth > 0) {
+        ctx.strokeStyle = hexToRgba(style.strokeColor, strokeAlpha);
+        ctx.lineWidth = style.lineWidth;
+        applyLineStyle(ctx, style.lineStyle);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.arc(p0.x, p0.y, r, startA, endA);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Dashed symmetry midline
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = hexToRgba(style.strokeColor, strokeAlpha * 0.7);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p0.x + Math.cos(midA) * r, p0.y + Math.sin(midA) * r);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  } else if (tool === 'anchored_volume_profile' && drawing.points[0]) {
+    const anchorTime = drawing.points[0].time;
+    const lastCandleTime = mapper.candles[mapper.candles.length - 1]?.time ?? anchorTime;
+    const profile = computeFRVP(mapper.candles, anchorTime, lastCandleTime, 28);
+    const xLeft = p0.x;
+    const boxW = Math.max(40, plotW - xLeft);
+
+    // Vertical anchor guide line
+    ctx.strokeStyle = hexToRgba(style.strokeColor || '#2962FF', 0.45);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(xLeft, 0);
+    ctx.lineTo(xLeft, plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (profile && profile.maxBinVol > 0) {
+      const maxBarW = Math.min(boxW * 0.36, 180);
+      for (const bin of profile.bins) {
+        const yTop = mapper.priceToY(bin.priceHigh);
+        const yBot = mapper.priceToY(bin.priceLow);
+        if (yTop == null || yBot == null || !Number.isFinite(yTop) || !Number.isFinite(yBot)) continue;
+        const yMin = Math.min(yTop, yBot);
+        const barH = Math.max(1.5, Math.abs(yBot - yTop) - 1);
+        if (yMin + barH < 0 || yMin > plotH) continue;
+        const inVA = bin.priceMid >= profile.valPrice && bin.priceMid <= profile.vahPrice;
+
+        const buyW = (bin.buyVol / profile.maxBinVol) * maxBarW;
+        const sellW = (bin.sellVol / profile.maxBinVol) * maxBarW;
+
+        ctx.fillStyle = inVA ? 'rgba(38, 166, 154, 0.62)' : 'rgba(38, 166, 154, 0.25)';
+        ctx.fillRect(xLeft, yMin, buyW, barH);
+        ctx.fillStyle = inVA ? 'rgba(239, 83, 80, 0.62)' : 'rgba(239, 83, 80, 0.25)';
+        ctx.fillRect(xLeft + buyW, yMin, sellW, barH);
+      }
+
+      const drawLevel = (price: number, color: string, tag: string, dashed = false) => {
+        const y = mapper.priceToY(price);
+        if (y == null || !Number.isFinite(y)) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = tag === 'POC' ? 2 : 1;
+        ctx.setLineDash(dashed ? [4, 3] : []);
+        ctx.beginPath();
+        ctx.moveTo(xLeft, y);
+        ctx.lineTo(plotW, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.font = '600 10px "JetBrains Mono", monospace';
+        const lbl = `${tag} ${formatPrice(price, mapper.symbol, mapper.invertJpyUsd)}`;
+        const lblW = ctx.measureText(lbl).width;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lbl, Math.max(4, plotW - lblW - 6), Math.max(12, y - 2));
+      };
+
+      drawLevel(profile.pocPrice, '#F23645', 'POC', false);
+      drawLevel(profile.vahPrice, '#2962FF', 'VAH', true);
+      drawLevel(profile.valPrice, '#2962FF', 'VAL', true);
+    }
+
+    // Anchor pin
+    ctx.setLineDash([]);
+    ctx.fillStyle = hexToRgba(style.strokeColor || '#2962FF', Math.max(0.5, strokeAlpha));
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '600 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('AVP', p0.x + 6, p0.y - 6);
   }
 
   ctx.restore();

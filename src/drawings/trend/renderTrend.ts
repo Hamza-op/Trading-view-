@@ -315,7 +315,13 @@ export function renderTrendDrawing(
       );
       ctx.restore();
     }
-  } else if ((tool === 'pitchfork' || tool === 'schiff_pitchfork' || tool === 'mod_schiff_pitchfork') && p1) {
+  } else if (
+    (tool === 'pitchfork' ||
+      tool === 'schiff_pitchfork' ||
+      tool === 'mod_schiff_pitchfork' ||
+      tool === 'inside_pitchfork') &&
+    p1
+  ) {
     const anchor2 = p2 ?? { x: p1.x + 30, y: p0.y + (p0.y - p1.y) * 0.5 };
     const mid: ScreenPoint = { x: (p1.x + anchor2.x) / 2, y: (p1.y + anchor2.y) / 2 };
 
@@ -324,6 +330,8 @@ export function renderTrendDrawing(
       origin = { x: p0.x, y: (p0.y + p1.y) / 2 };
     } else if (tool === 'mod_schiff_pitchfork') {
       origin = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+    } else if (tool === 'inside_pitchfork') {
+      origin = { x: (p0.x + mid.x) / 2, y: (p0.y + mid.y) / 2 };
     }
 
     if (canStroke) {
@@ -339,6 +347,160 @@ export function renderTrendDrawing(
       ctx.lineTo(anchor2.x, anchor2.y);
       ctx.stroke();
     }
+  } else if (tool === 'regression_trend' && p1 && drawing.points[0] && drawing.points[1]) {
+    const tMin = Math.min(drawing.points[0].time, drawing.points[1].time);
+    const tMax = Math.max(drawing.points[0].time, drawing.points[1].time);
+    const slice = mapper.candles.filter((c) => c.time >= tMin && c.time <= tMax);
+
+    let m0: ScreenPoint = p0;
+    let m1: ScreenPoint = p1;
+    let u0: ScreenPoint = p0;
+    let u1: ScreenPoint = p1;
+    let l0: ScreenPoint = p0;
+    let l1: ScreenPoint = p1;
+    let pearsonR = 0;
+    let hasBands = false;
+
+    if (slice.length >= 2) {
+      const n = slice.length;
+      let sumX = 0;
+      let sumY = 0;
+      let sumXY = 0;
+      let sumXX = 0;
+      let sumYY = 0;
+      for (let i = 0; i < n; i++) {
+        const yVal = slice[i].close;
+        sumX += i;
+        sumY += yVal;
+        sumXY += i * yVal;
+        sumXX += i * i;
+        sumYY += yVal * yVal;
+      }
+      const denomX = n * sumXX - sumX * sumX;
+      const denomY = n * sumYY - sumY * sumY;
+      const b = denomX > 1e-12 ? (n * sumXY - sumX * sumY) / denomX : 0;
+      const a = (sumY - b * sumX) / n;
+      pearsonR = denomX > 1e-12 && denomY > 1e-12 ? (n * sumXY - sumX * sumY) / Math.sqrt(denomX * denomY) : 0;
+
+      let sqErr = 0;
+      for (let i = 0; i < n; i++) {
+        const err = slice[i].close - (a + b * i);
+        sqErr += err * err;
+      }
+      const stdDev = Math.sqrt(sqErr / n);
+
+      const startPrice = a;
+      const endPrice = a + b * (n - 1);
+      const sx = mapper.timeToX(slice[0].time) ?? p0.x;
+      const ex = mapper.timeToX(slice[n - 1].time) ?? p1.x;
+      const sy = mapper.priceToY(startPrice);
+      const ey = mapper.priceToY(endPrice);
+      const syU = mapper.priceToY(startPrice + 2 * stdDev);
+      const eyU = mapper.priceToY(endPrice + 2 * stdDev);
+      const syL = mapper.priceToY(startPrice - 2 * stdDev);
+      const eyL = mapper.priceToY(endPrice - 2 * stdDev);
+
+      if (
+        sy != null &&
+        ey != null &&
+        syU != null &&
+        eyU != null &&
+        syL != null &&
+        eyL != null &&
+        Number.isFinite(sx) &&
+        Number.isFinite(ex) &&
+        Number.isFinite(sy) &&
+        Number.isFinite(ey) &&
+        Number.isFinite(syU) &&
+        Number.isFinite(eyU) &&
+        Number.isFinite(syL) &&
+        Number.isFinite(eyL)
+      ) {
+        m0 = { x: sx, y: sy };
+        m1 = { x: ex, y: ey };
+        u0 = { x: sx, y: syU };
+        u1 = { x: ex, y: eyU };
+        l0 = { x: sx, y: syL };
+        l1 = { x: ex, y: eyL };
+        hasBands = true;
+      }
+    }
+
+    const extL = !!style.extendLeft;
+    const extR = !!style.extendRight;
+    const [fm0, fm1] = computeExtendedEndpoints(m0, m1, plotW, plotH, extL, extR);
+
+    if (hasBands) {
+      const [fu0, fu1] = computeExtendedEndpoints(u0, u1, plotW, plotH, extL, extR);
+      const [fl0, fl1] = computeExtendedEndpoints(l0, l1, plotW, plotH, extL, extR);
+      const bandAlpha = Math.max(0.08, Math.min(0.3, fillAlpha > 0 ? fillAlpha : 0.14));
+
+      if (style.showFill !== false) {
+        // Upper band (+2σ to midline) — subtle TradingView red
+        ctx.fillStyle = `rgba(239, 83, 80, ${bandAlpha})`;
+        ctx.beginPath();
+        ctx.moveTo(fu0.x, fu0.y);
+        ctx.lineTo(fu1.x, fu1.y);
+        ctx.lineTo(fm1.x, fm1.y);
+        ctx.lineTo(fm0.x, fm0.y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lower band (midline to -2σ) — subtle TradingView blue
+        ctx.fillStyle = `rgba(41, 98, 255, ${bandAlpha})`;
+        ctx.beginPath();
+        ctx.moveTo(fm0.x, fm0.y);
+        ctx.lineTo(fm1.x, fm1.y);
+        ctx.lineTo(fl1.x, fl1.y);
+        ctx.lineTo(fl0.x, fl0.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (canStroke) {
+        ctx.strokeStyle = hexToRgba('#EF5350', strokeAlpha * 0.9);
+        ctx.lineWidth = Math.max(1, style.lineWidth);
+        applyLineStyle(ctx, style.lineStyle);
+        drawExtendedSegment(ctx, u0, u1, plotW, extL, extR, plotH);
+
+        ctx.strokeStyle = hexToRgba('#2962FF', strokeAlpha * 0.9);
+        drawExtendedSegment(ctx, l0, l1, plotW, extL, extR, plotH);
+      }
+    }
+
+    if (style.showMidline !== false && (style.midlineOpacity ?? 0.9) > 0) {
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(style.midlineColor || style.strokeColor, style.midlineOpacity ?? 0.9);
+      ctx.lineWidth = style.midlineWidth ?? Math.max(1, style.lineWidth);
+      applyLineStyle(ctx, style.midlineStyle ?? 'dashed');
+      if (Number.isFinite(fm0.x) && Number.isFinite(fm0.y) && Number.isFinite(fm1.x) && Number.isFinite(fm1.y)) {
+        ctx.beginPath();
+        ctx.moveTo(fm0.x, fm0.y);
+        ctx.lineTo(fm1.x, fm1.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Small Pearson R badge
+    const rText = `R = ${Number.isFinite(pearsonR) ? pearsonR.toFixed(2) : '0.00'}`;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = '600 10px "JetBrains Mono", monospace';
+    const tw = ctx.measureText(rText).width + 12;
+    const bx = Math.max(4, Math.min(plotW - tw - 4, m0.x + 6));
+    const by = Math.max(4, Math.min(plotH - 20, Math.min(u0.y, l0.y) - 22));
+    ctx.fillStyle = 'rgba(30, 34, 45, 0.92)';
+    drawRoundedRectPath(ctx, bx, by, tw, 17, 3);
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(style.strokeColor, 0.65);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#F2F2F2';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(rText, bx + tw / 2, by + 9);
+    ctx.restore();
   }
 
   ctx.restore();

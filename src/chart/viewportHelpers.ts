@@ -34,14 +34,15 @@ export interface PriceRange {
 }
 
 /**
- * Scales a linear price range around its midpoint.
+ * Scales a linear or logarithmic price range around its midpoint.
  * - factor < 1 zooms IN vertically (narrower price range -> taller candles)
  * - factor > 1 zooms OUT vertically (wider price range -> shorter candles)
  */
 export function scalePriceRange(
   range: PriceRange,
   factor: number,
-  minMove = 1e-6
+  minMove = 1e-6,
+  isLogScale = false
 ): PriceRange | null {
   if (
     !Number.isFinite(range.from) ||
@@ -53,6 +54,24 @@ export function scalePriceRange(
   }
   const span = range.to - range.from;
   if (!(span > 0)) return null;
+
+  if (isLogScale && range.from > 0 && range.to > 0) {
+    const logFrom = Math.log(range.from);
+    const logTo = Math.log(range.to);
+    const logCenter = (logFrom + logTo) / 2;
+    const logSpan = logTo - logFrom;
+    const minLogSpan = Math.max(1e-6, (minMove * 4) / Math.max(range.from, 1e-8) * 1e-2);
+    const maxLogSpan = Math.max(logSpan * 25, 20);
+    const nextSpan = Math.max(minLogSpan, Math.min(maxLogSpan, logSpan * factor));
+    const half = nextSpan / 2;
+    const from = Math.exp(logCenter - half);
+    const to = Math.exp(logCenter + half);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || !(to > from)) {
+      return null;
+    }
+    return { from, to };
+  }
+
   const center = (range.from + range.to) / 2;
   const absCenter = Math.abs(center);
   const minSpan = Math.max(minMove * 4, absCenter * 1e-6, 1e-8);

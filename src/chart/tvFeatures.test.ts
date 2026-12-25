@@ -10,6 +10,7 @@ import {
   timeToLogicalIndex,
   translatePointsPreservingSize,
 } from './viewportHelpers';
+import { formatTickMarkInTz, toRenko } from './transforms';
 import { createDrawingObject } from '../drawings/catalog';
 import { hitTestDrawing } from '../drawings/math';
 import {
@@ -652,3 +653,152 @@ test('synced lot/risk/SL/TP prefs, Exness Auto BE/Trailing Stop, and saved Order
   });
   st.setQuickOrderLots('BTCUSD', 0.1);
 });
+
+test('formatTickMarkInTz formats tickMarkType 0..4 accurately across UTC, Asia/Karachi, and America/New_York', () => {
+  // 2026-01-15 12:30:45 UTC (winter: EST is UTC-5 => 07:30:45, PKT is UTC+5 => 17:30:45)
+  const ts = Math.floor(Date.UTC(2026, 0, 15, 12, 30, 45) / 1000);
+
+  // tickMarkType 0: Year
+  assert.equal(formatTickMarkInTz(ts, 0, 'UTC'), '2026');
+  assert.equal(formatTickMarkInTz(ts, 0, 'Asia/Karachi'), '2026');
+  assert.equal(formatTickMarkInTz(ts, 0, 'America/New_York'), '2026');
+
+  // tickMarkType 1: Month
+  assert.equal(formatTickMarkInTz(ts, 1, 'UTC'), 'Jan');
+  assert.equal(formatTickMarkInTz(ts, 1, 'Asia/Karachi'), 'Jan');
+  assert.equal(formatTickMarkInTz(ts, 1, 'America/New_York'), 'Jan');
+
+  // tickMarkType 2: DayOfMonth (and day 1 includes month name)
+  assert.equal(formatTickMarkInTz(ts, 2, 'UTC'), '15');
+  assert.equal(formatTickMarkInTz(ts, 2, 'Asia/Karachi'), '15');
+  assert.equal(formatTickMarkInTz(ts, 2, 'America/New_York'), '15');
+  const firstOfMonth = Math.floor(Date.UTC(2026, 1, 1, 12, 0, 0) / 1000);
+  assert.match(formatTickMarkInTz(firstOfMonth, 2, 'UTC'), /1\s+Feb|Feb\s+1/);
+
+  // tickMarkType 3: Time (HH:MM) — timezone offset shifts hours deterministically
+  assert.equal(formatTickMarkInTz(ts, 3, 'UTC'), '12:30');
+  assert.equal(formatTickMarkInTz(ts, 3, 'Asia/Karachi'), '17:30');
+  assert.equal(formatTickMarkInTz(ts, 3, 'America/New_York'), '07:30');
+
+  // tickMarkType 4: TimeWithSeconds (HH:MM:SS)
+  assert.equal(formatTickMarkInTz(ts, 4, 'UTC'), '12:30:45');
+  assert.equal(formatTickMarkInTz(ts, 4, 'Asia/Karachi'), '17:30:45');
+  assert.equal(formatTickMarkInTz(ts, 4, 'America/New_York'), '07:30:45');
+
+  // Non-finite timestamp safely returns empty string
+  assert.equal(formatTickMarkInTz(Number.NaN, 3, 'UTC'), '');
+});
+
+test('toRenko keeps the latest 2000 bricks on long trends and caps bricks per candle', () => {
+  // Trending series producing >2,200 bricks (each candle advances +10 with brickSize=1 => 10 bricks/candle * 240 = 2400 bricks)
+  const start = 1_700_000_000;
+  const trending = Array.from({ length: 241 }, (_, i) => {
+    const p = 100 + i * 10;
+    return {
+      time: start + i * 60,
+      open: p - 1,
+      high: p + 1,
+      low: p - 2,
+      close: p,
+      volume: 100,
+    };
+  });
+  const bricks = toRenko(trending, 1);
+  assert.equal(bricks.length, 2000, 'Should trim to MAX_RENKO_BRICKS (2000)');
+  const lastCandleTime = trending[trending.length - 1].time;
+  assert.ok(
+    bricks[bricks.length - 1].time >= lastCandleTime,
+    'Latest brick must reflect the latest candle timestamp instead of truncating in the past'
+  );
+  // First brick should be from later in the series (after dropping the oldest ~400 bricks)
+  assert.ok(
+    bricks[0].time > start + 30 * 60,
+    'Oldest bricks should be discarded so recent price action is preserved'
+  );
+  // Strictly monotonic timestamps
+  for (let i = 1; i < bricks.length; i++) {
+    assert.ok(bricks[i].time > bricks[i - 1].time);
+  }
+
+  // Per-candle safety cap: single huge jump with tiny brickSize caps at MAX_BRICKS_PER_CANDLE (200)
+  const jump = [
+    { time: start, open: 100, high: 100, low: 100, close: 100, volume: 1 },
+    { time: start + 60, open: 100, high: 10000, low: 100, close: 10000, volume: 1 },
+  ];
+  const capped = toRenko(jump, 0.1);
+  assert.equal(capped.length, 200, 'Single candle jump should be capped at 200 bricks');
+});
+
+test('scalePriceRange with isLogScale scales geometrically around log midpoint and keeps from > 0', () => {
+  // Geometric midpoint of [10, 1000] is sqrt(10 * 1000) = 100
+  const logZoomIn = scalePriceRange({ from: 10, to: 1000 }, 0.5, 1e-6, true);
+  assert.ok(logZoomIn);
+  assert.ok(logZoomIn.from > 0);
+  // Expected: exp(ln(100) ± ln(100)/2) => [10^1.5, 10^2.5] = [31.6227..., 316.227...]
+  assert.ok(Math.abs(logZoomIn.from - Math.pow(10, 1.5)) < 1e-6);
+  assert.ok(Math.abs(logZoomIn.to - Math.pow(10, 2.5)) < 1e-6);
+  assert.ok(Math.abs(Math.sqrt(logZoomIn.from * logZoomIn.to) - 100) < 1e-6);
+
+  const logZoomOut = scalePriceRange({ from: 10, to: 1000 }, 2, 1e-6, true);
+  assert.ok(logZoomOut);
+  assert.ok(logZoomOut.from > 0, 'Log zoom out must keep from strictly positive');
+  // Expected: exp(ln(100) ± ln(100)*2) => [1, 10000]
+  assert.ok(Math.abs(logZoomOut.from - 1) < 1e-6);
+  assert.ok(Math.abs(logZoomOut.to - 10000) < 1e-6);
+});
+
+test('store addDrawing stamps paneId and jumpChartToTimestamp emits chartJumpEvent without toggling replayActive', () => {
+  const st = useTradingStore.getState();
+  const activePaneId = st.activePaneId;
+  const activeSym = st.panes[0].symbol;
+
+  // addDrawing stamps activePaneId when paneId is omitted
+  const drw = createDrawingObject(
+    'horizontal_line',
+    activeSym,
+    [{ time: 1735689600, price: 2500 }],
+    1,
+    { id: 'pane-stamp-test' }
+  );
+  assert.equal(drw.paneId, undefined);
+  st.addDrawing(drw);
+  const stored = useTradingStore.getState().drawings.find((d) => d.id === 'pane-stamp-test');
+  assert.ok(stored);
+  assert.equal(stored.paneId, activePaneId);
+
+  // Explicit paneId is preserved
+  const drwExplicit = createDrawingObject(
+    'horizontal_line',
+    activeSym,
+    [{ time: 1735689600, price: 2510 }],
+    2,
+    { id: 'pane-stamp-explicit', paneId: 'pane_custom_2' }
+  );
+  st.addDrawing(drwExplicit);
+  const storedExplicit = useTradingStore.getState().drawings.find((d) => d.id === 'pane-stamp-explicit');
+  assert.equal(storedExplicit?.paneId, 'pane_custom_2');
+
+  // Cleanup drawings
+  st.deleteDrawings(['pane-stamp-test', 'pane-stamp-explicit']);
+
+  // jumpChartToTimestamp increments seq and does NOT toggle replayActive
+  const replayBefore = useTradingStore.getState().replayActive;
+  const seqBefore = useTradingStore.getState().chartJumpEvent?.seq ?? 0;
+
+  useTradingStore.getState().jumpChartToTimestamp(1735689600);
+  const ev1 = useTradingStore.getState().chartJumpEvent;
+  assert.ok(ev1);
+  assert.equal(ev1.seq, seqBefore + 1);
+  assert.equal(ev1.timestamp, 1735689600);
+  assert.equal(ev1.paneId, activePaneId);
+  assert.equal(useTradingStore.getState().replayActive, replayBefore);
+
+  useTradingStore.getState().jumpChartToTimestamp(1735693200, 'pane_2');
+  const ev2 = useTradingStore.getState().chartJumpEvent;
+  assert.ok(ev2);
+  assert.equal(ev2.seq, seqBefore + 2);
+  assert.equal(ev2.timestamp, 1735693200);
+  assert.equal(ev2.paneId, 'pane_2');
+  assert.equal(useTradingStore.getState().replayActive, replayBefore);
+});
+

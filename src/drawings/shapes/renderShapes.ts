@@ -201,6 +201,62 @@ export function renderShapeDrawing(
     if (canStroke) {
       ctx.stroke();
     }
+  } else if (tool === 'arrow_mark_up' || tool === 'arrow_mark_down') {
+    const isUp = tool === 'arrow_mark_up';
+    const dir = isUp ? -1 : 1;
+    const tipY = p0.y + dir * 12;
+    const baseY = p0.y - dir * 12;
+    const headBaseY = p0.y;
+    const color = style.strokeColor || (isUp ? '#089981' : '#F23645');
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(p0.x, tipY);
+    ctx.lineTo(p0.x + 10, headBaseY);
+    ctx.lineTo(p0.x + 4, headBaseY);
+    ctx.lineTo(p0.x + 4, baseY);
+    ctx.lineTo(p0.x - 4, baseY);
+    ctx.lineTo(p0.x - 4, headBaseY);
+    ctx.lineTo(p0.x - 10, headBaseY);
+    ctx.closePath();
+    if (style.showFill !== false) {
+      ctx.fillStyle = hexToRgba(color, Math.max(0.75, fillAlpha));
+      ctx.fill();
+    }
+    if (canStroke) {
+      ctx.strokeStyle = hexToRgba(color, strokeAlpha);
+      ctx.lineWidth = Math.max(1, Math.min(2, style.lineWidth));
+      ctx.stroke();
+    }
+  } else if (tool === 'double_curve' && p1) {
+    const p3 = pts[3];
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    if (p3 && p2) {
+      ctx.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+    } else if (p2) {
+      ctx.quadraticCurveTo(p1.x, p1.y, p2.x, p2.y);
+    } else {
+      ctx.lineTo(p1.x, p1.y);
+    }
+    if (canStroke) {
+      ctx.stroke();
+    }
+    // Subtle dashed control handle guides during 3/4-point curves
+    if (p2 && strokeAlpha > 0) {
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(style.strokeColor, Math.min(0.45, strokeAlpha * 0.45));
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      if (p3) {
+        ctx.moveTo(p3.x, p3.y);
+        ctx.lineTo(p2.x, p2.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   ctx.restore();

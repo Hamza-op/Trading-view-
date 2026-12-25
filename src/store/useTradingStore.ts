@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   AlertCondition,
   Candle,
+  ChartJumpEvent,
   ChartPaneState,
   ChartSettings,
   ChartTemplate,
@@ -237,6 +238,8 @@ const NON_THEME_MARKING_TOOLS = new Set<DrawingToolId>([
   'short_position',
   'highlighter',
   'anchored_vwap',
+  'arrow_mark_up',
+  'arrow_mark_down',
 ]);
 
 function isAccentColorMatch(color: string | undefined, prevAccentLower: string): boolean {
@@ -768,6 +771,7 @@ export interface TradingState {
   maximizedPaneId: string | null;
   resetChartSeq: number;
   chartNavEvent: ChartNavEvent | null;
+  chartJumpEvent: ChartJumpEvent | null;
   drawingClipboard: DrawingObject[];
 
   // Actions
@@ -794,6 +798,7 @@ export interface TradingState {
   cycleActivePane: (direction?: 1 | -1) => void;
   cycleWatchlistSymbol: (direction?: 1 | -1) => void;
   dispatchChartNav: (action: ChartNavAction) => void;
+  jumpChartToTimestamp: (timestamp: number, paneId?: string) => void;
   copySelectedDrawings: () => number;
   pasteDrawings: () => string[];
   selectAllDrawingsForActiveSymbol: () => number;
@@ -1577,6 +1582,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   maximizedPaneId: null,
   resetChartSeq: 0,
   chartNavEvent: null,
+  chartJumpEvent: null,
   drawingClipboard: [],
 
   getProvenance: (symbol) => {
@@ -2551,6 +2557,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       const stamped: DrawingObject = {
         ...drawing,
         sessionId: drawing.sessionId ?? state.activeSessionId,
+        paneId: drawing.paneId ?? state.activePaneId,
       };
       const undoStack = [...state.undoStack.slice(-39), state.drawings];
       const drawings = [...state.drawings, stamped];
@@ -4949,6 +4956,15 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         seq: (state.chartNavEvent?.seq ?? 0) + 1,
         paneId: state.activePaneId,
         action,
+      },
+    })),
+
+  jumpChartToTimestamp: (timestamp, paneId) =>
+    set((state) => ({
+      chartJumpEvent: {
+        seq: (state.chartJumpEvent?.seq ?? 0) + 1,
+        paneId: paneId ?? state.activePaneId,
+        timestamp,
       },
     })),
 

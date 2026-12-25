@@ -65,19 +65,20 @@ export function toRenko(candles: Candle[], customBrickSize = 0): Candle[] {
   if (!Number.isFinite(brickSize) || brickSize <= 0) return candles;
 
   const MAX_RENKO_BRICKS = 2000;
+  const MAX_BRICKS_PER_CANDLE = 200;
   const bricks: Candle[] = [];
   let lastBrickClose = Math.round(candles[0].close / brickSize) * brickSize;
   let lastDir: 1 | -1 | 0 = 0;
   let lastTime = candles[0].time;
 
   for (let i = 1; i < candles.length; i++) {
-    if (bricks.length >= MAX_RENKO_BRICKS) break;
     const c = candles[i];
     const price = c.close;
     if (!Number.isFinite(price)) continue;
     let diff = price - lastBrickClose;
+    let candleBricks = 0;
 
-    while (Math.abs(diff) >= brickSize && bricks.length < MAX_RENKO_BRICKS) {
+    while (Math.abs(diff) >= brickSize && candleBricks < MAX_BRICKS_PER_CANDLE) {
       const dir: 1 | -1 = diff > 0 ? 1 : -1;
       // Standard Renko reversal requires 2x brick size move from previous brick close
       if (lastDir !== 0 && dir !== lastDir && Math.abs(diff) < brickSize * 2) {
@@ -100,10 +101,13 @@ export function toRenko(candles: Candle[], customBrickSize = 0): Candle[] {
       lastDir = dir;
       lastTime = brickTime;
       diff = price - lastBrickClose;
+      candleBricks += 1;
     }
   }
 
-  return bricks.length >= 2 ? bricks : candles;
+  const trimmed =
+    bricks.length > MAX_RENKO_BRICKS ? bricks.slice(bricks.length - MAX_RENKO_BRICKS) : bricks;
+  return trimmed.length >= 2 ? trimmed : candles;
 }
 
 export const TIMEZONES: Array<{ id: TimezoneId; label: string; offsetLabel: string }> = [
@@ -136,6 +140,73 @@ export function formatTimestampInTz(
       .toISOString()
       .replace('T', ' ')
       .slice(0, includeSeconds ? 19 : 16);
+  }
+}
+
+const tickMarkFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getTickMarkFormatter(tz: TimezoneId, kind: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${tz}|${kind}`;
+  let fmt = tickMarkFormatterCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-GB', { timeZone: tz, ...options });
+    tickMarkFormatterCache.set(key, fmt);
+  }
+  return fmt;
+}
+
+/**
+ * Formats Lightweight Charts X-axis tick marks strictly in the user's selected timezone.
+ * tickMarkType matches LWC's TickMarkType enum:
+ * 0 = Year, 1 = Month, 2 = DayOfMonth, 3 = Time, 4 = TimeWithSeconds
+ */
+export function formatTickMarkInTz(
+  unixSec: number,
+  tickMarkType: number,
+  tz: TimezoneId
+): string {
+  if (!Number.isFinite(unixSec)) return '';
+  const date = new Date(unixSec * 1000);
+  try {
+    switch (tickMarkType) {
+      case 0: // Year
+        return getTickMarkFormatter(tz, 'year', { year: 'numeric' }).format(date);
+      case 1: // Month
+        return getTickMarkFormatter(tz, 'month', { month: 'short' }).format(date);
+      case 2: { // DayOfMonth
+        const dayStr = getTickMarkFormatter(tz, 'day', { day: 'numeric' }).format(date);
+        if (dayStr === '1') {
+          return getTickMarkFormatter(tz, 'dayMonth', { day: 'numeric', month: 'short' }).format(date);
+        }
+        return dayStr;
+      }
+      case 3: // Time (HH:MM)
+        return getTickMarkFormatter(tz, 'time', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).format(date);
+      case 4: // TimeWithSeconds (HH:MM:SS)
+        return getTickMarkFormatter(tz, 'timeSec', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hourCycle: 'h23',
+        }).format(date);
+      default:
+        return getTickMarkFormatter(tz, 'time', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).format(date);
+    }
+  } catch {
+    const iso = date.toISOString();
+    if (tickMarkType === 0) return iso.slice(0, 4);
+    if (tickMarkType === 1) return iso.slice(5, 7);
+    if (tickMarkType === 2) return iso.slice(8, 10);
+    if (tickMarkType === 4) return iso.slice(11, 19);
+    return iso.slice(11, 16);
   }
 }
 
