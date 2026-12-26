@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyShiftConstraint,
+  buildProjectionSectorGeometry,
   CanvasMapper,
   computeAnchoredVWAP,
   computeChannelOffsetY,
@@ -1176,5 +1177,142 @@ test('closed filled polyline hits its interior and arrow honors extendRight/exte
   assert.equal(hitTestDrawing(arrow, { x: 480, y: 200 }, mapper).hit, true, 'arrow should hit extendRight ray');
   assert.equal(hitTestDrawing(arrow, { x: 80, y: 200 }, mapper).hit, true, 'arrow should hit extendLeft ray');
 });
+
+test('projection swept-arc geometry keeps both handles on perimeter and hit-tests/marquees curved arc', () => {
+  const p0 = { x: 200, y: 300 };
+  const p1 = { x: 200, y: 200 }; // r1 = 100, straight up (-pi/2)
+  const p2 = { x: 300, y: 300 }; // r2 = 100, straight right (0)
+  const eqGeom = buildProjectionSectorGeometry(p0, p1, p2, 24);
+  assert.ok(Math.hypot(eqGeom.arcPoints[0].x - p1.x, eqGeom.arcPoints[0].y - p1.y) < 1e-6);
+  const lastEq = eqGeom.arcPoints[eqGeom.arcPoints.length - 1];
+  assert.ok(Math.hypot(lastEq.x - p2.x, lastEq.y - p2.y) < 1e-6);
+  // Every arc point should have constant radius 100 when r1 === r2
+  for (const pt of eqGeom.arcPoints) {
+    assert.ok(Math.abs(Math.hypot(pt.x - p0.x, pt.y - p0.y) - 100) < 1e-6);
+  }
+  // Midpoint lies at 45 degrees (x = 200 + 70.71, y = 300 - 70.71), outside the straight p1-p2 chord (250, 250)
+  assert.ok(eqGeom.midPoint.x > 268 && eqGeom.midPoint.y < 232);
+
+  // Unequal radii: smooth linear interpolation from r1=80 to r2=160
+  const p2Far = { x: 360, y: 300 }; // r2 = 160
+  const p1Near = { x: 200, y: 220 }; // r1 = 80
+  const diffGeom = buildProjectionSectorGeometry(p0, p1Near, p2Far, 20);
+  const midRadius = Math.hypot(diffGeom.midPoint.x - p0.x, diffGeom.midPoint.y - p0.y);
+  assert.ok(Math.abs(midRadius - 120) < 1e-5, `expected interpolated mid radius 120, got ${midRadius}`);
+  const lastDiff = diffGeom.arcPoints[diffGeom.arcPoints.length - 1];
+  assert.ok(Math.hypot(lastDiff.x - p2Far.x, lastDiff.y - p2Far.y) < 1e-6);
+
+  // Hit-testing & marquee selection on the curved bulge outside the straight p0-p1-p2 triangle
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+  const proj = makeDrawing('projection', [
+    { time: xToTime(p0.x), price: yToPrice(p0.y) },
+    { time: xToTime(p1.x), price: yToPrice(p1.y) },
+    { time: xToTime(p2.x), price: yToPrice(p2.y) },
+  ]);
+  const arcBulgePoint = { x: eqGeom.midPoint.x, y: eqGeom.midPoint.y };
+  const hitArc = hitTestDrawing(proj, arcBulgePoint, mapper);
+  assert.equal(hitArc.hit, true, 'projection should hit along curved swept arc');
+  assert.equal(hitArc.anchorIndex, -1);
+
+  const marqueeOnArc = doesDrawingIntersectRect(
+    proj,
+    { x1: arcBulgePoint.x - 4, y1: arcBulgePoint.y - 4, x2: arcBulgePoint.x + 4, y2: arcBulgePoint.y + 4 },
+    mapper
+  );
+  assert.equal(marqueeOnArc, true, 'marquee intersecting curved arc should select projection');
+});
+
+test('long/short positions keep exact timestamp-locked width when zoomed out and clamp resize duration by timeframe', () => {
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  // Narrow 20px position (e.g. zoomed out on HTF) must NOT inflate to 48px
+  const narrowLong = makeDrawing(
+    'long_position',
+    [
+      { time: xToTime(300), price: yToPrice(200) },
+      { time: xToTime(320), price: yToPrice(200) },
+    ],
+    {
+      positionMeta: {
+        stopPrice: yToPrice(230),
+        targetPrice: yToPrice(160),
+        riskPercent: 1,
+        accountSize: 10000,
+      },
+    }
+  );
+  const anchors = getDrawingAnchorEntries(narrowLong, mapper);
+  const a0 = anchors.find((a) => a.index === 0)!;
+  const a1 = anchors.find((a) => a.index === 1)!;
+  assert.ok(Math.abs(a0.point.x - 300) < 1e-6);
+  assert.ok(Math.abs(a1.point.x - 320) < 1e-6, `expected exact right-edge x=320, got ${a1.point.x}`);
+
+  // Resizing right-edge handle (anchor 1) on 4H timeframe enforces minDurationSec = 14400s
+  const tf4h = 14400;
+  const resizedRight = computeResizedDrawingPoints(
+    narrowLong,
+    1,
+    { time: narrowLong.points[0].time + 60, price: narrowLong.points[0].price },
+    narrowLong.points,
+    narrowLong.positionMeta,
+    undefined,
+    tf4h
+  );
+  assert.ok(resizedRight.points);
+  assert.equal(
+    resizedRight.points[1].time - resizedRight.points[0].time,
+    tf4h,
+    'right-edge resize should clamp to at least one timeframe bar'
+  );
+
+  // Resizing entry handle (anchor 0) past right-edge also keeps at least minDurationSec
+  const resizedEntry = computeResizedDrawingPoints(
+    narrowLong,
+    0,
+    { time: narrowLong.points[1].time + 1000, price: narrowLong.points[0].price },
+    narrowLong.points,
+    narrowLong.positionMeta,
+    undefined,
+    tf4h
+  );
+  assert.ok(resizedEntry.points);
+  assert.equal(
+    resizedEntry.points[1].time - resizedEntry.points[0].time,
+    tf4h,
+    'entry resize should maintain at least minDurationSec'
+  );
+});
+
+test('bars_pattern and ghost_feed support hit-testing and marquee selection on their projected forward region', () => {
+  const candles = makeCandles(24);
+  const mapper = makeMapper(candles);
+  const xToTime = (x: number) => mapper.xToTime(x)!;
+  const yToPrice = (y: number) => mapper.yToPrice(y)!;
+
+  for (const tool of ['bars_pattern', 'ghost_feed'] as const) {
+    const drawing = makeDrawing(tool, [
+      { time: xToTime(200), price: yToPrice(260) },
+      { time: xToTime(300), price: yToPrice(180) },
+    ]);
+    // Projected forward span covers x in [300, 400]
+    const forwardHit = hitTestDrawing(drawing, { x: 350, y: 220 }, mapper);
+    assert.equal(forwardHit.hit, true, `${tool} should hit-test inside projected forward span`);
+    assert.equal(forwardHit.anchorIndex, -1);
+
+    const forwardMarquee = doesDrawingIntersectRect(
+      drawing,
+      { x1: 340, y1: 210, x2: 360, y2: 230 },
+      mapper
+    );
+    assert.equal(forwardMarquee, true, `${tool} should marquee-select inside projected forward span`);
+  }
+});
+
 
 

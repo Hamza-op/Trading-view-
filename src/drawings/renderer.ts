@@ -128,7 +128,7 @@ function renderSingleDrawing(
   }
 
   if (drawing.tool === 'measure') {
-    renderForecastingDrawing(ctx, drawing, pts, mapper);
+    renderForecastingDrawing(ctx, drawing, pts, mapper, true);
   } else if (cat === 'trend') {
     renderTrendDrawing(ctx, drawing, pts, mapper);
   } else if (cat === 'fib') {
@@ -136,7 +136,7 @@ function renderSingleDrawing(
   } else if (cat === 'patterns') {
     renderPatternDrawing(ctx, drawing, pts, mapper);
   } else if (cat === 'forecasting') {
-    renderForecastingDrawing(ctx, drawing, pts, mapper);
+    renderForecastingDrawing(ctx, drawing, pts, mapper, isSelected || isHovered);
   } else if (cat === 'shapes') {
     renderShapeDrawing(ctx, drawing, pts, mapper, isSelected || isHovered);
   } else if (cat === 'annotations') {

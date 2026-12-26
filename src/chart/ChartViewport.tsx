@@ -148,6 +148,7 @@ import {
   computeTimeframeSwitchRange,
   findCandleIndexByTime,
   findNearestCandleIndexByTime,
+  logicalIndexToTime,
   mapTimeToXMonotonic,
   sanitizeCandlesForChart,
   scalePriceRange,
@@ -4382,7 +4383,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
 
         // TradingView Shift constraint during anchor resize (0°/45°/90° lines or 1:1 square for corner handles)
         const isRectEdgeHandle = liveDrawing.tool === 'rectangle' && current.anchorIndex >= 4;
-        if (ev.shiftKey && !isRectEdgeHandle && current.origPoints.length >= 2) {
+        const isPositionResizeHandle =
+          (liveDrawing.tool === 'long_position' || liveDrawing.tool === 'short_position') &&
+          current.anchorIndex >= 1;
+        if (ev.shiftKey && !isRectEdgeHandle && !isPositionResizeHandle && current.origPoints.length >= 2) {
           let refPoint: DrawingPoint | undefined;
           if (liveDrawing.tool === 'rectangle' && current.anchorIndex === 2) {
             refPoint = { time: current.origPoints[1].time, price: current.origPoints[0].price };
@@ -4402,13 +4406,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         }
 
         current.hasMoved = true;
+        const minDurSec = TIMEFRAME_SECONDS[candlesTimeframeRef.current] || 60;
         const patch = computeResizedDrawingPoints(
           liveDrawing,
           current.anchorIndex,
           targetPt,
           current.origPoints,
           current.origMeta,
-          decimals
+          decimals,
+          minDurSec
         );
         updateDrawing(current.drawingId, patch, false);
         scheduleOverlayRedrawRef.current();
@@ -4763,7 +4769,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         const targetPrice = Number(
           (isLong ? info.point.price + step * 2 : info.point.price - step * 2).toFixed(decimals)
         );
-        const endTime = info.point.time + TIMEFRAME_SECONDS[pane.timeframe] * 14;
+        const tfSec = TIMEFRAME_SECONDS[candlesTimeframeRef.current] || TIMEFRAME_SECONDS[pane.timeframe] || 900;
+        const startLogical = timeToLogicalIndex(info.point.time, candlesRef.current, tfSec);
+        const endTime = logicalIndexToTime(startLogical + 14, candlesRef.current, tfSec);
         const created = createDrawingObject(
           activeTool,
           pane.symbol,

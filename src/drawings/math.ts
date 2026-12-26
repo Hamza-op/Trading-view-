@@ -301,6 +301,55 @@ export function computePassThroughQuadControl(
 }
 
 /**
+ * Computes TradingView-style 3-point Projection sector geometry from origin p0 through
+ * anchor p1 to projected target p2. Interpolates radius smoothly from |p1 - p0| to |p2 - p0|
+ * along the shortest angular sweep so both handles always sit exactly on the perimeter
+ * (exact circle when r1 === r2, smooth spiral arc when r1 !== r2 — zero floating handles).
+ */
+export function buildProjectionSectorGeometry(
+  p0: ScreenPoint,
+  p1: ScreenPoint,
+  p2: ScreenPoint,
+  steps = 28
+): {
+  r1: number;
+  r2: number;
+  a1: number;
+  diff: number;
+  arcPoints: ScreenPoint[];
+  midPoint: ScreenPoint;
+  firstHalfPoly: ScreenPoint[];
+  secondHalfPoly: ScreenPoint[];
+  fullPoly: ScreenPoint[];
+} {
+  const r1 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+  const r2 = Math.hypot(p2.x - p0.x, p2.y - p0.y);
+  const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+  const a2 = Math.atan2(p2.y - p0.y, p2.x - p0.x);
+  let diff = a2 - a1;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+
+  const n = Math.max(8, Math.round(steps / 2) * 2);
+  const halfIdx = n / 2;
+  const arcPoints: ScreenPoint[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const r = r1 + (r2 - r1) * t;
+    const a = a1 + diff * t;
+    arcPoints.push({
+      x: p0.x + Math.cos(a) * r,
+      y: p0.y + Math.sin(a) * r,
+    });
+  }
+  const midPoint = arcPoints[halfIdx];
+  const firstHalfPoly = [p0, ...arcPoints.slice(0, halfIdx + 1)];
+  const secondHalfPoly = [p0, ...arcPoints.slice(halfIdx)];
+  const fullPoly = [p0, ...arcPoints];
+  return { r1, r2, a1, diff, arcPoints, midPoint, firstHalfPoly, secondHalfPoly, fullPoly };
+}
+
+/**
  * TradingView Shift-key constraint:
  * - Lines/rays/arrows/channels snap to 0° / 45° / 90° angles in screen space.
  * - Rectangles/ellipses/Gann boxes constrain to 1:1 square aspect ratio in screen space.
@@ -434,7 +483,7 @@ export function getDrawingAnchorEntries(drawing: DrawingObject, mapper: CanvasMa
     const entryX = p0.x;
     const rawEndX = drawing.points[1] ? mapper.timeToX(drawing.points[1].time) : null;
     const validEndX = rawEndX != null && Number.isFinite(rawEndX) ? rawEndX : null;
-    const endX = validEndX != null ? Math.max(entryX + 48, validEndX) : entryX + 140;
+    const endX = validEndX != null ? Math.max(entryX + 6, validEndX) : entryX + 120;
     const midX = (entryX + endX) / 2;
     const yEntry = p0.y;
     const stopY = mapper.priceToY(drawing.positionMeta.stopPrice);
@@ -527,7 +576,8 @@ export function computeResizedDrawingPoints(
   newPoint: DrawingPoint,
   origPoints: DrawingPoint[],
   origMeta?: DrawingObject['positionMeta'],
-  decimalsOverride?: number
+  decimalsOverride?: number,
+  minDurationSec = 60
 ): Partial<DrawingObject> {
   if (!Number.isFinite(newPoint.time) || !Number.isFinite(newPoint.price)) {
     return {};
@@ -535,6 +585,7 @@ export function computeResizedDrawingPoints(
   const spec = INSTRUMENTS[drawing.symbol] ?? { decimals: 5, tickSize: 0.00001 };
   const decimals = Math.max(0, Math.min(10, Math.floor(decimalsOverride ?? spec.decimals)));
   const minTick = spec.tickSize || Math.pow(10, -decimals);
+  const safeMinDur = Math.max(60, Number.isFinite(minDurationSec) ? minDurationSec : 60);
 
   // 8-handle Rectangle resizing (4 corners + 4 edge midpoints)
   if (drawing.tool === 'rectangle' && origPoints.length >= 2) {
@@ -605,7 +656,7 @@ export function computeResizedDrawingPoints(
   if ((drawing.tool === 'long_position' || drawing.tool === 'short_position') && origMeta && origPoints.length >= 1) {
     const isLong = drawing.tool === 'long_position';
     const entryPrice = origPoints[0].price;
-    const origDuration = Math.max(60, (origPoints[1]?.time ?? origPoints[0].time + 3600) - origPoints[0].time);
+    const origDuration = Math.max(safeMinDur, (origPoints[1]?.time ?? origPoints[0].time + 3600) - origPoints[0].time);
 
     if (anchorIndex === 0) {
       // Clamp entry strictly between stop and target so zones never invert
@@ -620,17 +671,19 @@ export function computeResizedDrawingPoints(
         clampedEntry = hi >= lo ? Math.max(lo, Math.min(hi, newPoint.price)) : (origMeta.stopPrice + origMeta.targetPrice) / 2;
       }
       const roundedEntry = Number(clampedEntry.toFixed(decimals));
-      const nextEndTime = Math.max(newPoint.time + 60, origPoints[1]?.time ?? newPoint.time + origDuration);
+      const origEnd = origPoints[1]?.time ?? newPoint.time + origDuration;
+      const clampedStartTime = Math.min(newPoint.time, origEnd - safeMinDur);
+      const nextEndTime = Math.max(clampedStartTime + safeMinDur, origEnd);
       return {
         points: [
-          { time: newPoint.time, price: roundedEntry },
+          { time: clampedStartTime, price: roundedEntry },
           { time: nextEndTime, price: roundedEntry },
         ],
       };
     }
 
     if (anchorIndex === 1) {
-      const nextEndTime = Math.max(origPoints[0].time + 60, newPoint.time);
+      const nextEndTime = Math.max(origPoints[0].time + safeMinDur, newPoint.time);
       return {
         points: [
           { ...origPoints[0] },
@@ -909,6 +962,15 @@ export function hitTestDrawing(
     }
 
     if (pos.x >= minX - tol && pos.x <= maxX + tol && pos.y >= minY - tol && pos.y <= maxY + tol) {
+      return { hit: true, anchorIndex: -1, cursor: 'grab' };
+    }
+    if (
+      (drawing.tool === 'bars_pattern' || drawing.tool === 'ghost_feed') &&
+      pos.x >= rMaxX - tol &&
+      pos.x <= rMaxX + Math.max(24, rMaxX - rMinX) + tol &&
+      pos.y >= minY - Math.max(20, (maxY - minY) * 0.5) - tol &&
+      pos.y <= maxY + Math.max(20, (maxY - minY) * 0.5) + tol
+    ) {
       return { hit: true, anchorIndex: -1, cursor: 'grab' };
     }
     if (drawing.tool === 'forecast' && distToSegment(pos, a0, a1) <= tol) {
@@ -1226,16 +1288,25 @@ export function hitTestDrawing(
     return { hit: false, anchorIndex: -1, cursor: 'default' };
   }
 
-  // 11f. Projection (3-pt triangle/fan + interior fill)
+  // 11f. Projection (3-pt swept-arc sector + rays + midline + interior)
   if (drawing.tool === 'projection' && byIndex.has(0) && byIndex.has(1)) {
     const p0 = byIndex.get(0)!;
     const p1 = byIndex.get(1)!;
     const p2 = byIndex.get(2) ?? { x: p1.x + (p1.x - p0.x), y: p0.y };
-    const hit =
+    const geom = buildProjectionSectorGeometry(p0, p1, p2, 24);
+    let hit =
       distToSegment(pos, p0, p1) <= tol ||
-      distToSegment(pos, p1, p2) <= tol ||
       distToSegment(pos, p0, p2) <= tol ||
-      pointInPolygon(pos, [p0, p1, p2]);
+      distToSegment(pos, p0, geom.midPoint) <= tol ||
+      pointInPolygon(pos, geom.fullPoly);
+    if (!hit) {
+      for (let i = 0; i < geom.arcPoints.length - 1; i++) {
+        if (distToSegment(pos, geom.arcPoints[i], geom.arcPoints[i + 1]) <= tol) {
+          hit = true;
+          break;
+        }
+      }
+    }
     return { hit, anchorIndex: -1, cursor: hit ? 'grab' : 'default' };
   }
 
@@ -1682,8 +1753,13 @@ export function doesDrawingIntersectRect(
   ) {
     const a0 = byIndex.get(0)!;
     const a1 = byIndex.get(1)!;
+    const spanX = Math.abs(a1.x - a0.x);
     const bMinX = drawing.style.extendLeft ? 0 : Math.min(a0.x, a1.x);
-    const bMaxX = drawing.style.extendRight ? plotW : Math.max(a0.x, a1.x);
+    const projectedMaxX =
+      drawing.tool === 'bars_pattern' || drawing.tool === 'ghost_feed'
+        ? Math.max(a0.x, a1.x) + spanX
+        : Math.max(a0.x, a1.x);
+    const bMaxX = drawing.style.extendRight ? plotW : projectedMaxX;
     const bMinY = Math.min(a0.y, a1.y);
     const bMaxY = Math.max(a0.y, a1.y);
     return bMinX <= maxX && bMaxX >= minX && bMinY <= maxY && bMaxY >= minY;
@@ -1946,14 +2022,35 @@ export function doesDrawingIntersectRect(
     return false;
   }
 
-  // 9. Generic segments (Brush, Highlighter, Path, Polyline, Arrow, Patterns, Triangle, Projection, etc.)
+  // 8c. Projection swept-arc sector
+  if (drawing.tool === 'projection' && byIndex.has(0) && byIndex.has(1)) {
+    const p0 = byIndex.get(0)!;
+    const p1 = byIndex.get(1)!;
+    const p2 = byIndex.get(2) ?? { x: p1.x + (p1.x - p0.x), y: p0.y };
+    const geom = buildProjectionSectorGeometry(p0, p1, p2, 20);
+    if (
+      segmentIntersectsBox(p0, p1, minX, maxX, minY, maxY) ||
+      segmentIntersectsBox(p0, p2, minX, maxX, minY, maxY) ||
+      pointInPolygon({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, geom.fullPoly)
+    ) {
+      return true;
+    }
+    for (let i = 0; i < geom.arcPoints.length - 1; i++) {
+      if (segmentIntersectsBox(geom.arcPoints[i], geom.arcPoints[i + 1], minX, maxX, minY, maxY)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // 9. Generic segments (Brush, Highlighter, Path, Polyline, Arrow, Patterns, Triangle, etc.)
   for (let i = 0; i < anchors.length - 1; i++) {
     if (segmentIntersectsBox(anchors[i], anchors[i + 1], minX, maxX, minY, maxY)) {
       return true;
     }
   }
   if (
-    (drawing.tool === 'triangle' || drawing.tool === 'triangle_pattern' || drawing.tool === 'projection') &&
+    (drawing.tool === 'triangle' || drawing.tool === 'triangle_pattern') &&
     anchors.length >= 3
   ) {
     if (segmentIntersectsBox(anchors[anchors.length - 1], anchors[0], minX, maxX, minY, maxY)) {
