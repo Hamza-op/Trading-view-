@@ -536,7 +536,11 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
   const getSummary = (type: IndicatorType): string => {
     const inst = indicators.find((i) => i.type === type);
-    if (!inst) return type === 'msnr_key_levels' ? 'Valid & unused levels only' : 'All-session SMC × LIT entries';
+    if (!inst) {
+      if (type === 'msnr_key_levels') return 'Valid & unused levels only';
+      if (type === 'volume_profile_nodes') return 'Gaussian-KDE HVN / LVN & VA';
+      return 'All-session SMC × LIT entries';
+    }
     if (type === 'msnr_key_levels') {
       const enabledCount = [
         inst.params.showSR !== false,
@@ -545,7 +549,17 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         inst.params.showQm !== false,
         inst.params.showStrongOb !== false,
       ].filter(Boolean).length;
-      return `Valid Only · ${enabledCount}/5 groups · Sw ${Number(inst.params.swingLength ?? 4)}`;
+      return `Valid Only · ${enabledCount}/5 · Max ${Number(inst.params.maxLevels ?? 10)} · ${Number(inst.params.opacity ?? 65)}%`;
+    }
+    if (type === 'volume_profile_nodes') {
+      const mode = String(inst.params.mode ?? 'rolling');
+      const modeLabel =
+        mode === 'session'
+          ? 'Session'
+          : mode === 'composite'
+          ? `${Number(inst.params.compositeSessions ?? 3)}D Comp`
+          : `${Number(inst.params.lookbackBars ?? 120)}b Roll`;
+      return `${modeLabel} · Top ${Number(inst.params.maxNodes ?? 3)} HVN/LVN · ${Number(inst.params.opacity ?? 65)}%`;
     }
     const sessCount = [
       inst.params.allowAsia !== false,
@@ -560,6 +574,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         : inst.params.requireAsiaKillzone !== false),
       inst.params.requireQuarterlyTheory !== false,
       inst.params.requireSmt !== false,
+      Boolean(inst.params.avoidHvnChop),
     ].filter(Boolean).length;
     return `${sessCount} sess · ${pillarCount} pillars · 1:${Number(inst.params.minRR ?? 1.8).toFixed(1)}R`;
   };
@@ -581,7 +596,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       for (const cat of INDICATOR_CATALOG) {
         if (!indicators.some((i) => i.type === cat.type)) addIndicator(cat.type);
       }
-      showToast('Loaded both MSNR Key Levels & Alchemist Entries');
+      showToast('Loaded all chart indicators');
     }
   };
 
@@ -766,12 +781,29 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     </div>
                   ))}
                 </div>
+              ) : selectedCatalog.type === 'volume_profile_nodes' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ['High Volume Nodes (HVN)', 'Accepted fair-value magnets & stall zones'],
+                    ['Low Volume Nodes (LVN)', 'Thin-liquidity pockets between HVNs'],
+                    ['POC & 70% Value Area', 'Standard CBOT/TV VAH, VAL & Point of Control'],
+                    ['Gaussian-KDE · Zero Lookahead', 'Smooth, bin-bias-free & Bar Replay safe'],
+                  ].map(([title, sub]) => (
+                    <div
+                      key={title}
+                      className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3"
+                    >
+                      <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
+                      <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
                     ['All 4 Sessions', 'Asia, London, NY AM & NY PM toggles'],
                     ['Fresh POI Entries Only', 'Fires once on first untouched MSNR tap'],
-                    ['Optional Boosters', 'QT, Session Sweep, SMT & HTF→LTF'],
+                    ['Optional Boosters', 'QT, Session Sweep, SMT, HTF & HVN Chop Filter'],
                     ['Synced Backtester', 'Mirrors directly with Strategy Tester'],
                   ].map(([title, sub]) => (
                     <div
@@ -917,12 +949,12 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 </div>
               </div>
 
-              {/* Precision & Support Color */}
+              {/* Precision, Opacity & Support Color */}
               <div className="space-y-2">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                  Detection Precision
+                  Precision &amp; Visual Weight
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <StepperNumber
                     label="Swing Length"
                     value={Number(selectedInd.params.swingLength ?? 4)}
@@ -936,16 +968,28 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   />
                   <StepperNumber
                     label="Max Levels"
-                    value={Number(selectedInd.params.maxLevels ?? 18)}
-                    min={4}
-                    max={50}
+                    value={Number(selectedInd.params.maxLevels ?? 10)}
+                    min={3}
+                    max={40}
                     onChange={(v) =>
                       updateIndicator(selectedInd.id, {
                         params: { ...selectedInd.params, maxLevels: v },
                       })
                     }
                   />
-                  <div className="col-span-2 sm:col-span-1 flex items-center bg-[#1A1D24] border border-[#2A2E39] rounded-md p-2">
+                  <StepperNumber
+                    label="Opacity %"
+                    value={Number(selectedInd.params.opacity ?? 65)}
+                    min={20}
+                    max={100}
+                    step={5}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, opacity: v },
+                      })
+                    }
+                  />
+                  <div className="flex items-center bg-[#1A1D24] border border-[#2A2E39] rounded-md p-2">
                     <ColorSwatchChip
                       label="Support"
                       value={selectedInd.colors.support || '#089981'}
@@ -956,6 +1000,250 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       }
                     />
                   </div>
+                </div>
+              </div>
+            </div>
+          ) : selectedInd.type === 'volume_profile_nodes' ? (
+            <div className="space-y-4">
+              {/* Profile Scope Mode */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                  Profile Scope (Zero Lookahead)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'rolling', label: 'Rolling Bars', hint: 'Last N completed bars' },
+                    { id: 'session', label: 'Daily Session', hint: 'Active / prior UTC day' },
+                    { id: 'composite', label: 'Composite', hint: 'Multi-day balance profile' },
+                  ].map((m) => {
+                    const active = String(selectedInd.params.mode ?? 'rolling') === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, mode: m.id },
+                          })
+                        }
+                        className={`text-left p-2.5 rounded-lg border transition-all ${
+                          active
+                            ? 'bg-[#2962FF]/15 border-[#2962FF] text-[#F2F2F2]'
+                            : 'bg-[#1A1D24] border-[#2A2E39] hover:border-[#3D4354] text-[#DBDBDB]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold">{m.label}</div>
+                        <div className="text-[10px] text-[#9598A1] mt-0.5 leading-snug">{m.hint}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Layer Visibility & Colors */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                  Layers &amp; Node Markings
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    {
+                      key: 'showHvnZones',
+                      label: 'HVN Zones',
+                      hint: 'High Volume Nodes (magnets & chop)',
+                      colorKey: 'hvn',
+                      defaultCol: '#F59E0B',
+                    },
+                    {
+                      key: 'showLvnZones',
+                      label: 'LVN Pockets',
+                      hint: 'Low Volume valleys between HVNs',
+                      colorKey: 'lvn',
+                      defaultCol: '#38BDF8',
+                    },
+                    {
+                      key: 'showPoc',
+                      label: 'Point of Control (POC)',
+                      hint: 'Highest-volume fair value line',
+                      colorKey: 'poc',
+                      defaultCol: '#FBBF24',
+                    },
+                    {
+                      key: 'showValueArea',
+                      label: 'Value Area (VAH / VAL)',
+                      hint: 'Middle 70% accepted volume band',
+                      colorKey: 'va',
+                      defaultCol: '#94A3B8',
+                    },
+                    {
+                      key: 'showHistogram',
+                      label: 'Right Histogram',
+                      hint: 'Subtle horizontal volume profile',
+                      colorKey: 'histogram',
+                      defaultCol: '#64748B',
+                    },
+                  ].map((item) => {
+                    const checked = selectedInd.params[item.key] !== false;
+                    const colorVal = selectedInd.colors[item.colorKey] || item.defaultCol;
+                    const safeHex = /^#[0-9a-fA-F]{6}$/.test(colorVal) ? colorVal : item.defaultCol;
+                    return (
+                      <div
+                        key={item.key}
+                        className={`flex items-center justify-between gap-2 p-2.5 rounded-lg border transition-colors ${
+                          checked
+                            ? 'bg-[#1A1D24] border-[#343947]'
+                            : 'bg-[#161920] border-[#252934] opacity-70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <label
+                            title={`Pick color for ${item.label}`}
+                            className="w-4 h-4 rounded-full border border-white/25 cursor-pointer shrink-0"
+                            style={{ backgroundColor: safeHex }}
+                          >
+                            <input
+                              type="color"
+                              value={safeHex}
+                              onChange={(e) =>
+                                updateIndicator(selectedInd.id, {
+                                  colors: { ...selectedInd.colors, [item.colorKey]: e.target.value },
+                                })
+                              }
+                              className="sr-only"
+                            />
+                          </label>
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
+                              {item.label}
+                            </div>
+                            <div className="text-[10px] text-[#9598A1] truncate">{item.hint}</div>
+                          </div>
+                        </div>
+                        <SwitchToggle
+                          size="sm"
+                          checked={checked}
+                          ariaLabel={item.label}
+                          onChange={(v) =>
+                            updateIndicator(selectedInd.id, {
+                              params: { ...selectedInd.params, [item.key]: v },
+                            })
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[#F2F2F2]">
+                        KDE Curve &amp; Labels
+                      </div>
+                      <div className="text-[10px] text-[#9598A1]">Smooth contour + right-edge tags</div>
+                    </div>
+                    <SwitchToggle
+                      size="sm"
+                      checked={selectedInd.params.showLabels !== false}
+                      ariaLabel="Show Profile Labels"
+                      onChange={(v) =>
+                        updateIndicator(selectedInd.id, {
+                          params: { ...selectedInd.params, showLabels: v, showKdeCurve: v },
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* KDE & Visual Weight Parameters */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                  KDE Precision &amp; Visual Weight
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {String(selectedInd.params.mode ?? 'rolling') === 'composite' ? (
+                    <StepperNumber
+                      label="Sessions (Days)"
+                      value={Number(selectedInd.params.compositeSessions ?? 3)}
+                      min={1}
+                      max={15}
+                      onChange={(v) =>
+                        updateIndicator(selectedInd.id, {
+                          params: { ...selectedInd.params, compositeSessions: v },
+                        })
+                      }
+                    />
+                  ) : (
+                    <StepperNumber
+                      label="Lookback Bars"
+                      value={Number(selectedInd.params.lookbackBars ?? 120)}
+                      min={20}
+                      max={800}
+                      step={20}
+                      onChange={(v) =>
+                        updateIndicator(selectedInd.id, {
+                          params: { ...selectedInd.params, lookbackBars: v },
+                        })
+                      }
+                    />
+                  )}
+                  <StepperNumber
+                    label="Max HVN / LVN"
+                    value={Number(selectedInd.params.maxNodes ?? 3)}
+                    min={1}
+                    max={6}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, maxNodes: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Opacity %"
+                    value={Number(selectedInd.params.opacity ?? 65)}
+                    min={20}
+                    max={100}
+                    step={5}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, opacity: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Profile Width %"
+                    value={Number(selectedInd.params.histogramWidthPct ?? 18)}
+                    min={8}
+                    max={35}
+                    step={2}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, histogramWidthPct: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Value Area %"
+                    value={Number(selectedInd.params.valueAreaPct ?? 70)}
+                    min={50}
+                    max={90}
+                    step={5}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, valueAreaPct: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="KDE Smooth (ATR)"
+                    value={Number(selectedInd.params.kdeBandwidthAtr ?? 0.25)}
+                    min={0.1}
+                    max={0.8}
+                    step={0.05}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, kdeBandwidthAtr: v },
+                      })
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -1105,6 +1393,12 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       label: 'HTF → LTF Refinement',
                       hint: 'Require LTF POI aligned inside parent HTF MSNR level',
                       checked: selectedInd.params.refineFromHtf !== false,
+                    },
+                    {
+                      key: 'avoidHvnChop',
+                      label: 'Avoid HVN Chop (Volume Profile)',
+                      hint: 'Skip entries inside rolling HVN/POC balance zones (OOS tested on 15m Gold / 5m Tech100)',
+                      checked: Boolean(selectedInd.params.avoidHvnChop),
                     },
                   ].map((p) => (
                     <div
@@ -1260,6 +1554,18 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     onChange={(v) =>
                       updateIndicator(selectedInd.id, {
                         params: { ...selectedInd.params, qtUtcOffset: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Opacity %"
+                    value={Number(selectedInd.params.opacity ?? 80)}
+                    min={25}
+                    max={100}
+                    step={5}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, opacity: v },
                       })
                     }
                   />

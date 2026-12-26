@@ -40,6 +40,7 @@ export const BUILT_IN_STRATEGIES: StrategyDefinition[] = [
       { key: 'requireQuarterlyTheory', label: 'Quarterly Theory', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'requireSmt', label: 'SMT Divergence', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'refineFromHtf', label: 'HTF→LTF Refine', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
+      { key: 'avoidHvnChop', label: 'Avoid HVN Chop', value: 0, min: 0, max: 1, step: 1, kind: 'boolean' },
       { key: 'usePartialBe', label: '50% Partial + BE', value: 1, min: 0, max: 1, step: 1, kind: 'boolean' },
     ],
     code: ALCHEMIST_STRATEGY_DEFAULT_CODE,

@@ -144,7 +144,7 @@ export interface MarketTick {
   source?: 'binance' | 'oanda' | 'dukascopy' | 'swissquote' | 'yahoo' | 'tradingview';
 }
 
-export type IndicatorType = 'msnr_key_levels' | 'alchemist_entries';
+export type IndicatorType = 'msnr_key_levels' | 'alchemist_entries' | 'volume_profile_nodes';
 
 export interface IndicatorInstance {
   id: string;

@@ -78,6 +78,7 @@ const ALCHEMIST_BOOL_KEYS = [
   'requireQuarterlyTheory',
   'requireSmt',
   'refineFromHtf',
+  'avoidHvnChop',
 ] as const;
 
 const ALCHEMIST_OPTIMIZED_MAP: Record<string, number> = {
@@ -105,6 +106,7 @@ const ALCHEMIST_OPTIMIZED_MAP: Record<string, number> = {
   requireQuarterlyTheory: 0,
   requireSmt: 0,
   refineFromHtf: 0,
+  avoidHvnChop: 0,
   usePartialBe: 1,
 };
 

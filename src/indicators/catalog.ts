@@ -4,7 +4,7 @@ export interface IndicatorCatalogItem {
   type: IndicatorType;
   name: string;
   shortName: string;
-  category: 'Smart Money & Sessions';
+  category: 'Smart Money & Sessions' | 'Volume & Auction';
   pane: 'overlay' | 'subpane';
   description: string;
   defaultParams: Record<string, number | string | boolean>;
@@ -12,10 +12,10 @@ export interface IndicatorCatalogItem {
 }
 
 /**
- * Alchemist ISC 1.0 Indicator Library.
- * Contains only the two requested book-faithful indicators:
+ * Clean Indicator Library:
  *   1. MSNR Key Level Marker (valid & unused 7 body-based levels only)
  *   2. Alchemist Entry Points (all-session SMC × LIT × MSNR × QT × SMT)
+ *   3. Volume Profile — HVN / LVN (Gaussian-KDE zero-lookahead volume nodes & Value Area)
  */
 export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
   {
@@ -28,7 +28,8 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
       'Marks ONLY fresh, valid, unused MSNR body-based key levels on the active timeframe: Resistance, Support, RBS, SBR, OCL, Quasimodo (QM), and Sweep + Engulfing Strong OB.',
     defaultParams: {
       swingLength: 4,
-      maxLevels: 18,
+      maxLevels: 10,
+      opacity: 65,
       showSR: true,
       showFlip: true,
       showOcl: true,
@@ -52,7 +53,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     category: 'Smart Money & Sessions',
     pane: 'overlay',
     description:
-      'All-session (Asia, London, NY AM, NY PM) ISC 1.0 entries on first fresh valid MSNR taps: SMC × LIT + Session Sweep/Fibo + Quarterly Theory + SMT Divergence + HTF→LTF refinement.',
+      'All-session (Asia, London, NY AM, NY PM) ISC 1.0 entries on first fresh valid MSNR taps: SMC × LIT + Session Sweep/Fibo + Quarterly Theory + SMT Divergence + optional HVN Chop filter.',
     defaultParams: {
       swingLength: 2,
       minRR: 1.8,
@@ -62,6 +63,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
       maxRiskAtr: 3.5,
       discountMax: 65,
       cooldownBars: 4,
+      opacity: 80,
       allowAsia: false,
       allowLondon: true,
       allowNewYorkAm: true,
@@ -76,15 +78,50 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
       requireQuarterlyTheory: false,
       requireSmt: false,
       refineFromHtf: false,
+      avoidHvnChop: false,
       showSlTp: true,
       showBadges: true,
-      showSessionTag: true,
+      showSessionTag: false,
     },
     defaultColors: {
       buy: '#089981',
       sell: '#F23645',
       sl: '#F23645',
       tp: '#26A69A',
+    },
+  },
+  {
+    type: 'volume_profile_nodes',
+    name: 'Volume Profile — HVN / LVN & Value Area',
+    shortName: 'HVN / LVN Profile',
+    category: 'Volume & Auction',
+    pane: 'overlay',
+    description:
+      'Zero-lookahead Gaussian-KDE Volume Profile separating High Volume Nodes (acceptance/magnets), Low Volume Nodes (thin-liquidity rejection/acceleration pockets), POC, and 70% Value Area.',
+    defaultParams: {
+      mode: 'rolling',
+      lookbackBars: 120,
+      compositeSessions: 3,
+      bins: 64,
+      kdeBandwidthAtr: 0.25,
+      valueAreaPct: 70,
+      maxNodes: 3,
+      histogramWidthPct: 18,
+      opacity: 65,
+      showHistogram: true,
+      showKdeCurve: true,
+      showHvnZones: true,
+      showLvnZones: true,
+      showPoc: true,
+      showValueArea: true,
+      showLabels: true,
+    },
+    defaultColors: {
+      hvn: '#F59E0B',
+      lvn: '#38BDF8',
+      poc: '#FBBF24',
+      va: '#94A3B8',
+      histogram: '#64748B',
     },
   },
 ];

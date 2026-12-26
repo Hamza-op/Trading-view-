@@ -8,8 +8,10 @@ import {
 import {
   HtfPoiContext,
   SmtContext,
+  VolumeProfileMode,
   calcAlchemistEntries,
   calcMsnrKeyLevels,
+  calcVolumeProfile,
 } from '../indicators/priceAction';
 import { ALL_DRAWING_TOOLS } from './catalog';
 import {
@@ -279,13 +281,14 @@ class OverlayLabelPlacer {
     xRight: number,
     preferredBaselineY: number,
     plotH: number,
-    borderAlpha = 0.28
+    borderAlpha = 0.22,
+    textAlpha = 0.88
   ): boolean {
     ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
     const textW = ctx.measureText(text).width;
     const padX = 4;
     const boxW = textW + padX * 2;
-    const boxH = 13;
+    const boxH = 12.5;
     const x1 = Math.max(4, xRight - boxW);
     const x2 = x1 + boxW;
 
@@ -297,7 +300,7 @@ class OverlayLabelPlacer {
       const rect = { x1, y1: yTop, x2, y2: yBot };
       if (!this.overlaps(rect, 2)) {
         this.placed.push(rect);
-        this.paintPill(ctx, rect, text, color, borderAlpha);
+        this.paintPill(ctx, rect, text, color, borderAlpha, textAlpha);
         return true;
       }
     }
@@ -313,13 +316,14 @@ class OverlayLabelPlacer {
     align: 'left' | 'center',
     plotRight: number,
     plotH: number,
-    borderAlpha = 0.24
+    borderAlpha = 0.22,
+    textAlpha = 0.9
   ): boolean {
     ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
     const textW = ctx.measureText(text).width;
     const padX = 4;
     const boxW = textW + padX * 2;
-    const boxH = 13;
+    const boxH = 12.5;
     let x1 = align === 'center' ? anchorX - boxW / 2 : anchorX;
     x1 = Math.max(4, Math.min(plotRight - boxW - 4, x1));
     const x2 = x1 + boxW;
@@ -332,11 +336,22 @@ class OverlayLabelPlacer {
       const rect = { x1, y1: yTop, x2, y2: yBot };
       if (!this.overlaps(rect, 3)) {
         this.placed.push(rect);
-        this.paintPill(ctx, rect, text, color, borderAlpha);
+        this.paintPill(ctx, rect, text, color, borderAlpha, textAlpha);
         return true;
       }
     }
     return false;
+  }
+
+  /** Reserves a free rect for inline SL/TP text so labels never overlap when signals are close. */
+  reserveRect(x1: number, yCenter: number, w: number, h: number, plotH: number): boolean {
+    const y1 = yCenter - h / 2;
+    const y2 = yCenter + h / 2;
+    if (y1 < 4 || y2 > plotH - 4) return false;
+    const rect = { x1, y1, x2: x1 + w, y2 };
+    if (this.overlaps(rect, 2)) return false;
+    this.placed.push(rect);
+    return true;
   }
 
   private paintPill(
@@ -344,7 +359,8 @@ class OverlayLabelPlacer {
     r: LabelRect,
     text: string,
     color: string,
-    borderAlpha: number
+    borderAlpha: number,
+    textAlpha: number
   ) {
     const w = r.x2 - r.x1;
     const h = r.y2 - r.y1;
@@ -355,14 +371,14 @@ class OverlayLabelPlacer {
     } else {
       ctx.rect(r.x1, r.y1, w, h);
     }
-    ctx.fillStyle = 'rgba(19, 23, 34, 0.88)';
+    ctx.fillStyle = `rgba(16, 19, 27, ${Math.min(0.78, 0.48 + textAlpha * 0.3).toFixed(2)})`;
     ctx.fill();
     if (borderAlpha > 0) {
       ctx.strokeStyle = hexToRgba(color, borderAlpha);
-      ctx.lineWidth = 0.75;
+      ctx.lineWidth = 0.65;
       ctx.stroke();
     }
-    ctx.fillStyle = color;
+    ctx.fillStyle = hexToRgba(color, textAlpha);
     ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -380,6 +396,221 @@ interface PAOverlayLayout {
 }
 
 
+function renderVolumeProfileOverlay(
+  ctx: CanvasRenderingContext2D,
+  mapper: CanvasMapper,
+  ind: IndicatorInstance,
+  layout: PAOverlayLayout
+) {
+  const rawMode = String(ind.params.mode ?? 'rolling');
+  const mode: VolumeProfileMode =
+    rawMode === 'session' || rawMode === 'composite' ? rawMode : 'rolling';
+  const lookbackBars = Math.max(20, Math.min(1200, Math.round(Number(ind.params.lookbackBars) || 120)));
+  const compositeSessions = Math.max(1, Math.min(15, Math.round(Number(ind.params.compositeSessions) || 3)));
+  const bins = Math.max(24, Math.min(128, Math.round(Number(ind.params.bins) || 64)));
+  const kdeBandwidthAtr = Math.max(0.08, Math.min(1.2, Number(ind.params.kdeBandwidthAtr ?? 0.25)));
+  const valueAreaPct = Math.max(50, Math.min(95, Number(ind.params.valueAreaPct ?? 70)));
+  const maxNodes = Math.max(1, Math.min(8, Math.round(Number(ind.params.maxNodes) || 3)));
+  const histogramWidthPct = Math.max(8, Math.min(38, Number(ind.params.histogramWidthPct ?? 18)));
+  const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 65) / 100));
+
+  const showHistogram = ind.params.showHistogram !== false;
+  const showKdeCurve = ind.params.showKdeCurve !== false;
+  const showHvnZones = ind.params.showHvnZones !== false;
+  const showLvnZones = ind.params.showLvnZones !== false;
+  const showPoc = ind.params.showPoc !== false;
+  const showValueArea = ind.params.showValueArea !== false;
+  const showLabels = ind.params.showLabels !== false;
+
+  const profile = memoizeCandleCalc(
+    mapper.candles,
+    `vp_hvn:${mode}:${lookbackBars}:${compositeSessions}:${bins}:${kdeBandwidthAtr}:${valueAreaPct}:${maxNodes}`,
+    () =>
+      calcVolumeProfile(mapper.candles, {
+        mode,
+        lookbackBars,
+        compositeSessions,
+        bins,
+        kdeBandwidthAtr,
+        valueAreaPct,
+        maxNodes,
+      })
+  );
+
+  if (!profile || profile.bins.length === 0) return;
+
+  const { placer, plotRight, plotH, fillScale } = layout;
+  const op = opacity * fillScale;
+  const colHvn = ind.colors.hvn || '#F59E0B';
+  const colLvn = ind.colors.lvn || '#38BDF8';
+  const colPoc = ind.colors.poc || '#FBBF24';
+  const colVa = ind.colors.va || '#94A3B8';
+  const colHist = ind.colors.histogram || '#64748B';
+
+  const rawOriginX = mapper.timeToX(profile.fromTime);
+  const zoneStartX = Math.max(0, Math.min(plotRight - 40, rawOriginX ?? 0));
+  const maxBarW = Math.max(28, Math.min(plotRight * 0.36, (plotRight * histogramWidthPct) / 100));
+
+  ctx.save();
+
+  // 1. Subtle HVN & LVN horizontal zones (whisper-thin fills so candles stay crystal clear)
+  if (showHvnZones) {
+    for (const hvn of profile.hvns) {
+      const yTop = mapper.priceToY(hvn.high);
+      const yBot = mapper.priceToY(hvn.low);
+      const yMid = mapper.priceToY(hvn.price);
+      if (yTop == null || yBot == null || yMid == null) continue;
+      const top = Math.min(yTop, yBot);
+      const height = Math.max(2, Math.abs(yBot - yTop));
+      if (top + height < 0 || top > plotH) continue;
+
+      ctx.fillStyle = hexToRgba(colHvn, 0.065 * op);
+      ctx.fillRect(zoneStartX, top, plotRight - zoneStartX, height);
+
+      ctx.strokeStyle = hexToRgba(colHvn, 0.42 * op);
+      ctx.lineWidth = 0.9;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(zoneStartX, yMid);
+      ctx.lineTo(plotRight, yMid);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (showLabels && yMid >= 10 && yMid <= plotH - 10) {
+        placer.drawRightTag(ctx, 'HVN', colHvn, plotRight - 2, yMid - 2, plotH, 0.22 * op, Math.max(0.58, 0.88 * opacity));
+      }
+    }
+  }
+
+  if (showLvnZones) {
+    for (const lvn of profile.lvns) {
+      const yTop = mapper.priceToY(lvn.high);
+      const yBot = mapper.priceToY(lvn.low);
+      const yMid = mapper.priceToY(lvn.price);
+      if (yTop == null || yBot == null || yMid == null) continue;
+      const top = Math.min(yTop, yBot);
+      const height = Math.max(2, Math.abs(yBot - yTop));
+      if (top + height < 0 || top > plotH) continue;
+
+      ctx.fillStyle = hexToRgba(colLvn, 0.06 * op);
+      ctx.fillRect(zoneStartX, top, plotRight - zoneStartX, height);
+
+      ctx.strokeStyle = hexToRgba(colLvn, 0.44 * op);
+      ctx.lineWidth = 0.9;
+      ctx.setLineDash([1.5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(zoneStartX, yMid);
+      ctx.lineTo(plotRight, yMid);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (showLabels && yMid >= 10 && yMid <= plotH - 10) {
+        placer.drawRightTag(ctx, 'LVN', colLvn, plotRight - 2, yMid - 2, plotH, 0.22 * op, Math.max(0.58, 0.88 * opacity));
+      }
+    }
+  }
+
+  // 2. Right-anchored subtle Volume Histogram + smooth Gaussian-KDE contour
+  if (showHistogram) {
+    let maxRawVol = 0;
+    for (const b of profile.bins) {
+      if (b.rawVolume > maxRawVol) maxRawVol = b.rawVolume;
+    }
+
+    if (maxRawVol > 0) {
+      for (const b of profile.bins) {
+        const yHi = mapper.priceToY(b.high);
+        const yLo = mapper.priceToY(b.low);
+        if (yHi == null || yLo == null) continue;
+        const top = Math.min(yHi, yLo);
+        const rowH = Math.abs(yLo - yHi);
+        if (top + rowH < 0 || top > plotH) continue;
+
+        const barW = (b.rawVolume / maxRawVol) * maxBarW;
+        if (barW < 0.8) continue;
+
+        const gap = rowH > 3 ? 0.8 : 0;
+        const fillAlpha = b.inValueArea ? 0.22 * op : 0.09 * op;
+        ctx.fillStyle = hexToRgba(colHist, fillAlpha);
+        ctx.fillRect(plotRight - barW, top + gap * 0.5, barW, Math.max(1, rowH - gap));
+      }
+    }
+
+    if (showKdeCurve) {
+      ctx.strokeStyle = hexToRgba(colHist, 0.48 * op);
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      let started = false;
+      for (const b of profile.bins) {
+        const y = mapper.priceToY(b.price);
+        if (y == null) continue;
+        const x = plotRight - b.kdeDensity * maxBarW;
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+    }
+  }
+
+  // 3. Value Area boundaries (VAH / VAL)
+  if (showValueArea) {
+    const drawVaLine = (price: number, label: string) => {
+      const y = mapper.priceToY(price);
+      if (y == null || y < 6 || y > plotH - 6) return;
+      ctx.strokeStyle = hexToRgba(colVa, 0.36 * op);
+      ctx.lineWidth = 0.85;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(zoneStartX, y);
+      ctx.lineTo(plotRight, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (showLabels) {
+        placer.drawRightTag(ctx, label, colVa, plotRight - 2, y - 2, plotH, 0.18 * op, Math.max(0.55, 0.82 * opacity));
+      }
+    };
+    drawVaLine(profile.vah, 'VAH');
+    drawVaLine(profile.val, 'VAL');
+  }
+
+  // 4. Point of Control (POC)
+  if (showPoc) {
+    const yPoc = mapper.priceToY(profile.poc);
+    if (yPoc != null && yPoc >= 6 && yPoc <= plotH - 6) {
+      ctx.strokeStyle = hexToRgba(colPoc, 0.68 * op);
+      ctx.lineWidth = 1.15;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(zoneStartX, yPoc);
+      ctx.lineTo(plotRight, yPoc);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (showLabels) {
+        placer.drawRightTag(ctx, 'POC', colPoc, plotRight - 2, yPoc - 2, plotH, 0.28 * op, Math.max(0.65, 0.92 * opacity));
+      }
+    }
+  }
+
+  // Subtle TPO fallback indicator when custom imported data has zero volume
+  if (profile.dataMode === 'tpo_fallback') {
+    const noteText = 'VP: TPO fallback (no volume)';
+    ctx.font = '500 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    const tw = ctx.measureText(noteText).width;
+    ctx.fillStyle = 'rgba(16, 19, 27, 0.72)';
+    ctx.fillRect(8, Math.max(8, plotH - 22), tw + 10, 15);
+    ctx.fillStyle = 'rgba(149, 152, 161, 0.85)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(noteText, 13, Math.max(8, plotH - 22) + 7.5);
+  }
+
+  ctx.restore();
+}
+
 function renderMsnrKeyLevelsOverlay(
   ctx: CanvasRenderingContext2D,
   mapper: CanvasMapper,
@@ -388,7 +619,8 @@ function renderMsnrKeyLevelsOverlay(
   layout: PAOverlayLayout
 ) {
   const swingLength = Math.max(1, Math.min(12, Math.round(Number(ind.params.swingLength) || 4)));
-  const maxLevels = Math.max(1, Math.min(60, Math.round(Number(ind.params.maxLevels) || 18)));
+  const maxLevels = Math.max(1, Math.min(60, Math.round(Number(ind.params.maxLevels) || 10)));
+  const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 65) / 100));
   const showSR = ind.params.showSR !== false;
   const showFlip = ind.params.showFlip !== false;
   const showOcl = ind.params.showOcl !== false;
@@ -436,7 +668,7 @@ function renderMsnrKeyLevelsOverlay(
 
     let color = colRes;
     let dash: number[] = [];
-    let lineWidth = 1.25;
+    let lineWidth = 0.95;
 
     if (lv.kind === 'R') {
       color = colRes;
@@ -444,34 +676,36 @@ function renderMsnrKeyLevelsOverlay(
       color = colSup;
     } else if (lv.kind === 'RBS' || lv.kind === 'SBR') {
       color = colFlip;
-      dash = [5, 3];
+      dash = [4, 3];
     } else if (lv.kind === 'OCL_BULL' || lv.kind === 'OCL_BEAR') {
       color = colOcl;
-      lineWidth = 1.3;
+      lineWidth = 1.05;
     } else if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
       color = colQm;
-      lineWidth = 1.5;
+      lineWidth = 1.15;
     } else if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
       color = colOb;
-      lineWidth = 1.3;
+      lineWidth = 1.05;
     }
 
-    const alpha = 0.92;
+    const lineAlpha = Math.min(0.88, 0.78 * opacity);
+    const tagTextAlpha = Math.max(0.55, Math.min(0.92, 0.95 * opacity));
+    const tagBorderAlpha = 0.22 * opacity;
 
-    // Subtle shaded body zone for Engulfing x Strong OB
+    // Whisper-light shaded body zone for Engulfing x Strong OB
     if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
       const yTop = mapper.priceToY(lv.zoneTop);
       const yBot = mapper.priceToY(lv.zoneBottom);
       if (yTop != null && yBot != null) {
         const zTop = Math.min(yTop, yBot);
         const zH = Math.max(2, Math.abs(yBot - yTop));
-        ctx.fillStyle = hexToRgba(color, 0.14 * fillScale);
+        ctx.fillStyle = hexToRgba(color, 0.08 * opacity * fillScale);
         ctx.fillRect(startX, zTop, endX - startX, zH);
       }
     }
 
-    // Crisp horizontal MSNR level line
-    ctx.strokeStyle = hexToRgba(color, alpha);
+    // Refined crisp horizontal MSNR hairline
+    ctx.strokeStyle = hexToRgba(color, lineAlpha);
     ctx.lineWidth = lineWidth;
     ctx.setLineDash(dash);
     ctx.beginPath();
@@ -480,25 +714,25 @@ function renderMsnrKeyLevelsOverlay(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Origin marker dot for QM left shoulder or anchor tick for OCL
+    // Subtle origin anchor for QM left shoulder or OCL boundary
     if (rawStartX != null && rawStartX >= 2 && rawStartX <= plotRight - 6) {
       if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
-        ctx.fillStyle = hexToRgba(color, alpha);
+        ctx.fillStyle = hexToRgba(color, lineAlpha);
         ctx.beginPath();
-        ctx.arc(rawStartX, y, 2.8, 0, Math.PI * 2);
+        ctx.arc(rawStartX, y, 2.2, 0, Math.PI * 2);
         ctx.fill();
       } else if (lv.kind === 'OCL_BULL' || lv.kind === 'OCL_BEAR') {
-        ctx.strokeStyle = hexToRgba(color, alpha);
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = hexToRgba(color, lineAlpha);
+        ctx.lineWidth = 1.15;
         ctx.beginPath();
-        ctx.moveTo(rawStartX, y - 3.5);
-        ctx.lineTo(rawStartX, y + 3.5);
+        ctx.moveTo(rawStartX, y - 3);
+        ctx.lineTo(rawStartX, y + 3);
         ctx.stroke();
       }
     }
 
     const tagText = !showTimeframeTag || isCompact ? lv.label : `${timeframe} ${lv.label}`;
-    placer.drawRightTag(ctx, tagText, color, plotRight - 2, y - 3, plotH, 0.34);
+    placer.drawRightTag(ctx, tagText, color, plotRight - 2, y - 3, plotH, tagBorderAlpha, tagTextAlpha);
   }
 
   ctx.restore();
@@ -521,6 +755,7 @@ function renderAlchemistEntriesOverlay(
   const maxRiskAtr = Math.max(1.0, Math.min(99.0, Number(ind.params.maxRiskAtr ?? 3.5)));
   const discountMax = Math.max(0.2, Math.min(1.0, Number(ind.params.discountMax ?? 65) / 100));
   const cooldownBars = Math.max(1, Math.min(50, Math.round(Number(ind.params.cooldownBars ?? 4))));
+  const opacity = Math.max(0.25, Math.min(1.0, Number(ind.params.opacity ?? 80) / 100));
   const allowAsia = ind.params.allowAsia !== false;
   const allowLondon = ind.params.allowLondon !== false;
   const allowNewYorkAm = ind.params.allowNewYorkAm !== false;
@@ -538,6 +773,7 @@ function renderAlchemistEntriesOverlay(
   const requireQuarterlyTheory = ind.params.requireQuarterlyTheory !== false;
   const requireSmt = ind.params.requireSmt !== false;
   const refineFromHtf = ind.params.refineFromHtf !== false;
+  const avoidHvnChop = Boolean(ind.params.avoidHvnChop);
   const showSlTp = ind.params.showSlTp !== false;
   const showBadges = ind.params.showBadges !== false;
   const showSessionTag = ind.params.showSessionTag !== false;
@@ -551,7 +787,7 @@ function renderAlchemistEntriesOverlay(
 
   const result = memoizeCandleCalc(
     mapper.candles,
-    `alch:${mapper.symbol}:${timeframe}:${swingLength}:${minRR}:${targetRR}:${slAtrBuffer}:${minRiskAtr}:${maxRiskAtr}:${discountMax}:${cooldownBars}:${allowAsia}:${allowLondon}:${allowNewYorkAm}:${allowNewYorkPm}:${asiaStartUtc}:${asiaEndUtc}:${qtUtcOffset}:${requireTrendBias}:${requireRejectionConfirm}:${requireInducement}:${requireSessionSetup}:${requireQuarterlyTheory}:${requireSmt}:${refineFromHtf}:${showSessionTag}:${smtSig}:${htfSig}`,
+    `alch:${mapper.symbol}:${timeframe}:${swingLength}:${minRR}:${targetRR}:${slAtrBuffer}:${minRiskAtr}:${maxRiskAtr}:${discountMax}:${cooldownBars}:${allowAsia}:${allowLondon}:${allowNewYorkAm}:${allowNewYorkPm}:${asiaStartUtc}:${asiaEndUtc}:${qtUtcOffset}:${requireTrendBias}:${requireRejectionConfirm}:${requireInducement}:${requireSessionSetup}:${requireQuarterlyTheory}:${requireSmt}:${refineFromHtf}:${avoidHvnChop}:${showSessionTag}:${smtSig}:${htfSig}`,
     () =>
       calcAlchemistEntries(mapper.candles, {
         symbol: mapper.symbol,
@@ -578,6 +814,7 @@ function renderAlchemistEntriesOverlay(
         requireQuarterlyTheory,
         requireSmt,
         refineFromHtf,
+        avoidHvnChop,
         showSessionTag,
         smtContext,
         htfContext,
@@ -602,13 +839,13 @@ function renderAlchemistEntriesOverlay(
     const candleExtY = mapper.priceToY(isBuy ? bar.low : bar.high);
     if (candleExtY == null) continue;
 
-    // 1. Directional Entry Arrow (crisp filled triangle)
-    const arrowTipY = isBuy ? candleExtY + 5 : candleExtY - 5;
-    const arrowBaseY = isBuy ? arrowTipY + 9 : arrowTipY - 9;
-    const halfW = 5.5;
-    ctx.fillStyle = col;
-    ctx.strokeStyle = 'rgba(15, 15, 15, 0.85)';
-    ctx.lineWidth = 1;
+    // 1. Sleek Directional Entry Arrow
+    const arrowTipY = isBuy ? candleExtY + 4.5 : candleExtY - 4.5;
+    const arrowBaseY = isBuy ? arrowTipY + 7.5 : arrowTipY - 7.5;
+    const halfW = 4.6;
+    ctx.fillStyle = hexToRgba(col, Math.min(0.95, 0.92 * opacity));
+    ctx.strokeStyle = `rgba(13, 15, 20, ${(0.75 * opacity).toFixed(2)})`;
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(x, arrowTipY);
     ctx.lineTo(x - halfW, arrowBaseY);
@@ -617,49 +854,70 @@ function renderAlchemistEntriesOverlay(
     ctx.fill();
     ctx.stroke();
 
-    // 2. Compact Confluence Badge
+    // 2. Refined Compact Confluence Badge
     if (showBadges) {
-      const badgeY = isBuy ? arrowBaseY + 12 : arrowBaseY - 4;
+      const badgeY = isBuy ? arrowBaseY + 11 : arrowBaseY - 3.5;
       const badgeText = isCompact ? `${isBuy ? 'BUY' : 'SELL'} 1:${sig.rr.toFixed(1)}R` : sig.badge;
-      placer.drawInlineTag(ctx, badgeText, col, x, badgeY, 'center', plotRight, plotH, 0.45);
+      placer.drawInlineTag(
+        ctx,
+        badgeText,
+        col,
+        x,
+        badgeY,
+        'center',
+        plotRight,
+        plotH,
+        0.24 * opacity,
+        Math.max(0.62, 0.92 * opacity)
+      );
     }
 
-    // 3. Short dashed SL and TP price ticks + exact formatted price labels
+    // 3. Quiet dashed SL and TP ticks with collision-checked price labels
     if (showSlTp) {
-      const tickEndX = Math.min(plotRight - 4, x + 48);
+      const tickEndX = Math.min(plotRight - 4, x + 36);
       if (tickEndX > x + 6) {
         const ySl = mapper.priceToY(sig.slPrice);
         if (ySl != null && ySl >= 8 && ySl <= plotH - 8) {
-          ctx.strokeStyle = hexToRgba(colSl, 0.88);
-          ctx.lineWidth = 1.1;
-          ctx.setLineDash([3, 2]);
+          ctx.strokeStyle = hexToRgba(colSl, 0.58 * opacity);
+          ctx.lineWidth = 0.95;
+          ctx.setLineDash([2.5, 2.5]);
           ctx.beginPath();
           ctx.moveTo(x, ySl);
           ctx.lineTo(tickEndX, ySl);
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
-          ctx.fillStyle = colSl;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(`SL ${formatPrice(sig.slPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), ySl);
+          const slLabel = `SL ${formatPrice(sig.slPrice, mapper.symbol)}`;
+          ctx.font = '600 8px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+          const slW = ctx.measureText(slLabel).width;
+          const slX = Math.min(plotRight - slW - 4, tickEndX + 3);
+          if (placer.reserveRect(slX, ySl, slW + 2, 10, plotH)) {
+            ctx.fillStyle = hexToRgba(colSl, 0.78 * opacity);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(slLabel, slX, ySl);
+          }
         }
 
         const yTp = mapper.priceToY(sig.tpPrice);
         if (yTp != null && yTp >= 8 && yTp <= plotH - 8) {
-          ctx.strokeStyle = hexToRgba(colTp, 0.88);
-          ctx.lineWidth = 1.1;
-          ctx.setLineDash([3, 2]);
+          ctx.strokeStyle = hexToRgba(colTp, 0.58 * opacity);
+          ctx.lineWidth = 0.95;
+          ctx.setLineDash([2.5, 2.5]);
           ctx.beginPath();
           ctx.moveTo(x, yTp);
           ctx.lineTo(tickEndX, yTp);
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
-          ctx.fillStyle = colTp;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(`TP ${formatPrice(sig.tpPrice, mapper.symbol)}`, Math.min(plotRight - 52, tickEndX + 3), yTp);
+          const tpLabel = `TP ${formatPrice(sig.tpPrice, mapper.symbol)}`;
+          ctx.font = '600 8px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+          const tpW = ctx.measureText(tpLabel).width;
+          const tpX = Math.min(plotRight - tpW - 4, tickEndX + 3);
+          if (placer.reserveRect(tpX, yTp, tpW + 2, 10, plotH)) {
+            ctx.fillStyle = hexToRgba(colTp, 0.78 * opacity);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(tpLabel, tpX, yTp);
+          }
         }
       }
     }
@@ -673,9 +931,9 @@ function renderAlchemistEntriesOverlay(
     const bx = 8;
     const bh = 18;
     const by = Math.max(8, plotH - bh - 8);
-    ctx.fillStyle = 'rgba(19, 23, 34, 0.82)';
-    ctx.strokeStyle = 'rgba(120, 123, 134, 0.45)';
-    ctx.lineWidth = 0.8;
+    ctx.fillStyle = 'rgba(19, 23, 34, 0.76)';
+    ctx.strokeStyle = 'rgba(120, 123, 134, 0.35)';
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
     if (typeof ctx.roundRect === 'function') {
       ctx.roundRect(bx, by, tw + 12, bh, 3);
@@ -762,10 +1020,14 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     ctx.restore();
   }
 
-  // 2. Overlay Canvas Indicators (Alchemist ISC 1.0: MSNR Key Levels & Strict Entry Points)
+  // 2. Overlay Canvas Indicators (Volume Profile background -> MSNR Key Levels -> Alchemist Entries)
   if (!hideIndicators) {
     const activeCount = indicators.filter(
-      (i) => i.visible && (i.type === 'msnr_key_levels' || i.type === 'alchemist_entries')
+      (i) =>
+        i.visible &&
+        (i.type === 'volume_profile_nodes' ||
+          i.type === 'msnr_key_levels' ||
+          i.type === 'alchemist_entries')
     ).length;
     const paLayout: PAOverlayLayout = {
       placer: new OverlayLabelPlacer(),
@@ -776,10 +1038,17 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     };
 
     for (const ind of indicators) {
-      if (!ind.visible) continue;
-      if (ind.type === 'msnr_key_levels') {
+      if (ind.visible && ind.type === 'volume_profile_nodes') {
+        renderVolumeProfileOverlay(ctx, mapper, ind, paLayout);
+      }
+    }
+    for (const ind of indicators) {
+      if (ind.visible && ind.type === 'msnr_key_levels') {
         renderMsnrKeyLevelsOverlay(ctx, mapper, ind, timeframe, paLayout);
-      } else if (ind.type === 'alchemist_entries') {
+      }
+    }
+    for (const ind of indicators) {
+      if (ind.visible && ind.type === 'alchemist_entries') {
         renderAlchemistEntriesOverlay(ctx, mapper, ind, timeframe, smtContext, htfContext, paLayout);
       }
     }

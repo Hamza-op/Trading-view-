@@ -1,6 +1,7 @@
 import { Candle, SymbolId, Timeframe } from '../../data/types';
 import { calcATR, calcEMA } from '../calculations';
 import { calcMsnrKeyLevels, MsnrKeyLevel, MsnrKeyLevelKind } from './msnrKeyLevels';
+import { calcVolumeProfileAtBar, classifyPriceContext } from './volumeProfileNodes';
 
 export type AlchemistSession = 'ASIA' | 'LONDON' | 'NY_AM' | 'NY_PM';
 
@@ -186,6 +187,8 @@ export interface AlchemistEntriesOptions {
   minRiskAtr?: number;
   /** Maximum SL distance in ATR multiples to skip overextended setups. */
   maxRiskAtr?: number;
+  /** Optional causal Volume Profile filter: skips entries inside HVN / POC balance chop zones (default false). */
+  avoidHvnChop?: boolean;
   /** Fixed take-profit R multiple (0 = ERL leg high/low target). */
   targetRR?: number;
   showSessionTag?: boolean;
@@ -335,11 +338,24 @@ export function calcAlchemistEntries(
   );
   const minRiskAtr = Math.max(0, Math.min(5.0, Number(options.minRiskAtr ?? 0)));
   const maxRiskAtr = Math.max(1.0, Math.min(99.0, Number(options.maxRiskAtr ?? 99)));
+  const avoidHvnChop = Boolean(options.avoidHvnChop);
   const targetRR = Math.max(0, Math.min(20.0, Number(options.targetRR ?? 0)));
   const showSessionTag = options.showSessionTag !== false;
   const smtContext = options.smtContext ?? null;
   const htfContext = options.htfContext ?? null;
   const activeTimeframe = options.timeframe;
+
+  const vpCacheByBar = new Map<number, ReturnType<typeof calcVolumeProfileAtBar>>();
+  const isBlockedByHvnChop = (barIdx: number, entryPrice: number, atrVal: number): boolean => {
+    if (!avoidHvnChop) return false;
+    let vp = vpCacheByBar.get(barIdx);
+    if (vp === undefined) {
+      vp = calcVolumeProfileAtBar(candles, barIdx, { mode: 'rolling', lookbackBars: 120, bins: 64 });
+      vpCacheByBar.set(barIdx, vp);
+    }
+    if (!vp) return false;
+    return classifyPriceContext(entryPrice, vp, atrVal).context === 'HVN_CHOP';
+  };
 
   const isSessionAllowed = (session: AlchemistSession): boolean => {
     switch (session) {
@@ -953,6 +969,7 @@ export function calcAlchemistEntries(
         if (refineFromHtf && hasHtfContext && !htfRefinedFrom) continue;
 
         const entryPrice = c.close;
+        if (isBlockedByHvnChop(i, entryPrice, atrVal)) continue;
         const rawSl = Math.min(poi.invalidationPrice, tap.tapExtreme) - atrVal * slAtrBuffer;
         const slPrice = minRiskAtr > 0 ? Math.min(rawSl, entryPrice - atrVal * minRiskAtr) : rawSl;
         const risk = entryPrice - slPrice;
@@ -1045,6 +1062,7 @@ export function calcAlchemistEntries(
         if (refineFromHtf && hasHtfContext && !htfRefinedFrom) continue;
 
         const entryPrice = c.close;
+        if (isBlockedByHvnChop(i, entryPrice, atrVal)) continue;
         const rawSl = Math.max(poi.invalidationPrice, tap.tapExtreme) + atrVal * slAtrBuffer;
         const slPrice = minRiskAtr > 0 ? Math.max(rawSl, entryPrice + atrVal * minRiskAtr) : rawSl;
         const risk = slPrice - entryPrice;

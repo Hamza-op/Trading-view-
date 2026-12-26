@@ -118,6 +118,7 @@ export function runAutomatedStrategy(options: RunStrategyOptions): {
     requireQuarterlyTheory: (paramsObj.requireQuarterlyTheory ?? 0) >= 0.5,
     requireSmt: (paramsObj.requireSmt ?? 0) >= 0.5,
     refineFromHtf: (paramsObj.refineFromHtf ?? 0) >= 0.5,
+    avoidHvnChop: (paramsObj.avoidHvnChop ?? 0) >= 0.5,
     smtContext: smtContext ?? null,
     htfContext: htfContext ?? null,
   });
