@@ -22,6 +22,7 @@ import {
   isValidUsername,
   normalizeUsername,
 } from '../data/profileStorage';
+import { isSupabaseConfigured } from '../data/profileSyncManager';
 import {
   StudioModal,
   StudioModalBackdrop,
@@ -448,7 +449,9 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
               />
             </div>
             <span className="text-[11px] text-[#9598A1]">
-              Cloud DB sync coming soon
+              {isSupabaseConfigured()
+                ? 'Supabase cloud sync enabled'
+                : 'Browser + local server storage'}
             </span>
           </div>
         </div>

@@ -355,12 +355,27 @@ export function validateProfilePayload(
   };
 }
 
+function canonicalStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalStringify(item)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(obj[k])}`).join(',')}}`;
+}
+
 /**
- * Deterministic fingerprint of a profile ignoring `updatedAt` so we skip redundant GitHub commits.
+ * Deterministic fingerprint of a profile ignoring `updatedAt` and object key order
+ * (Postgres `jsonb` reorders keys), so we skip redundant remote writes.
  */
 export function computeProfileContentSignature(profile: UserProfileData): string {
   const { updatedAt: _drop, ...stable } = profile;
-  const str = JSON.stringify(stable);
+  const str = canonicalStringify(stable);
   let h1 = 0x811c9dc5;
   let h2 = 0xdeadbeef;
   for (let i = 0; i < str.length; i++) {
