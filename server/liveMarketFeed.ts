@@ -466,14 +466,18 @@ async function fetchDukascopyMidCandles(
             : limit > 210
               ? 2
               : 1
-          : 3;
+          : limit <= 20
+            ? 1
+            : 3;
 
-    // Fetch only the required 1H history for small requests (e.g. 1D limit=4 -> 320 bars instead of 5000)
+    // Fetch only the required 1H history for small requests (e.g. 1D limit=14 -> 560 bars instead of 5000)
     const firstChunkLimit =
       chunks === 1
         ? tf === '4H'
           ? Math.min(5000, Math.max(300, (limit + 8) * 5))
-          : Math.min(5000, Math.max(320, (limit + 6) * 28))
+          : tf === '1D'
+            ? Math.min(5000, Math.max(320, (limit + 6) * 28))
+            : Math.min(5000, Math.max(400, (limit + 2) * 140))
         : 5000;
 
     const hourly = await fetchDukascopyHourlyMidHistory(
@@ -493,7 +497,8 @@ async function fetchDukascopyMidCandles(
     let midBars = aggregateLiveBars(hourBars, tf, symbol);
 
     // If long-horizon 1W/1M history needs bars older than ~30 months of 1HOUR chunks, prepend pre-cutoff native bars
-    if ((tf === '1W' || tf === '1M') && midBars.length < limit && hourBars.length > 0) {
+    // (Skip for small incremental tail refreshes where limit <= 20 so cron refreshes stay sub-30s.)
+    if ((tf === '1W' || tf === '1M') && limit > 20 && midBars.length < limit && hourBars.length > 0) {
       const earliestCutoff = midBars[0].time;
       const { interval } = DUKASCOPY_INTERVAL_MAP[tf];
       const { bidBars: oldBid, askBars: oldAsk } = await fetchDukascopyDualSide(

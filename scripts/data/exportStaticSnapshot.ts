@@ -256,6 +256,60 @@ async function runWithConcurrency<T>(
   );
 }
 
+async function hydrateSnapshotFromLivePages(outDir: string, baseUrl: string): Promise<boolean> {
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const t0 = Date.now();
+  try {
+    const manifestRes = await fetch(`${cleanBase}/datasets.json`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!manifestRes.ok) return false;
+    const manifestText = await manifestRes.text();
+    const manifest = JSON.parse(manifestText) as SnapshotManifest;
+    if (!manifest || !Array.isArray(manifest.datasets) || manifest.datasets.length < ALL_SYMBOLS.length) {
+      return false;
+    }
+
+    const tasks: Array<{ slug: string; tf: Timeframe }> = [];
+    for (const sym of ALL_SYMBOLS) {
+      const slug = STATIC_SYMBOL_SLUG[sym];
+      fs.mkdirSync(path.join(outDir, slug), { recursive: true });
+      for (const { tf } of EXPORT_TIMEFRAMES) {
+        tasks.push({ slug, tf });
+      }
+    }
+
+    let okCount = 0;
+    await runWithConcurrency(tasks, 24, async ({ slug, tf }) => {
+      try {
+        const res = await fetch(`${cleanBase}/${slug}/${tf}.json`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) return;
+        const body = await res.text();
+        if (body.length >= 2 && body.startsWith('[')) {
+          fs.writeFileSync(path.join(outDir, slug, `${tf}.json`), body, 'utf8');
+          okCount++;
+        }
+      } catch {
+        // Skip failed file; incremental/full will backfill it if needed
+      }
+    });
+
+    if (okCount >= Math.floor(tasks.length * 0.9)) {
+      fs.writeFileSync(path.join(outDir, 'datasets.json'), manifestText, 'utf8');
+      const sec = ((Date.now() - t0) / 1000).toFixed(2);
+      console.log(
+        `[export-static] Hydrated ${okCount}/${tasks.length} snapshot files from live Pages CDN in ${sec}s`
+      );
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function exportAll(): Promise<void> {
   const startedAt = Date.now();
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -268,7 +322,17 @@ async function exportAll(): Promise<void> {
 
   const requestedMode = parseCliMode();
   const maxAgeMin = Math.max(5, Number(process.env.SNAPSHOT_MAX_AGE_MINUTES) || 60);
-  const cacheProbe = isSnapshotFreshAndComplete(OUT_DIR, maxAgeMin);
+  let cacheProbe = isSnapshotFreshAndComplete(OUT_DIR, maxAgeMin);
+
+  // If GitHub Actions cache was empty (e.g. first run or cache eviction), mirror the already-live
+  // GitHub Pages CDN snapshot in ~1.5s instead of blocking the deploy for 5 minutes!
+  const fallbackBaseUrl = process.env.STATIC_FALLBACK_BASE_URL?.trim();
+  if (!cacheProbe.hasAllFiles && requestedMode !== 'full' && fallbackBaseUrl) {
+    const hydrated = await hydrateSnapshotFromLivePages(OUT_DIR, fallbackBaseUrl);
+    if (hydrated) {
+      cacheProbe = isSnapshotFreshAndComplete(OUT_DIR, maxAgeMin);
+    }
+  }
 
   let effectiveMode: Exclude<ExportMode, 'auto'>;
   if (requestedMode === 'auto') {
