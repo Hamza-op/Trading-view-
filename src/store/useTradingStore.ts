@@ -16,7 +16,6 @@ import {
   DrawingStyle,
   DrawingTemplate,
   DrawingToolId,
-  GitHubSyncConfig,
   IndicatorInstance,
   IndicatorType,
   InstrumentFriction,
@@ -101,11 +100,6 @@ import {
   updateUrlUsername,
   validateProfilePayload,
 } from '../data/profileStorage';
-import {
-  consumeTeamInviteFromUrl,
-  loadGitHubSyncConfig,
-  saveGitHubSyncConfig,
-} from '../data/githubSync';
 import {
   awaitPendingProfileSync,
   listAllAvailableProfiles,
@@ -743,7 +737,6 @@ export interface TradingState {
   profileSyncError: string | null;
   profileLastSavedAt: number | null;
   knownProfiles: UserProfileSummary[];
-  githubSyncConfig: GitHubSyncConfig;
 
   // Automated Strategy Tester
   strategies: StrategyDefinition[];
@@ -948,7 +941,6 @@ export interface TradingState {
     options?: { displayName?: string; seedFromCurrent?: boolean; silent?: boolean }
   ) => Promise<boolean>;
   refreshKnownProfiles: () => Promise<void>;
-  setGitHubSyncConfig: (patch: Partial<GitHubSyncConfig>) => void;
   syncActiveProfileNow: (options?: { silent?: boolean; force?: boolean }) => Promise<void>;
   copySettingsFromProfile: (
     sourceUsername: string,
@@ -1385,7 +1377,6 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
 }
 
 // Synchronous browser boot hydration so user's saved profile renders on frame 1 with zero reset flash
-const INITIAL_CONSUMED_TEAM_INVITE = consumeTeamInviteFromUrl();
 const INITIAL_URL_USERNAME = getUsernameFromUrl();
 const INITIAL_ACTIVE_USERNAME = INITIAL_URL_USERNAME ?? getActiveUsername();
 const INITIAL_BOOT_PROFILE = INITIAL_ACTIVE_USERNAME
@@ -1393,7 +1384,6 @@ const INITIAL_BOOT_PROFILE = INITIAL_ACTIVE_USERNAME
   : null;
 const INITIAL_LOCAL_WORKSPACE = loadLocalWorkspaceSnapshot();
 const INITIAL_LOCAL_BACKUP = loadLocalCoreBackup();
-const INITIAL_GH_CONFIG = INITIAL_CONSUMED_TEAM_INVITE ?? loadGitHubSyncConfig();
 const INITIAL_KNOWN_PROFILES = listLocalProfileSummaries();
 const INITIAL_FAVBAR_POS = INITIAL_BOOT_PROFILE?.favoritesBarPos ?? loadLegacyFavBarPos();
 
@@ -1582,7 +1572,6 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   profileSyncError: null,
   profileLastSavedAt: INITIAL_BOOT_PROFILE?.updatedAt ?? null,
   knownProfiles: INITIAL_KNOWN_PROFILES,
-  githubSyncConfig: INITIAL_GH_CONFIG,
 
   strategies: mergeStrategiesWithBuiltIns(INITIAL_BOOT_PROFILE?.strategies),
   activeStrategyResult: null,
@@ -1793,14 +1782,12 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       // Await parallel server datasets fetch started at the top of hydration
       await datasetsTask;
 
-      // Sync username profile (from ?user=... link or last remembered username) & discover team profiles
+      // Sync username profile (from ?user=... link or last remembered username)
       const urlUser = getUsernameFromUrl();
       const targetUser = urlUser ?? get().activeProfileUsername ?? getActiveUsername();
-      const inviteConnected = Boolean(INITIAL_CONSUMED_TEAM_INVITE);
       void get().refreshKnownProfiles();
       if (targetUser) {
-        const ghCfg = get().githubSyncConfig;
-        const loaded = await loadFreshestProfile(targetUser, ghCfg);
+        const loaded = await loadFreshestProfile(targetUser);
         if (loaded.profile) {
           const curSaved = get().profileLastSavedAt ?? 0;
           const isDifferentUser = get().activeProfileUsername !== loaded.profile.username;
@@ -1809,36 +1796,19 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             try {
               set({
                 ...profileToStorePatch(loaded.profile),
-                profileSyncStatus:
-                  loaded.source === 'github'
-                    ? 'synced_github'
-                    : loaded.source === 'server'
-                    ? 'synced_server'
-                    : 'local',
+                profileSyncStatus: loaded.source === 'server' ? 'synced_server' : 'local',
               });
             } finally {
               suppressProfileAutoSync = false;
             }
           }
           setActiveUsername(loaded.profile.username);
-          if (inviteConnected) {
-            get().showToast(
-              `Team sync connected — loaded @${loaded.profile.username}`,
-              'success'
-            );
-          } else if (urlUser) {
+          if (urlUser) {
             get().showToast(`Loaded profile @${loaded.profile.username}`, 'success');
           }
         } else if (urlUser) {
-          // Direct ?user=name link for a brand new teammate -> create profile cleanly
           await get().switchProfile(urlUser, { seedFromCurrent: false, silent: false });
-        } else if (inviteConnected) {
-          set({ activeModal: 'profile' });
-          get().showToast('Team sync connected! Pick or enter your username.', 'success');
         }
-      } else if (inviteConnected) {
-        set({ activeModal: 'profile' });
-        get().showToast('Team sync connected! Pick or enter your username.', 'success');
       }
     } catch {
       await datasetsTask.catch(() => {});
@@ -4460,19 +4430,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     }),
 
   refreshKnownProfiles: async () => {
-    const cfg = get().githubSyncConfig;
-    const { profiles } = await listAllAvailableProfiles(cfg);
+    const { profiles } = await listAllAvailableProfiles();
     set({ knownProfiles: profiles });
-  },
-
-  setGitHubSyncConfig: (patch) => {
-    const next: GitHubSyncConfig = {
-      ...get().githubSyncConfig,
-      ...patch,
-    };
-    saveGitHubSyncConfig(next);
-    set({ githubSyncConfig: next, profileSyncError: null });
-    void get().refreshKnownProfiles();
   },
 
   switchProfile: async (rawUsername, options) => {
@@ -4491,15 +4450,14 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     if (prevState.activeProfileUsername && prevState.activeProfileUsername !== norm) {
       const prevSnap = buildUserProfileSnapshot(prevState, prevState.activeProfileUsername);
       saveProfileLocally(prevSnap);
-      void syncProfileRemotely(prevSnap, { ghConfig: prevState.githubSyncConfig });
+      void syncProfileRemotely(prevSnap);
     }
 
     set({ profileSyncStatus: 'saving', profileSyncError: null });
-    const ghCfg = get().githubSyncConfig;
-    await awaitPendingProfileSync(norm, ghCfg);
+    await awaitPendingProfileSync(norm);
     if (mySwitchOp !== switchProfileOpSeq) return false;
 
-    const loaded = await loadFreshestProfile(norm, ghCfg);
+    const loaded = await loadFreshestProfile(norm);
     if (mySwitchOp !== switchProfileOpSeq) return false;
 
     if (loaded.profile) {
@@ -4507,13 +4465,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       try {
         set({
           ...profileToStorePatch(loaded.profile),
-          profileSyncStatus:
-            loaded.source === 'github'
-              ? 'synced_github'
-              : loaded.source === 'server'
-              ? 'synced_server'
-              : 'local',
-          profileSyncError: loaded.githubError ?? null,
+          profileSyncStatus: loaded.source === 'server' ? 'synced_server' : 'local',
+          profileSyncError: null,
         });
       } finally {
         suppressProfileAutoSync = false;
@@ -4523,12 +4476,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       saveAlertsToStorage(loaded.profile.alerts);
       void get().refreshKnownProfiles();
       if (!options?.silent) {
-        const srcLabel =
-          loaded.source === 'github'
-            ? ' from GitHub'
-            : loaded.source === 'server'
-            ? ' from server'
-            : '';
+        const srcLabel = loaded.source === 'server' ? ' from server' : '';
         get().showToast(`Switched to @${norm}${srcLabel}`, 'success');
       }
       return true;
@@ -4628,7 +4576,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const savedLocally = saveProfileLocally(newProfile);
     saveAlertsToStorage(newProfile.alerts);
 
-    const syncRes = await syncProfileRemotely(newProfile, { ghConfig: ghCfg, force: true });
+    const syncRes = await syncProfileRemotely(newProfile, { force: true });
     if (mySwitchOp !== switchProfileOpSeq) return false;
     set({
       profileSyncStatus: syncRes.status,
@@ -4640,10 +4588,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     void get().refreshKnownProfiles();
 
     if (!options?.silent) {
-      if (syncRes.status === 'synced_github') {
-        get().showToast(`Created @${norm} & synced to GitHub`, 'success');
+      if (syncRes.status === 'synced_server') {
+        get().showToast(`Created @${norm} & synced to server`, 'success');
       } else if (syncRes.status === 'error') {
-        get().showToast(`Created @${norm} locally (GitHub sync: ${syncRes.message})`, 'warning');
+        get().showToast(`Created @${norm} locally (${syncRes.message})`, 'warning');
       } else if (!savedLocally) {
         get().showToast(`Created @${norm}, but browser storage is full — export JSON`, 'warning');
       } else {
@@ -4671,7 +4619,6 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set({ profileSyncStatus: 'saving', profileSyncError: null });
 
     const syncRes = await syncProfileRemotely(profile, {
-      ghConfig: state.githubSyncConfig,
       force: options?.force ?? true,
     });
 
@@ -4687,9 +4634,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     void get().refreshKnownProfiles();
 
     if (!options?.silent) {
-      if (syncRes.status === 'synced_github') {
-        get().showToast(`@${uname} saved to GitHub`, 'success');
-      } else if (syncRes.status === 'synced_server') {
+      if (syncRes.status === 'synced_server') {
         get().showToast(`@${uname} saved to server`, 'success');
       } else if (syncRes.status === 'error') {
         get().showToast(`Saved locally — sync error: ${syncRes.message}`, 'error');
@@ -4705,8 +4650,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const normSource = normalizeUsername(sourceUsername);
     if (!isValidUsername(normSource)) return false;
 
-    const ghCfg = get().githubSyncConfig;
-    const loaded = await loadFreshestProfile(normSource, ghCfg);
+    const loaded = await loadFreshestProfile(normSource);
     if (!loaded.profile) {
       get().showToast(`Profile @${normSource} not found`, 'error');
       return false;
@@ -5441,13 +5385,8 @@ if (typeof window !== 'undefined') {
           const latest = useTradingStore.getState();
           const uname = latest.activeProfileUsername;
           if (!uname || latest.replayPlaying) return;
-          const cfg = latest.githubSyncConfig;
-          const hasGhWrite = Boolean(cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && cfg.autoSync);
-          if (hasGhWrite) {
-            useTradingStore.setState({ profileSyncStatus: 'saving', profileSyncError: null });
-          }
           const profile = buildUserProfileSnapshot(latest, uname);
-          void syncProfileRemotely(profile, { ghConfig: cfg, force: false }).then((res) => {
+          void syncProfileRemotely(profile, { force: false }).then((res) => {
             if (useTradingStore.getState().activeProfileUsername !== uname) return;
             useTradingStore.setState({
               profileSyncStatus: res.status,
@@ -5473,7 +5412,6 @@ if (typeof window !== 'undefined') {
         if (state.activeProfileUsername && !suppressProfileAutoSync) {
           const profile = buildUserProfileSnapshot(state, state.activeProfileUsername);
           void syncProfileRemotely(profile, {
-            ghConfig: state.githubSyncConfig,
             force: false,
             keepalive: true,
           });

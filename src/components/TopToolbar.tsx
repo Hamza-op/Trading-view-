@@ -311,19 +311,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           title={
             activeProfileUsername
               ? `@${activeProfileUsername} — ${
-                  profileSyncStatus === 'synced_github'
-                    ? 'Synced to GitHub'
-                    : profileSyncStatus === 'synced_server'
+                  profileSyncStatus === 'synced_server'
                     ? 'Synced to server'
                     : profileSyncStatus === 'saving'
                     ? 'Saving changes...'
                     : profileSyncStatus === 'error'
-                    ? `Sync error: ${profileSyncError || 'click to fix'}`
-                    : 'Saved locally — click to connect GitHub sync or switch user'
+                    ? `Sync error: ${profileSyncError || 'click to view'}`
+                    : 'Saved in this browser'
                 }`
               : 'Pick your username to load & auto-save all settings'
           }
-          aria-label="Team Profile Switcher"
+          aria-label="Profile Switcher"
           className="tv-btn hidden min-[440px]:inline-flex shrink-0 !px-1.5 sm:!px-2 gap-1.5"
         >
           <span
@@ -340,7 +338,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
             {activeProfileUsername && (
               <span
                 className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[#0F0F0F] ${
-                  profileSyncStatus === 'synced_github' || profileSyncStatus === 'synced_server'
+                  profileSyncStatus === 'synced_server'
                     ? 'bg-[#089981]'
                     : profileSyncStatus === 'saving'
                     ? 'bg-[#2962FF] animate-pulse'
@@ -357,7 +355,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           {activeProfileUsername && profileSyncStatus === 'saving' && (
             <Loader2 className="hidden md:inline w-3 h-3 text-[#7CA8FF] animate-spin shrink-0" />
           )}
-          {activeProfileUsername && profileSyncStatus === 'synced_github' && (
+          {activeProfileUsername && profileSyncStatus === 'synced_server' && (
             <Cloud className="hidden md:inline w-3.5 h-3.5 text-[#089981] shrink-0" />
           )}
           {activeProfileUsername && profileSyncStatus === 'error' && (

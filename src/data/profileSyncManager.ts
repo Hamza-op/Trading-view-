@@ -1,5 +1,4 @@
 import type {
-  GitHubSyncConfig,
   UserProfileData,
   UserProfileSummary,
 } from './types';
@@ -16,22 +15,8 @@ import {
   saveLocalProfile,
   validateProfilePayload,
 } from './profileStorage';
-import {
-  fetchGitHubProfile,
-  listGitHubProfiles,
-  loadGitHubSyncConfig,
-  saveGitHubProfile,
-} from './githubSync';
 
-const githubShaCache = new Map<string, string>();
 const lastSyncedSignatureCache = new Map<string, string>();
-
-function makeProfileCacheKey(cfg: GitHubSyncConfig, username: string): string {
-  const owner = (cfg.owner || '').trim().toLowerCase();
-  const repo = (cfg.repo || '').trim().toLowerCase();
-  const branch = (cfg.branch || 'profiles-data').trim().toLowerCase();
-  return `${owner}/${repo}@${branch}:${username}`;
-}
 
 let serverApiAvailable: boolean | null = null;
 let serverApiCheckedAt = 0;
@@ -58,14 +43,10 @@ async function checkServerProfilesApi(): Promise<boolean> {
   }
 }
 
-export async function listAllAvailableProfiles(
-  ghConfig?: GitHubSyncConfig
-): Promise<{
+export async function listAllAvailableProfiles(): Promise<{
   profiles: UserProfileSummary[];
   serverAvailable: boolean;
-  githubError?: string;
 }> {
-  const cfg = ghConfig ?? loadGitHubSyncConfig();
   const byName = new Map<string, UserProfileSummary>();
 
   // 1. Local localStorage + IndexedDB profiles
@@ -118,51 +99,27 @@ export async function listAllAvailableProfiles(
     }
   }
 
-  // 3. GitHub repo `profiles-data` branch (public read works with zero token!)
-  let githubError: string | undefined;
-  if (cfg.owner.trim() && cfg.repo.trim()) {
-    const ghList = await listGitHubProfiles(cfg);
-    if (ghList.error) {
-      githubError = ghList.error;
-    }
-    for (const entry of ghList.entries) {
-      if (entry.sha) githubShaCache.set(makeProfileCacheKey(cfg, entry.username), entry.sha);
-      const prev = byName.get(entry.username);
-      byName.set(entry.username, {
-        username: entry.username,
-        displayName: prev?.displayName || entry.username,
-        avatarColor: prev?.avatarColor || getAvatarColor(entry.username),
-        updatedAt: prev?.updatedAt ?? 0,
-        source: prev ? 'both' : 'github',
-      });
-    }
-  }
-
   const profiles = Array.from(byName.values()).sort((a, b) => {
     if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
     return a.username.localeCompare(b.username);
   });
 
-  return { profiles, serverAvailable: serverOk, githubError };
+  return { profiles, serverAvailable: serverOk };
 }
 
 /**
- * Loads the freshest copy of `username` across LocalStorage, IndexedDB, local Express server, and GitHub.
+ * Loads the freshest copy of `username` across LocalStorage, IndexedDB, and the local Express server.
  */
 export async function loadFreshestProfile(
-  username: string,
-  ghConfig?: GitHubSyncConfig
+  username: string
 ): Promise<{
   profile: UserProfileData | null;
-  source: 'local' | 'server' | 'github' | null;
-  githubError?: string;
+  source: 'local' | 'server' | null;
 }> {
   const norm = normalizeUsername(username);
   if (!isValidUsername(norm)) {
     return { profile: null, source: null };
   }
-  const cfg = ghConfig ?? loadGitHubSyncConfig();
-  const cacheKey = makeProfileCacheKey(cfg, norm);
 
   const localLs = loadLocalProfile(norm);
   let localIdb: UserProfileData | null = null;
@@ -179,7 +136,7 @@ export async function loadFreshestProfile(
         ? localIdb
         : localLs
       : localLs ?? localIdb;
-  let bestSource: 'local' | 'server' | 'github' | null = best ? 'local' : null;
+  let bestSource: 'local' | 'server' | null = best ? 'local' : null;
 
   // Check local Express server
   if (await checkServerProfilesApi()) {
@@ -192,36 +149,15 @@ export async function loadFreshestProfile(
           best = serverProfile;
           bestSource = 'server';
         }
+        if (serverProfile) {
+          const sSig = computeProfileContentSignature(serverProfile);
+          if (best === serverProfile || (best && computeProfileContentSignature(best) === sSig)) {
+            lastSyncedSignatureCache.set(norm, sSig);
+          }
+        }
       }
     } catch {
       // Ignore server errors
-    }
-  }
-
-  // Check GitHub `profiles-data` branch
-  let githubError: string | undefined;
-  if (cfg.owner.trim() && cfg.repo.trim()) {
-    try {
-      const ghRes = await fetchGitHubProfile(cfg, norm);
-      if (ghRes) {
-        if (ghRes.sha) githubShaCache.set(cacheKey, ghRes.sha);
-        if (!best || ghRes.profile.updatedAt > best.updatedAt) {
-          best = ghRes.profile;
-          bestSource = 'github';
-        }
-    // Record remote content signature if content matches or remote won
-    if (best === ghRes.profile) {
-      lastSyncedSignatureCache.set(cacheKey, computeProfileContentSignature(ghRes.profile));
-    } else if (best) {
-      const ghSig = computeProfileContentSignature(ghRes.profile);
-      const localSig = computeProfileContentSignature(best);
-      if (ghSig === localSig) {
-        lastSyncedSignatureCache.set(cacheKey, ghSig);
-      }
-    }
-      }
-    } catch (err) {
-      githubError = err instanceof Error ? err.message : 'GitHub fetch failed';
     }
   }
 
@@ -230,7 +166,7 @@ export async function loadFreshestProfile(
     void persistence.saveProfile(norm, best);
   }
 
-  return { profile: best, source: bestSource, githubError };
+  return { profile: best, source: bestSource };
 }
 
 /**
@@ -259,47 +195,41 @@ function runSerialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 /**
  * Awaits any in-flight remote sync for a username so switching profiles back-and-forth
- * never reads stale remote state while an older PUT is still completing.
+ * never reads stale state while an older PUT is still completing.
  */
-export async function awaitPendingProfileSync(
-  username: string,
-  ghConfig?: GitHubSyncConfig
-): Promise<void> {
+export async function awaitPendingProfileSync(username: string): Promise<void> {
   const norm = normalizeUsername(username);
   if (!isValidUsername(norm)) return;
-  const cfg = ghConfig ?? loadGitHubSyncConfig();
-  const pending = syncQueues.get(makeProfileCacheKey(cfg, norm));
+  const pending = syncQueues.get(norm);
   if (pending) {
     await pending.catch(() => {});
   }
 }
 
 /**
- * Syncs a profile to the active remote target (GitHub repo if token configured, and/or local Express server).
- * Serialized per profile so concurrent auto-saves never cause GitHub 409 SHA races.
- * Skips redundant remote writes when content hasn't actually changed (unless `force` is true).
+ * Syncs a profile to the local Express server when available (serialized per username).
+ * Skips redundant writes when content hasn't changed (unless `force` is true).
  */
 export function syncProfileRemotely(
   profile: UserProfileData,
-  options?: { ghConfig?: GitHubSyncConfig; force?: boolean; keepalive?: boolean }
+  options?: { force?: boolean; keepalive?: boolean }
 ): Promise<{
-  status: 'local' | 'synced_github' | 'synced_server' | 'error';
+  status: 'local' | 'synced_server' | 'error';
   message?: string;
 }> {
   const norm = normalizeUsername(profile.username);
   if (!isValidUsername(norm)) {
     return Promise.resolve({ status: 'local' });
   }
-  const cfg = options?.ghConfig ?? loadGitHubSyncConfig();
-  const cacheKey = makeProfileCacheKey(cfg, norm);
 
-  return runSerialized(cacheKey, async () => {
+  return runSerialized(norm, async () => {
     const sig = computeProfileContentSignature(profile);
-    const unchanged = !options?.force && lastSyncedSignatureCache.get(cacheKey) === sig;
+    const unchanged = !options?.force && lastSyncedSignatureCache.get(norm) === sig;
 
-    let syncedServer = false;
-    let serverError: string | undefined;
     if (await checkServerProfilesApi()) {
+      if (unchanged) {
+        return { status: 'synced_server' as const };
+      }
       try {
         const query = options?.force ? '?force=1' : '';
         const res = await fetch(`/api/profiles/${encodeURIComponent(norm)}${query}`, {
@@ -309,43 +239,18 @@ export function syncProfileRemotely(
           keepalive: Boolean(options?.keepalive),
         });
         if (res.ok) {
-          syncedServer = true;
-        } else if (res.status === 409) {
-          serverError = 'Newer profile exists on server — refresh to avoid overwriting';
+          lastSyncedSignatureCache.set(norm, sig);
+          return { status: 'synced_server' as const };
+        }
+        if (res.status === 409) {
+          return {
+            status: 'error' as const,
+            message: 'Newer profile exists on server — refresh to avoid overwriting',
+          };
         }
       } catch {
-        // Server offline; continue to GitHub/local
+        // Server offline; stay saved locally
       }
-    }
-
-    const canPushGitHub = Boolean(
-      cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && (cfg.autoSync || options?.force)
-    );
-
-    if (canPushGitHub) {
-      if (unchanged) {
-        return { status: 'synced_github' as const };
-      }
-      try {
-        const { sha } = await saveGitHubProfile(cfg, profile, githubShaCache.get(cacheKey));
-        if (sha) githubShaCache.set(cacheKey, sha);
-        lastSyncedSignatureCache.set(cacheKey, sig);
-        return { status: 'synced_github' as const };
-      } catch (err) {
-        return {
-          status: 'error' as const,
-          message: err instanceof Error ? err.message : 'GitHub sync failed',
-        };
-      }
-    }
-
-    if (syncedServer) {
-      lastSyncedSignatureCache.set(cacheKey, sig);
-      return { status: 'synced_server' as const };
-    }
-
-    if (serverError) {
-      return { status: 'error' as const, message: serverError };
     }
 
     return { status: 'local' as const };
@@ -356,7 +261,6 @@ export async function removeProfileLocally(username: string): Promise<void> {
   const norm = normalizeUsername(username);
   deleteLocalProfile(norm);
   await persistence.deleteProfile(norm);
-  // Also delete from local Express server when available so it doesn't resurrect on refresh
   if (await checkServerProfilesApi()) {
     try {
       await fetch(`/api/profiles/${encodeURIComponent(norm)}`, { method: 'DELETE' });
@@ -364,11 +268,5 @@ export async function removeProfileLocally(username: string): Promise<void> {
       // Ignore offline server delete errors
     }
   }
-  const suffix = `:${norm}`;
-  for (const k of Array.from(githubShaCache.keys())) {
-    if (k.endsWith(suffix)) githubShaCache.delete(k);
-  }
-  for (const k of Array.from(lastSyncedSignatureCache.keys())) {
-    if (k.endsWith(suffix)) lastSyncedSignatureCache.delete(k);
-  }
+  lastSyncedSignatureCache.delete(norm);
 }

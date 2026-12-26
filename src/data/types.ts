@@ -662,24 +662,15 @@ export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 export type ProfileSyncStatus =
   | 'local'
   | 'saving'
-  | 'synced_github'
   | 'synced_server'
   | 'error';
-
-export interface GitHubSyncConfig {
-  owner: string;
-  repo: string;
-  branch: string;
-  token: string;
-  autoSync: boolean;
-}
 
 export interface UserProfileSummary {
   username: string;
   displayName: string;
   avatarColor: string;
   updatedAt: number;
-  source: 'local' | 'github' | 'server' | 'both';
+  source: 'local' | 'server' | 'both';
 }
 
 export interface UserProfileData {
