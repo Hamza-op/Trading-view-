@@ -269,13 +269,62 @@ function unpackCandlesFromWasm(ptr: number, count: number): Candle[] {
   return out;
 }
 
+const RUST_ENGINE_VERSION = 200;
+
 function getWasmUrl(): string {
   const base =
     typeof import.meta !== 'undefined' && import.meta.env && typeof import.meta.env.BASE_URL === 'string'
       ? import.meta.env.BASE_URL
       : '/';
   const normalized = base.endsWith('/') ? base : `${base}/`;
-  return `${normalized}wasm/quant_engine.wasm`;
+  return `${normalized}wasm/quant_engine.wasm?v=${RUST_ENGINE_VERSION}`;
+}
+
+function hasRequiredExports(exp: QuantWasmExports | null | undefined): exp is QuantWasmExports {
+  return Boolean(
+    exp &&
+      exp.memory &&
+      typeof exp.engine_version === 'function' &&
+      typeof exp.alloc_f64 === 'function' &&
+      typeof exp.free_f64 === 'function' &&
+      typeof exp.get_last_out_ptr === 'function' &&
+      typeof exp.get_last_out_len === 'function' &&
+      typeof exp.sanitize_sort_dedupe === 'function' &&
+      typeof exp.merge_sorted_candles === 'function' &&
+      typeof exp.aggregate_candles_utc === 'function' &&
+      typeof exp.heikin_ashi === 'function' &&
+      typeof exp.calc_sma === 'function' &&
+      typeof exp.calc_ema === 'function' &&
+      typeof exp.calc_atr === 'function' &&
+      typeof exp.calc_rsi === 'function' &&
+      typeof exp.combine_bid_ask_mid === 'function' &&
+      typeof exp.calc_volume_profile_kde === 'function' &&
+      typeof exp.calc_msnr_key_levels === 'function' &&
+      typeof exp.calc_inducement_structure === 'function' &&
+      typeof exp.calc_alchemist_entries === 'function'
+  );
+}
+
+async function fetchAndInstantiateWasm(
+  url: string,
+  cacheMode: RequestCache
+): Promise<WebAssembly.Instance | null> {
+  const res = await fetch(url, { cache: cacheMode });
+  if (!res.ok) return null;
+  if (typeof WebAssembly.instantiateStreaming === 'function') {
+    const ct = res.headers.get('content-type') ?? '';
+    if (ct.includes('application/wasm')) {
+      try {
+        const { instance } = await WebAssembly.instantiateStreaming(res.clone(), {});
+        return instance;
+      } catch {
+        // Fall through to arrayBuffer instantiation
+      }
+    }
+  }
+  const buf = await res.arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(buf, {});
+  return instance;
 }
 
 export function isRustEngineReady(): boolean {
@@ -287,10 +336,13 @@ export async function initRustDataEngineFromBytes(bytes: BufferSource): Promise<
   try {
     const { instance } = await WebAssembly.instantiate(bytes, {});
     const exp = instance.exports as unknown as QuantWasmExports;
-    if (!exp || !exp.memory || typeof exp.engine_version !== 'function') {
+    if (!hasRequiredExports(exp)) {
       return false;
     }
     const ver = exp.engine_version();
+    if (ver < RUST_ENGINE_VERSION) {
+      return false;
+    }
     wasmExports = exp;
     resetAllScratches();
     telemetry = {
@@ -318,37 +370,22 @@ export function initRustDataEngine(): Promise<boolean> {
   initPromise = (async () => {
     try {
       const url = getWasmUrl();
-      let instance: WebAssembly.Instance;
-      if (typeof WebAssembly.instantiateStreaming === 'function') {
-        try {
-          const res = await fetch(url, { cache: 'force-cache' });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const ct = res.headers.get('content-type') ?? '';
-          if (ct.includes('application/wasm')) {
-            ({ instance } = await WebAssembly.instantiateStreaming(res, {}));
-          } else {
-            const buf = await res.arrayBuffer();
-            ({ instance } = await WebAssembly.instantiate(buf, {}));
-          }
-        } catch {
-          const res = await fetch(url);
-          if (!res.ok) return false;
-          const buf = await res.arrayBuffer();
-          ({ instance } = await WebAssembly.instantiate(buf, {}));
-        }
-      } else {
-        const res = await fetch(url);
-        if (!res.ok) return false;
-        const buf = await res.arrayBuffer();
-        ({ instance } = await WebAssembly.instantiate(buf, {}));
+      let instance = await fetchAndInstantiateWasm(url, 'no-cache');
+      let exp = instance?.exports as unknown as QuantWasmExports | undefined;
+      let ver = exp && hasRequiredExports(exp) ? exp.engine_version() : 0;
+
+      // If a proxy/browser cache returned a stale WASM binary, force-reload bypassing cache once
+      if (!exp || !hasRequiredExports(exp) || ver < RUST_ENGINE_VERSION) {
+        instance = await fetchAndInstantiateWasm(url, 'reload');
+        exp = instance?.exports as unknown as QuantWasmExports | undefined;
+        ver = exp && hasRequiredExports(exp) ? exp.engine_version() : 0;
       }
 
-      const exp = instance.exports as unknown as QuantWasmExports;
-      if (!exp || !exp.memory || typeof exp.engine_version !== 'function') {
+      if (!exp || !hasRequiredExports(exp) || ver < RUST_ENGINE_VERSION) {
         return false;
       }
-      const ver = exp.engine_version();
       wasmExports = exp;
+      resetAllScratches();
       telemetry = {
         ...telemetry,
         ready: true,
