@@ -39,6 +39,7 @@ import {
 } from '../chart/chartThemes';
 import { hexToRgba } from '../drawings/math';
 import { DEFAULT_CHART_SETTINGS, useTradingStore } from '../store/useTradingStore';
+import { StudioButton, StudioModal, StudioModalHeader } from './ui/StudioModal';
 
 type SettingsTabId = 'themes' | 'symbol' | 'status_line' | 'scales' | 'canvas' | 'trading';
 
@@ -306,7 +307,7 @@ const TvSelect: React.FC<{
           ref={popRef}
           role="listbox"
           style={{ top: popPos.top, left: popPos.left, width: popPos.width }}
-          className="fixed z-[95] max-h-[260px] overflow-y-auto rounded-[6px] bg-[#1E1E1E] border border-[#363A45] shadow-[0_10px_32px_rgba(0,0,0,0.72)] py-1"
+          className="fixed z-[95] max-h-[260px] overflow-y-auto rounded-[6px] bg-[#191C23] border border-white/[0.1] shadow-[0_10px_32px_rgba(0,0,0,0.72)] py-1"
         >
           {options.map((opt) => {
             const active = opt.value === String(value);
@@ -443,7 +444,7 @@ const TvColorSwatch: React.FC<TvColorSwatchProps> = ({
         <div
           ref={popRef}
           style={{ top: popPos.top, left: popPos.left }}
-          className="fixed z-[90] w-[240px] rounded-[6px] bg-[#1E1E1E] border border-[#363A45] shadow-[0_10px_32px_rgba(0,0,0,0.72)] p-3 space-y-2.5"
+          className="fixed z-[90] w-[240px] rounded-[6px] bg-[#191C23] border border-white/[0.1] shadow-[0_10px_32px_rgba(0,0,0,0.72)] p-3 space-y-2.5"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="grid grid-cols-8 gap-1">
@@ -574,7 +575,7 @@ const TvLineStyleSelect: React.FC<{
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full mt-1 z-[85] w-[124px] rounded-[6px] bg-[#1E1E1E] border border-[#363A45] shadow-2xl py-1">
+        <div className="absolute left-0 top-full mt-1 z-[85] w-[124px] rounded-[6px] bg-[#191C23] border border-white/[0.1] shadow-2xl py-1">
           {styles.map((item) => (
             <button
               key={item.id}
@@ -793,28 +794,18 @@ export const ChartSettingsModal: React.FC<{
   const lightCount = CHART_THEMES.filter((t) => t.mode === 'light').length;
 
   return (
-    <div
-      role="dialog"
-      aria-label="Chart settings"
-      className="w-full max-w-[660px] sm:h-[580px] max-h-[90dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-[6px] shadow-[0_14px_44px_rgba(0,0,0,0.7)] overflow-hidden text-[13px] text-[#DBDBDB]"
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between px-5 h-[52px] border-b border-[#2E2E2E] shrink-0">
-        <h2 className="text-[18px] font-semibold tracking-[-0.01em] text-[#F2F2F2]">
-          Chart settings
-        </h2>
-        <button
-          type="button"
-          onClick={handleCancel}
-          aria-label="Close Settings"
-          className="w-8 h-8 rounded-[4px] flex items-center justify-center text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E] transition-colors"
-        >
-          <X className="w-[18px] h-[18px]" strokeWidth={1.75} />
-        </button>
-      </div>
+    <StudioModal size="xl" ariaLabel="Chart settings" className="sm:h-[580px]">
+      <StudioModalHeader
+        icon={<SlidersHorizontal className="w-4 h-4" strokeWidth={1.85} />}
+        accent="blue"
+        title="Chart Settings"
+        badge={activeSpec.ticker}
+        onClose={handleCancel}
+        closeAriaLabel="Close Settings"
+      />
 
       {/* Mobile Tab Strip */}
-      <div className="flex sm:hidden items-center gap-1 px-3 py-2 border-b border-[#2E2E2E] overflow-x-auto no-scrollbar shrink-0 bg-[#191919]">
+      <div className="flex sm:hidden items-center gap-1 px-3 py-2 border-b border-white/[0.07] overflow-x-auto no-scrollbar shrink-0 bg-[#14161B]">
         {TABS.map(({ id, shortLabel, Icon }) => {
           const active = activeTab === id;
           return (
@@ -822,10 +813,10 @@ export const ChartSettingsModal: React.FC<{
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[4px] text-[12px] font-medium whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 transition-all ${
                 active
-                  ? 'bg-[#2962FF] text-white'
-                  : 'text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E]'
+                  ? 'bg-[#2962FF] text-white shadow-[0_1px_8px_rgba(41,98,255,0.35)]'
+                  : 'bg-white/[0.04] border border-white/[0.06] text-[#9EA3B0] hover:text-[#F4F5F7] hover:bg-white/[0.08]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" strokeWidth={1.7} />
@@ -837,10 +828,10 @@ export const ChartSettingsModal: React.FC<{
 
       {/* Main Split Body */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* TradingView Left Navigation Rail */}
+        {/* Studio Left Navigation Rail */}
         <nav
           aria-label="Chart settings sections"
-          className="hidden sm:flex flex-col w-[192px] shrink-0 border-r border-[#2E2E2E] py-2 select-none"
+          className="hidden sm:flex flex-col w-[196px] shrink-0 bg-[#121419] border-r border-white/[0.07] p-2 gap-0.5 select-none"
         >
           {TABS.map(({ id, label, Icon }) => {
             const active = activeTab === id;
@@ -849,17 +840,17 @@ export const ChartSettingsModal: React.FC<{
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`h-[40px] px-4 flex items-center gap-3 text-[13.5px] text-left transition-colors ${
+                className={`h-[36px] px-3 rounded-lg flex items-center gap-2.5 text-[13px] text-left transition-colors ${
                   active
-                    ? 'bg-[#2A2E39] text-[#F2F2F2] font-medium'
-                    : 'text-[#B2B5BE] hover:bg-[#262626] hover:text-[#F2F2F2]'
+                    ? 'bg-[#2962FF]/15 text-[#F4F5F7] font-medium ring-1 ring-[#2962FF]/30'
+                    : 'text-[#9EA3B0] hover:bg-white/[0.05] hover:text-[#F4F5F7]'
                 }`}
               >
                 <Icon
-                  className={`w-[18px] h-[18px] shrink-0 ${
-                    active ? 'text-[#F2F2F2]' : 'text-[#9598A1]'
+                  className={`w-[16px] h-[16px] shrink-0 ${
+                    active ? 'text-[#6EA0FF]' : 'text-[#787E8F]'
                   }`}
-                  strokeWidth={1.6}
+                  strokeWidth={1.7}
                 />
                 <span className="truncate">{label}</span>
               </button>
@@ -1922,8 +1913,8 @@ export const ChartSettingsModal: React.FC<{
         </div>
       </div>
 
-      {/* Authentic TradingView Footer: Template dropdown (left) + Cancel / Ok (right) */}
-      <div className="flex items-center justify-between gap-2 px-5 h-[56px] border-t border-[#2E2E2E] shrink-0">
+      {/* Unified Studio Footer */}
+      <div className="flex items-center justify-between gap-2 px-4 min-h-[54px] py-2.5 bg-[#191C23] border-t border-white/[0.07] shrink-0 pb-[max(10px,env(safe-area-inset-bottom))]">
         <div ref={tplMenuRef} className="relative" data-testid="chart-templates-section">
           <button
             type="button"
@@ -1931,10 +1922,10 @@ export const ChartSettingsModal: React.FC<{
               setTplOpen((v) => !v);
               setSavingTpl(false);
             }}
-            className={`h-[34px] px-3 rounded-[4px] border text-[13px] font-medium flex items-center gap-1.5 transition-colors ${
+            className={`h-8 px-3 rounded-lg border text-[12.5px] font-medium flex items-center gap-1.5 transition-colors ${
               tplOpen
-                ? 'border-[#2962FF] bg-[#262933] text-[#F2F2F2]'
-                : 'border-[#363A45] bg-transparent hover:bg-[#2A2E39] text-[#DBDBDB]'
+                ? 'border-[#2962FF]/70 bg-[#2962FF]/15 text-[#F4F5F7]'
+                : 'border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.08] text-[#E2E4EA]'
             }`}
           >
             <span>Template</span>
@@ -1944,11 +1935,11 @@ export const ChartSettingsModal: React.FC<{
                 className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]"
               />
             )}
-            <ChevronDown className="w-3.5 h-3.5 text-[#9598A1]" />
+            <ChevronDown className="w-3.5 h-3.5 text-[#8E93A2]" />
           </button>
 
           {tplOpen && (
-            <div className="absolute left-0 bottom-full mb-1.5 z-[70] w-[280px] max-w-[calc(100vw-32px)] rounded-[6px] bg-[#1E1E1E] border border-[#363A45] shadow-[0_12px_36px_rgba(0,0,0,0.75)] py-1.5 text-[13px]">
+            <div className="tv-menu absolute left-0 bottom-full mb-1.5 z-[70] w-[280px] max-w-[calc(100vw-32px)] py-1.5 text-[12.5px]">
               {savingTpl ? (
                 <div className="px-3 py-2 space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9598A1]">
@@ -2126,22 +2117,14 @@ export const ChartSettingsModal: React.FC<{
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="h-[34px] px-4 rounded-[4px] border border-[#363A45] bg-transparent hover:bg-[#2A2E39] text-[#DBDBDB] text-[13px] font-medium transition-colors"
-          >
+          <StudioButton variant="secondary" onClick={handleCancel}>
             Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-[34px] px-5 rounded-[4px] bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[13px] font-medium transition-colors"
-          >
+          </StudioButton>
+          <StudioButton variant="primary" onClick={onClose}>
             Ok
-          </button>
+          </StudioButton>
         </div>
       </div>
-    </div>
+    </StudioModal>
   );
 };

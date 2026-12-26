@@ -13,6 +13,7 @@ import { getDatasetTimeBounds } from '../data/realDatasetHelpers';
 import { formatTimestampInTz } from '../chart/transforms';
 import { buildCalendarMonthGrid, parseUtcDateAndTime } from '../chart/jumpHelpers';
 import { useTradingStore } from '../store/useTradingStore';
+import { StudioButton, StudioModal, StudioModalHeader } from './ui/StudioModal';
 
 const MONTH_NAMES = [
   'January',
@@ -199,33 +200,21 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const maxDateStr = secToUtcParts(bounds.maxTime).dateStr;
 
   return (
-    <form
-      role="dialog"
-      aria-label="Go to Date"
-      data-testid="go-to-date-modal"
-      onSubmit={(e) => void handleGo(e)}
-      className="w-full max-w-[440px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden text-xs"
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#2E2E2E]">
-        <div className="flex items-center gap-2 min-w-0">
-          <CalendarIcon className="w-4 h-4 text-[#2962FF] shrink-0" />
-          <h2 className="text-sm font-semibold text-[#F2F2F2] whitespace-nowrap">Go to Date</h2>
-          <span className="px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#2E2E2E] text-[10px] font-mono text-[#9598A1] truncate">
-            {spec.ticker} · {activePane.timeframe}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close Go to Date"
-          className="p-1 rounded text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#2E2E2E] transition-colors shrink-0"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+    <StudioModal size="md" ariaLabel="Go to Date" testId="go-to-date-modal">
+      <form
+        onSubmit={(e) => void handleGo(e)}
+        className="flex flex-col flex-1 min-h-0"
+      >
+        <StudioModalHeader
+          icon={<CalendarIcon className="w-4 h-4" strokeWidth={1.85} />}
+          accent="blue"
+          title="Go to Date"
+          badge={`${spec.ticker} · ${activePane.timeframe}`}
+          onClose={onClose}
+          closeAriaLabel="Close Go to Date"
+        />
 
-      <div className="p-3.5 space-y-3 max-h-[82dvh] overflow-y-auto">
+        <div className="p-4 space-y-3 flex-1 min-h-0 overflow-y-auto">
         {/* Mode Toggle: Scroll to Date vs Replay from Date */}
         <div
           className="grid grid-cols-2 gap-1 p-1 rounded-md bg-[#0F0F0F] border border-[#2E2E2E]"
@@ -302,7 +291,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 aria-label="Select Month"
                 value={viewMonth}
                 onChange={(e) => setViewMonth(Number(e.target.value))}
-                className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-2 py-1 text-xs font-medium text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                className="bg-[#191C23] border border-[#2E2E2E] rounded px-2 py-1 text-xs font-medium text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
               >
                 {MONTH_NAMES.map((name, idx) => (
                   <option key={name} value={idx}>
@@ -314,7 +303,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 aria-label="Select Year"
                 value={viewYear}
                 onChange={(e) => setViewYear(Number(e.target.value))}
-                className="bg-[#1E1E1E] border border-[#2E2E2E] rounded px-2 py-1 text-xs font-mono font-medium text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                className="bg-[#191C23] border border-[#2E2E2E] rounded px-2 py-1 text-xs font-mono font-medium text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
               >
                 {yearOptions.map((y) => (
                   <option key={y} value={y}>
@@ -468,7 +457,7 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   className={`px-2 py-1 rounded text-[10px] font-mono font-semibold transition-colors ${
                     contextHours === w.hours
                       ? 'bg-[#2962FF] text-white'
-                      : 'bg-[#1E1E1E] text-[#9598A1] hover:text-[#DBDBDB]'
+                      : 'bg-[#191C23] text-[#9598A1] hover:text-[#DBDBDB]'
                   }`}
                 >
                   {w.label}
@@ -479,30 +468,27 @@ export const GoToDateModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
         )}
       </div>
 
-      {/* Footer */}
-      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-t border-[#2E2E2E] bg-[#191D27]">
-        <div className="text-[10px] font-mono text-[#9598A1] truncate">
+      {/* Unified Studio Footer */}
+      <div className="flex items-center justify-between gap-2 px-4 py-3 bg-[#191C23] border-t border-white/[0.07] shrink-0 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <div className="text-[11px] tabular-nums text-[#8E93A2] truncate">
           {clampedTargetSec != null ? formatTimestampInTz(clampedTargetSec, timezone) : 'Enter a valid date'}
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] font-medium text-xs transition-colors"
-          >
+          <StudioButton variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </StudioButton>
+          <StudioButton
             type="submit"
+            variant="primary"
             data-testid="go-to-date-submit"
             disabled={clampedTargetSec == null || jumping}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] disabled:opacity-50 text-white font-semibold text-xs transition-colors"
           >
             <span>{jumping ? 'Opening…' : mode === 'replay' ? 'Start Replay' : 'Go'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          </StudioButton>
         </div>
       </div>
-    </form>
+      </form>
+    </StudioModal>
   );
 };

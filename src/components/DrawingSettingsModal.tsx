@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Plus, Trash2, X } from 'lucide-react';
+import { ChevronDown, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { DrawingObject, DrawingStyle, Timeframe } from '../data/types';
 import { INSTRUMENTS, TIMEFRAMES } from '../data/instruments';
 import { DEFAULT_FIB_LEVELS, cloneDrawingStyle, createDefaultDrawingStyle } from '../drawings/catalog';
 import { getActiveDrawingAccent, isLightHexColor } from '../chart/chartThemes';
 import { hexToRgba, normalizeHexColor } from '../drawings/math';
 import { useTradingStore } from '../store/useTradingStore';
+import { StudioButton, StudioModal, StudioModalBackdrop, StudioModalHeader } from './ui/StudioModal';
 
 const TV_PALETTE: string[] = [
   '#FFFFFF', '#D1D4DC', '#B2B5BE', '#9598A1', '#9598A1', '#848794', '#363A45', '#000000',
@@ -123,7 +124,7 @@ const TvColorOpacityPicker: React.FC<TvColorOpacityPickerProps> = ({
         aria-label={ariaLabel}
         onClick={toggleOpen}
         className={`w-[34px] h-[30px] rounded-[4px] border p-[3px] flex items-center justify-center transition-colors ${
-          open ? 'border-[#2962FF] bg-[#262933]' : 'border-[#363A45] bg-[#131722] hover:border-[#4F5464]'
+          open ? 'border-[#2962FF] bg-[#262933]' : 'border-[#363A45] bg-[#0E1015] hover:border-[#4F5464]'
         }`}
       >
         <span
@@ -168,7 +169,7 @@ const TvColorOpacityPicker: React.FC<TvColorOpacityPickerProps> = ({
 
           <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#2E2E2E]">
             <label className="flex items-center gap-1.5 text-[11px] text-[#9598A1] cursor-pointer">
-              <span className="w-5 h-5 rounded-[3px] border border-[#363A45] bg-[#131722] flex items-center justify-center text-[#DBDBDB]">
+              <span className="w-5 h-5 rounded-[3px] border border-[#363A45] bg-[#0E1015] flex items-center justify-center text-[#DBDBDB]">
                 <Plus className="w-3 h-3" />
               </span>
               <span>Custom</span>
@@ -281,7 +282,7 @@ const TvWidthDropdown: React.FC<TvWidthDropdownProps> = ({
         aria-label={ariaLabel}
         onClick={toggleOpen}
         className={`h-[30px] px-2 rounded-[4px] border flex items-center gap-1.5 text-[12px] text-[#DBDBDB] transition-colors ${
-          open ? 'border-[#2962FF] bg-[#262933]' : 'border-[#363A45] bg-[#131722] hover:border-[#4F5464]'
+          open ? 'border-[#2962FF] bg-[#262933]' : 'border-[#363A45] bg-[#0E1015] hover:border-[#4F5464]'
         }`}
       >
         {value === 0 ? (
@@ -393,7 +394,7 @@ const TvLineStyleDropdown: React.FC<TvLineStyleDropdownProps> = ({
         aria-label={ariaLabel}
         onClick={toggleOpen}
         className={`h-[30px] px-2 rounded-[4px] border flex items-center gap-1.5 text-[#DBDBDB] transition-colors ${
-          open ? 'border-[#2962FF] bg-[#262933]' : 'border-[#363A45] bg-[#131722] hover:border-[#4F5464]'
+          open ? 'border-[#2962FF] bg-[#262933]' : 'border-[#363A45] bg-[#0E1015] hover:border-[#4F5464]'
         }`}
       >
         <LineStrokePreview width={1.6} style={value} />
@@ -665,44 +666,32 @@ export const DrawingSettingsModal: React.FC = () => {
   const checkboxCls = 'w-4 h-4 rounded-[3px] accent-[#2962FF] cursor-pointer shrink-0';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="drawing-settings-title"
-      data-testid="drawing-settings-modal"
-      className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={handleOk}
-    >
-      <div
-        className="w-full max-w-[424px] max-h-[88dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-[8px] shadow-[0_12px_40px_rgba(0,0,0,0.7)] text-[13px] text-[#DBDBDB]"
-        onClick={(e) => e.stopPropagation()}
+    <StudioModalBackdrop onClose={handleOk}>
+      <StudioModal
+        size="sm"
+        ariaLabelledBy="drawing-settings-title"
+        testId="drawing-settings-modal"
       >
-        {/* TradingView Header */}
-        <div className="flex items-center justify-between px-5 pt-4 pb-2.5">
-          <h2 id="drawing-settings-title" className="text-[17px] font-semibold text-[#F2F2F2] tracking-[-0.01em]">
-            {drawing.name}
-          </h2>
-          <button
-            type="button"
-            onClick={handleCancel}
-            aria-label="Close drawing settings"
-            className="w-7 h-7 rounded-[4px] flex items-center justify-center text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#2E2E2E] transition-colors"
-          >
-            <X className="w-[18px] h-[18px]" strokeWidth={1.6} />
-          </button>
-        </div>
+        <StudioModalHeader
+          icon={<SlidersHorizontal className="w-4 h-4" strokeWidth={1.85} />}
+          accent="blue"
+          title={drawing.name}
+          titleId="drawing-settings-title"
+          onClose={handleCancel}
+          closeAriaLabel="Close drawing settings"
+        />
 
-        {/* TradingView Tab Bar */}
-        <div className="flex border-b border-[#2E2E2E] px-5 gap-6">
+        {/* Studio Tab Bar */}
+        <div className="flex border-b border-white/[0.07] bg-[#14161B] px-4 gap-5 shrink-0">
           {(['style', 'text', 'coordinates', 'visibility'] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className={`py-2.5 text-[13px] font-medium capitalize border-b-2 -mb-[1px] transition-colors ${
+              className={`py-2.5 text-[12.5px] font-medium capitalize border-b-2 -mb-[1px] transition-colors ${
                 tab === t
-                  ? 'border-[#2962FF] text-[#F2F2F2]'
-                  : 'border-transparent text-[#9598A1] hover:text-[#DBDBDB]'
+                  ? 'border-[#2962FF] text-[#F4F5F7]'
+                  : 'border-transparent text-[#8E93A2] hover:text-[#E2E4EA]'
               }`}
             >
               {t}
@@ -919,7 +908,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         onChange={(e) =>
                           patchStyle({ fibLabelAlign: e.target.value as 'left' | 'center' | 'right' })
                         }
-                        className="h-[28px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
+                        className="h-[28px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
                       >
                         <option value="left">Left</option>
                         <option value="center">Center</option>
@@ -931,7 +920,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         onChange={(e) =>
                           patchStyle({ fibLabelPosition: e.target.value as 'top' | 'middle' | 'bottom' })
                         }
-                        className="h-[28px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
+                        className="h-[28px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
                       >
                         <option value="top">Top</option>
                         <option value="middle">Middle</option>
@@ -944,7 +933,7 @@ export const DrawingSettingsModal: React.FC = () => {
                     {fibLevels.map((lv, idx) => (
                       <div
                         key={`${lv.level}-${idx}`}
-                        className="flex items-center gap-1.5 bg-[#131722] border border-[#2E2E2E] rounded-[4px] px-2 py-1"
+                        className="flex items-center gap-1.5 bg-[#0E1015] border border-[#2E2E2E] rounded-[4px] px-2 py-1"
                       >
                         <input
                           type="checkbox"
@@ -1005,7 +994,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       value={newFibRatio}
                       onChange={(e) => setNewFibRatio(e.target.value)}
                       placeholder="0.886"
-                      className="flex-1 h-[28px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                      className="flex-1 h-[28px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                     />
                     <button
                       type="button"
@@ -1046,7 +1035,7 @@ export const DrawingSettingsModal: React.FC = () => {
                   aria-label="Font size"
                   value={drawing.style.fontSize || (isFib ? 13 : 12)}
                   onChange={(e) => patchStyle({ fontSize: Number(e.target.value) })}
-                  className="h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none focus:border-[#2962FF]"
+                  className="h-[30px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 text-[12px] tabular-nums text-[#DBDBDB] focus:outline-none focus:border-[#2962FF]"
                 >
                   {[10, 11, 12, 13, 14, 16, 18, 20, 24, 28].map((sz) => (
                     <option key={sz} value={sz}>
@@ -1061,7 +1050,7 @@ export const DrawingSettingsModal: React.FC = () => {
                   className={`w-[30px] h-[30px] rounded-[4px] font-bold border text-[12px] transition-colors ${
                     drawing.style.bold
                       ? 'bg-[#2962FF] border-[#2962FF] text-white'
-                      : 'bg-[#131722] border-[#363A45] text-[#DBDBDB] hover:border-[#4F5464]'
+                      : 'bg-[#0E1015] border-[#363A45] text-[#DBDBDB] hover:border-[#4F5464]'
                   }`}
                 >
                   B
@@ -1073,7 +1062,7 @@ export const DrawingSettingsModal: React.FC = () => {
                   className={`w-[30px] h-[30px] rounded-[4px] italic border text-[12px] transition-colors ${
                     drawing.style.italic
                       ? 'bg-[#2962FF] border-[#2962FF] text-white'
-                      : 'bg-[#131722] border-[#363A45] text-[#DBDBDB] hover:border-[#4F5464]'
+                      : 'bg-[#0E1015] border-[#363A45] text-[#DBDBDB] hover:border-[#4F5464]'
                   }`}
                 >
                   I
@@ -1085,7 +1074,7 @@ export const DrawingSettingsModal: React.FC = () => {
                 value={drawing.text ?? ''}
                 placeholder="Add text..."
                 onChange={(e) => applyLiveUpdate({ text: e.target.value })}
-                className="w-full bg-[#131722] border border-[#363A45] rounded-[4px] px-3 py-2 text-[13px] text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none focus:border-[#2962FF] resize-none"
+                className="w-full bg-[#0E1015] border border-[#363A45] rounded-[4px] px-3 py-2 text-[13px] text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none focus:border-[#2962FF] resize-none"
               />
 
               {isRect && (
@@ -1098,7 +1087,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       onChange={(e) =>
                         patchStyle({ textAlignV: e.target.value as 'top' | 'middle' | 'bottom' })
                       }
-                      className="h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
+                      className="h-[30px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
                     >
                       <option value="top">Top</option>
                       <option value="middle">Middle</option>
@@ -1110,7 +1099,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       onChange={(e) =>
                         patchStyle({ textAlignH: e.target.value as 'left' | 'center' | 'right' })
                       }
-                      className="h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
+                      className="h-[30px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#DBDBDB]"
                     >
                       <option value="left">Left</option>
                       <option value="center">Center</option>
@@ -1138,7 +1127,7 @@ export const DrawingSettingsModal: React.FC = () => {
                           if (!Number.isFinite(v)) return;
                           applyLiveUpdate({ points: drawing.points.map((pt) => ({ ...pt, price: v })) });
                         }}
-                        className="w-full h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                        className="w-full h-[30px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1155,7 +1144,7 @@ export const DrawingSettingsModal: React.FC = () => {
                           const v = Math.min(100, Math.max(0.01, raw));
                           applyLiveUpdate({ positionMeta: { ...drawing.positionMeta!, riskPercent: v } });
                         }}
-                        className="w-full h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                        className="w-full h-[30px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1169,7 +1158,7 @@ export const DrawingSettingsModal: React.FC = () => {
                           if (!Number.isFinite(v)) return;
                           applyLiveUpdate({ positionMeta: { ...drawing.positionMeta!, targetPrice: v } });
                         }}
-                        className="w-full h-[30px] bg-[#131722] border border-[#089981]/50 rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#089981]"
+                        className="w-full h-[30px] bg-[#0E1015] border border-[#089981]/50 rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#089981]"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1183,7 +1172,7 @@ export const DrawingSettingsModal: React.FC = () => {
                           if (!Number.isFinite(v)) return;
                           applyLiveUpdate({ positionMeta: { ...drawing.positionMeta!, stopPrice: v } });
                         }}
-                        className="w-full h-[30px] bg-[#131722] border border-[#F23645]/50 rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#F23645]"
+                        className="w-full h-[30px] bg-[#0E1015] border border-[#F23645]/50 rounded-[4px] px-2.5 tabular-nums text-[#F2F2F2] focus:outline-none focus:border-[#F23645]"
                       />
                     </label>
                   </div>
@@ -1207,7 +1196,7 @@ export const DrawingSettingsModal: React.FC = () => {
                           : drawing.points.map((p, i) => (i === idx ? { ...p, price: val } : p));
                         applyLiveUpdate({ points: next });
                       }}
-                      className="w-[116px] h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                      className="w-[116px] h-[30px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                     />
                     <input
                       type="datetime-local"
@@ -1218,7 +1207,7 @@ export const DrawingSettingsModal: React.FC = () => {
                         const next = drawing.points.map((p, i) => (i === idx ? { ...p, time: nextTime } : p));
                         applyLiveUpdate({ points: next });
                       }}
-                      className="flex-1 min-w-0 h-[30px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                      className="flex-1 min-w-0 h-[30px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 tabular-nums text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                     />
                   </div>
                 ))}
@@ -1273,7 +1262,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       className={`h-[30px] rounded-[4px] tabular-nums text-[12px] border transition-colors ${
                         active
                           ? 'bg-[#2962FF]/15 border-[#2962FF] text-[#F2F2F2] font-medium'
-                          : 'bg-[#131722] border-[#363A45] text-[#9598A1] hover:text-[#DBDBDB]'
+                          : 'bg-[#0E1015] border-[#363A45] text-[#9598A1] hover:text-[#DBDBDB]'
                       }`}
                     >
                       {tf}
@@ -1289,8 +1278,8 @@ export const DrawingSettingsModal: React.FC = () => {
           )}
         </div>
 
-        {/* Authentic TradingView Footer: Template dropdown (left) + Cancel / Ok (right) */}
-        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-[#2E2E2E]">
+        {/* Unified Studio Footer */}
+        <div className="flex items-center justify-between gap-2 px-4 py-3 bg-[#191C23] border-t border-white/[0.07] shrink-0 pb-[max(12px,env(safe-area-inset-bottom))]">
           <div ref={tplRef} className="relative">
             <button
               type="button"
@@ -1298,14 +1287,14 @@ export const DrawingSettingsModal: React.FC = () => {
                 setTplOpen((v) => !v);
                 setSavingTpl(false);
               }}
-              className="h-[32px] px-3 rounded-[4px] border border-[#363A45] bg-transparent hover:bg-[#2A2E39] text-[#DBDBDB] text-[13px] flex items-center gap-1.5 transition-colors"
+              className="h-8 px-3 rounded-lg border border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.08] text-[#E2E4EA] text-[12.5px] font-medium flex items-center gap-1.5 transition-colors"
             >
               <span>Template</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#9598A1]" />
+              <ChevronDown className="w-3.5 h-3.5 text-[#8E93A2]" />
             </button>
 
             {tplOpen && (
-              <div className="absolute left-0 bottom-full mb-1.5 z-[60] w-[220px] rounded-[6px] bg-[#1E1E1E] border border-[#363A45] shadow-[0_8px_28px_rgba(0,0,0,0.65)] py-1.5 text-[13px]">
+              <div className="tv-menu absolute left-0 bottom-full mb-1.5 z-[60] w-[220px] py-1.5 text-[12.5px]">
                 {savingTpl ? (
                   <form
                     className="px-2.5 py-1.5 space-y-2"
@@ -1325,7 +1314,7 @@ export const DrawingSettingsModal: React.FC = () => {
                       value={tplName}
                       onChange={(e) => setTplName(e.target.value)}
                       placeholder="Template name..."
-                      className="w-full h-[28px] bg-[#131722] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
+                      className="w-full h-[28px] bg-[#0E1015] border border-[#363A45] rounded-[4px] px-2 text-[12px] text-[#F2F2F2] focus:outline-none focus:border-[#2962FF]"
                     />
                     <div className="flex justify-end gap-1.5">
                       <button
@@ -1398,23 +1387,15 @@ export const DrawingSettingsModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCancel}
-              className="h-[32px] px-4 rounded-[4px] border border-[#363A45] bg-transparent hover:bg-[#2A2E39] text-[#DBDBDB] text-[13px] font-medium transition-colors"
-            >
+            <StudioButton variant="secondary" onClick={handleCancel}>
               Cancel
-            </button>
-            <button
-              type="button"
-              onClick={handleOk}
-              className="h-[32px] px-5 rounded-[4px] bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[13px] font-medium transition-colors"
-            >
+            </StudioButton>
+            <StudioButton variant="primary" onClick={handleOk}>
               Ok
-            </button>
+            </StudioButton>
           </div>
         </div>
-      </div>
-    </div>
+      </StudioModal>
+    </StudioModalBackdrop>
   );
 };

@@ -25,6 +25,12 @@ import { INSTRUMENT_LIST, TIMEFRAMES } from '../data/instruments';
 import { INDICATOR_CATALOG } from '../indicators/catalog';
 import { INTERVAL_DISPLAY_LABEL } from '../chart/intervalParser';
 import { useTradingStore } from '../store/useTradingStore';
+import {
+  StudioModal,
+  StudioModalBackdrop,
+  StudioModalHeader,
+  StudioSearchInput,
+} from './ui/StudioModal';
 
 interface CommandItem {
   id: string;
@@ -362,25 +368,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const safeActiveIdx = filtered.length === 0 ? 0 : Math.min(activeIdx, filtered.length - 1);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Command Palette"
-      data-testid="command-palette"
-      className="fixed inset-0 z-50 bg-black/65 flex items-start justify-center pt-[12dvh] px-3"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-lg max-h-[72dvh] flex flex-col bg-[#1E1E1E] border border-[#363A45] rounded-lg shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+    <StudioModalBackdrop onClose={onClose} align="top">
+      <StudioModal
+        size="md"
+        sheetOnMobile={false}
+        ariaLabel="Command Palette"
+        testId="command-palette"
+        className="max-h-[76dvh]"
       >
-        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-[#2E2E2E] shrink-0">
-          <Command className="w-4 h-4 text-[#2962FF] shrink-0" />
-          <input
-            ref={inputRef}
-            type="text"
+        <StudioModalHeader
+          icon={<Command className="w-4 h-4" strokeWidth={1.85} />}
+          accent="blue"
+          title="Command Palette"
+          actions={
+            <span className="hidden sm:inline text-[11px] text-[#787E8F] mr-1">
+              ↑↓ navigate · ↵ run
+            </span>
+          }
+          onClose={onClose}
+          closeAriaLabel="Close Command Palette"
+        />
+
+        <div className="px-4 py-3 bg-[#14161B] border-b border-white/[0.07] shrink-0">
+          <StudioSearchInput
+            inputRef={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={setQuery}
+            placeholder="Type a command, symbol, indicator, or timeframe…"
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -397,22 +411,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 onClose();
               }
             }}
-            placeholder="Type a command, symbol, indicator, or timeframe…"
-            className="flex-1 bg-transparent text-[14px] sm:text-xs text-[#F2F2F2] placeholder:text-[#9598A1] focus:outline-none"
           />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Command Palette"
-            className="p-1 text-[#9598A1] hover:text-[#F2F2F2]"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto py-1">
+        <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
           {filtered.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#9598A1]">No matching commands found</div>
+            <div className="py-10 text-center text-[12.5px] text-[#8E93A2]">
+              No matching commands found
+            </div>
           ) : (
             filtered.map((item, idx) => (
               <button
@@ -421,23 +427,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 data-cmd-idx={idx}
                 onMouseEnter={() => setActiveIdx(idx)}
                 onClick={() => runItem(item)}
-                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2 text-left text-xs transition-colors ${
-                  idx === activeIdx ? 'bg-[#2962FF]/20 text-[#F2F2F2]' : 'text-[#DBDBDB] hover:bg-[#2E2E2E]/60'
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left text-[12.5px] transition-colors ${
+                  idx === activeIdx
+                    ? 'bg-[#2962FF]/15 text-[#F4F5F7] ring-1 ring-[#2962FF]/35'
+                    : 'text-[#D5D8E0] hover:bg-white/[0.05]'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <span className="shrink-0">{item.icon}</span>
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate font-medium">{item.label}</span>
                   {item.badge && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#2E2E2E] text-[10px] font-mono text-[#26A69A] shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-md bg-[#089981]/15 border border-[#089981]/30 text-[10px] font-medium text-[#34D399] shrink-0">
                       {item.badge}
                     </span>
                   )}
                 </span>
-                <span className="flex items-center gap-2 shrink-0 text-[10px] text-[#9598A1]">
+                <span className="flex items-center gap-2 shrink-0 text-[11px] text-[#8E93A2]">
                   <span>{item.group}</span>
                   {item.hint && (
-                    <kbd className="px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#3D3D3D] font-mono text-[#DBDBDB]">
+                    <kbd className="px-1.5 py-0.5 rounded-md bg-[#0E1015] border border-white/[0.1] text-[10.5px] text-[#D5D8E0]">
                       {item.hint}
                     </kbd>
                   )}
@@ -446,7 +454,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             ))
           )}
         </div>
-      </div>
-    </div>
+      </StudioModal>
+    </StudioModalBackdrop>
   );
 };

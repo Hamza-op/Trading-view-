@@ -22,6 +22,13 @@ import {
   triggerServerVerify,
 } from '../data/marketClient';
 import { useTradingStore } from '../store/useTradingStore';
+import {
+  StudioButton,
+  StudioModal,
+  StudioModalBackdrop,
+  StudioModalFooter,
+  StudioModalHeader,
+} from './ui/StudioModal';
 
 interface SyncProgressItem {
   symbol: string;
@@ -201,78 +208,58 @@ export const DataManagerModal: React.FC = () => {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="data-manager-title"
-      data-testid="data-manager-modal"
-      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-3 sm:p-4"
-      onClick={() => setActiveModal(null)}
-    >
-      <div
-        className="w-full max-w-[780px] max-h-[88dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+    <StudioModalBackdrop onClose={() => setActiveModal(null)}>
+      <StudioModal
+        size="2xl"
+        ariaLabelledBy="data-manager-title"
+        testId="data-manager-modal"
       >
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[#2E2E2E]">
-          <div className="flex items-center gap-2">
-            <Database className="w-4 h-4 text-[#089981]" />
-            <div>
-              <h2 id="data-manager-title" className="text-sm font-semibold text-[#F2F2F2]">
-                Market Data Manager
-              </h2>
-              <p className="text-[11px] text-[#9598A1]">
-                3-year 1-minute SQLite archive ({fmtDate(windowStartSec)} → {fmtDate(nowSec)} UTC)
-                {serverDbExists && ` · ${(serverDbBytes / (1024 * 1024)).toFixed(1)} MB`}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {syncRunning ? (
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#F23645]/15 hover:bg-[#F23645]/25 border border-[#F23645]/45 text-[#FF8A80] text-xs font-medium"
-              >
-                <XCircle className="w-3.5 h-3.5" />
-                Cancel Sync
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="data-manager-sync-btn"
-                onClick={() => handleSync()}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-medium"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Sync new data
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="data-manager-verify-btn"
-              disabled={verifying || !serverDbExists}
-              onClick={handleVerify}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] disabled:opacity-50 text-[#DBDBDB] text-xs font-medium"
-            >
-              {verifying ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+        <StudioModalHeader
+          icon={<Database className="w-4 h-4" strokeWidth={1.85} />}
+          accent="emerald"
+          title="Market Data Manager"
+          titleId="data-manager-title"
+          subtitle={`3-year 1m archive (${fmtDate(windowStartSec)} → ${fmtDate(nowSec)} UTC)${
+            serverDbExists ? ` · ${(serverDbBytes / (1024 * 1024)).toFixed(1)} MB` : ''
+          }`}
+          actions={
+            <>
+              {syncRunning ? (
+                <StudioButton size="sm" variant="danger" onClick={handleCancel}>
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </StudioButton>
               ) : (
-                <ShieldCheck className="w-3.5 h-3.5 text-[#089981]" />
+                <StudioButton
+                  size="sm"
+                  variant="primary"
+                  data-testid="data-manager-sync-btn"
+                  onClick={() => handleSync()}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sync new data</span>
+                  <span className="sm:hidden">Sync</span>
+                </StudioButton>
               )}
-              Verify
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModal(null)}
-              aria-label="Close Data Manager"
-              className="p-1.5 rounded text-[#9598A1] hover:text-white hover:bg-[#2E2E2E]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+              <StudioButton
+                size="sm"
+                variant="secondary"
+                data-testid="data-manager-verify-btn"
+                disabled={verifying || !serverDbExists}
+                onClick={handleVerify}
+              >
+                {verifying ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#34D399]" />
+                )}
+                <span className="hidden sm:inline">Verify</span>
+              </StudioButton>
+            </>
+          }
+          onClose={() => setActiveModal(null)}
+          closeAriaLabel="Close Data Manager"
+        />
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -514,23 +501,24 @@ export const DataManagerModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-[#2E2E2E] bg-[#0F0F0F]/70">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
+        <StudioModalFooter
+          left={
+            <StudioButton
+              size="sm"
+              variant="secondary"
               onClick={() => setActiveModal('data_importer')}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-xs font-medium text-[#DBDBDB]"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#7CA8FF]" />
-              Import CSV…
-            </button>
-          </div>
-          <div className="text-[11px] text-[#9598A1]">
-            {datasetsLoading ? 'Refreshing…' : 'Prices: Binance Spot · Dukascopy MID · Yahoo Finance ETFs'}
-          </div>
-        </div>
-      </div>
-    </div>
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#6EA0FF]" />
+              <span>Import CSV…</span>
+            </StudioButton>
+          }
+          right={
+            <span className="text-[11px] text-[#8E93A2] truncate">
+              {datasetsLoading ? 'Refreshing…' : 'Binance Spot · Dukascopy MID · Yahoo ETFs'}
+            </span>
+          }
+        />
+      </StudioModal>
+    </StudioModalBackdrop>
   );
 };

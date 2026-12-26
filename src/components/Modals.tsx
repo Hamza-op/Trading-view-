@@ -19,16 +19,25 @@ import {
   X,
 } from 'lucide-react';
 import { AssetClass, IndicatorType, SymbolId } from '../data/types';
-import { INSTRUMENT_LIST, INSTRUMENTS } from '../data/instruments';
+import { INSTRUMENT_LIST, INSTRUMENTS, formatPrice } from '../data/instruments';
 import { exportCandlesToCsv, parseHistoricalData } from '../data/csvParser';
 import { PLUGGABLE_CONNECTORS, binanceDataFeed } from '../data/dataFeedAdapter';
 import { getImportedChartCandles } from '../data/realDatasetHelpers';
-import { fetchChartCandlesWindow } from '../data/marketClient';
+import { fetchChartCandlesWindow, prefetchChartWindow } from '../data/marketClient';
 import { getHistoryChunkStats } from '../data/db';
 import { INDICATOR_CATALOG } from '../indicators/catalog';
 import { useTradingStore } from '../store/useTradingStore';
 import { ChartSettingsModal } from './ChartSettingsModal';
 import { GoToDateModal } from './GoToDateModal';
+import { SymbolBadge } from './SymbolBadge';
+import {
+  StudioButton,
+  StudioFilterPills,
+  StudioModal,
+  StudioModalBackdrop,
+  StudioModalHeader,
+  StudioSearchInput,
+} from './ui/StudioModal';
 
 const HANDLED_MODALS = new Set([
   'symbol_search',
@@ -37,6 +46,16 @@ const HANDLED_MODALS = new Set([
   'data_importer',
   'go_to_date',
 ]);
+
+const ASSET_CLASS_FILTERS: ReadonlyArray<{ id: 'All' | AssetClass; label: string }> = [
+  { id: 'All', label: 'All' },
+  { id: 'Metals', label: 'Metals' },
+  { id: 'Forex', label: 'Forex' },
+  { id: 'Indices', label: 'Indices' },
+  { id: 'Crypto', label: 'Crypto' },
+  { id: 'Commodities', label: 'Commodities' },
+  { id: 'ETFs', label: 'ETFs' },
+];
 
 export const Modals: React.FC = () => {
   const activeModal = useTradingStore((s) => s.activeModal);
@@ -55,12 +74,7 @@ export const Modals: React.FC = () => {
   };
 
   return (
-    <div
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) handleBackdropClose();
-      }}
-      className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
-    >
+    <StudioModalBackdrop onClose={handleBackdropClose}>
       {activeModal === 'symbol_search' && <SymbolSearchModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'indicators' && <IndicatorsModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'settings' && (
@@ -74,25 +88,27 @@ export const Modals: React.FC = () => {
       {activeModal === 'data_importer' && <DataImporterModal onClose={() => setActiveModal(null)} />}
       {activeModal === 'go_to_date' &&
         (isBlindHidden ? (
-          <div
-            role="dialog"
-            aria-label="Go to Date Locked"
-            className="w-full max-w-sm bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl p-6 text-center space-y-2 text-xs text-[#9598A1]"
-          >
-            <div className="text-[#F59E0B] font-semibold">Blind Mode Active</div>
-            <p>Date jumping is locked while Blind Mode is active so the session timestamp stays hidden. Click Reveal on the Replay bar first.</p>
-            <button
-              type="button"
-              onClick={() => setActiveModal(null)}
-              className="mt-2 px-3 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] font-medium"
-            >
-              Close
-            </button>
-          </div>
+          <StudioModal size="sm" sheetOnMobile={false} ariaLabel="Go to Date Locked">
+            <StudioModalHeader
+              icon={<EyeOff className="w-4 h-4" />}
+              accent="amber"
+              title="Blind Mode Active"
+              onClose={() => setActiveModal(null)}
+              closeAriaLabel="Close"
+            />
+            <div className="p-5 text-center space-y-3 text-[13px] text-[#9EA3B0]">
+              <p className="leading-relaxed">
+                Date jumping is locked while Blind Mode is active so the session timestamp stays hidden. Click Reveal on the Replay bar first.
+              </p>
+              <StudioButton variant="secondary" onClick={() => setActiveModal(null)}>
+                Close
+              </StudioButton>
+            </div>
+          </StudioModal>
         ) : (
           <GoToDateModal onClose={() => setActiveModal(null)} />
         ))}
-    </div>
+    </StudioModalBackdrop>
   );
 };
 
@@ -105,6 +121,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const panes = useTradingStore((s) => s.panes);
   const serverDatasets = useTradingStore((s) => s.serverDatasets);
   const customDatasets = useTradingStore((s) => s.customDatasets);
+  const activePrices = useTradingStore((s) => s.activePrices);
   const replayActive = useTradingStore((s) => s.replayActive);
   const blindMode = useTradingStore((s) => s.blindMode);
   const blindRevealed = useTradingStore((s) => s.blindRevealed);
@@ -120,7 +137,8 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       inst.id.toLowerCase().includes(q) ||
       inst.ticker.toLowerCase().includes(q) ||
       inst.displayName.toLowerCase().includes(q) ||
-      inst.description.toLowerCase().includes(q)
+      inst.description.toLowerCase().includes(q) ||
+      inst.exchange.toLowerCase().includes(q)
     );
   });
 
@@ -141,126 +159,155 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-label="Symbol Search"
-      className="w-full max-w-xl max-h-[88dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden"
-    >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-[#DBDBDB]">Symbol Search</h2>
-          <span className="hidden sm:inline text-[10px] text-[#9598A1]">↑↓ navigate · ↵ select</span>
-        </div>
-        <button type="button" onClick={onClose} aria-label="Close Symbol Search" className="text-[#9598A1] hover:text-[#DBDBDB]">
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+    <StudioModal size="lg" ariaLabel="Symbol Search">
+      <StudioModalHeader
+        icon={<Search className="w-4 h-4" strokeWidth={1.85} />}
+        accent="blue"
+        title="Symbol Search"
+        badge={`${filtered.length} markets`}
+        actions={
+          <span className="hidden sm:inline text-[11px] text-[#787E8F] mr-1">
+            ↑↓ navigate · ↵ select
+          </span>
+        }
+        onClose={onClose}
+        closeAriaLabel="Close Symbol Search"
+      />
 
       {isBlindHidden ? (
-        <div className="p-6 text-center space-y-2 text-xs text-[#9598A1]">
-          <div className="text-[#F59E0B] font-semibold">Blind Mode Active</div>
-          <p>Symbol switching is locked while Blind Mode is active so the current instrument stays hidden. Click Reveal on the Replay bar first.</p>
+        <div className="p-6 text-center space-y-2 text-[13px] text-[#9EA3B0]">
+          <div className="text-[#FBBF24] font-semibold">Blind Mode Active</div>
+          <p className="leading-relaxed">
+            Symbol switching is locked while Blind Mode is active so the current instrument stays hidden. Click Reveal on the Replay bar first.
+          </p>
         </div>
       ) : (
         <>
-          <div className="p-3 border-b border-[#2E2E2E] space-y-2.5">
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#9598A1] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                autoFocus
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setActiveIdx((i) => Math.min(Math.max(0, filtered.length - 1), i + 1));
-                  } else if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setActiveIdx((i) => Math.max(0, i - 1));
-                  } else if (e.key === 'Enter' && filtered[activeIdx]) {
-                    e.preventDefault();
-                    handleSelect(filtered[activeIdx].id);
-                  }
-                }}
-                placeholder="Search XAUUSD, XAGUSD, USOIL, US500, SPY, VOO, DE40, UK100, EURUSD..."
-                className="w-full bg-[#0F0F0F] border border-[#2E2E2E] rounded pl-9 pr-3 py-2 text-xs text-[#DBDBDB] focus:outline-none focus:border-[#2962FF]"
-              />
-            </div>
-            <div className="flex items-center gap-1 flex-wrap">
-              {(['All', 'Forex', 'Metals', 'Commodities', 'Indices', 'ETFs', 'Crypto'] as const).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setFilter(cat)}
-                  className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                    filter === cat
-                      ? 'bg-[#2962FF] text-white'
-                      : 'bg-[#0F0F0F] text-[#9598A1] hover:text-[#DBDBDB]'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
+          <div className="px-4 py-3 bg-[#14161B] border-b border-white/[0.07] space-y-2.5 shrink-0">
+            <StudioSearchInput
+              autoFocus
+              value={query}
+              onChange={setQuery}
+              placeholder="Search ticker, market, or exchange (e.g. XAUUSD, BTC, US500)..."
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveIdx((i) => Math.min(Math.max(0, filtered.length - 1), i + 1));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveIdx((i) => Math.max(0, i - 1));
+                } else if (e.key === 'Enter' && filtered[activeIdx]) {
+                  e.preventDefault();
+                  handleSelect(filtered[activeIdx].id);
+                }
+              }}
+            />
+            <StudioFilterPills
+              options={ASSET_CLASS_FILTERS}
+              value={filter}
+              onChange={setFilter}
+              ariaLabel="Filter markets by asset class"
+            />
           </div>
 
-          <div ref={listRef} className="max-h-80 overflow-y-auto divide-y divide-[#2E2E2E]/60">
+          <div
+            ref={listRef}
+            className="flex-1 min-h-0 max-h-[58dvh] sm:max-h-[380px] overflow-y-auto p-2 space-y-0.5 pb-[max(12px,env(safe-area-inset-bottom))]"
+          >
             {filtered.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[#9598A1]">No matching instruments</div>
+              <div className="py-10 text-center text-[12.5px] text-[#8E93A2]">
+                No matching markets found
+              </div>
             ) : (
               filtered.map((inst, idx) => {
                 const ds = serverDatasets[inst.id];
                 const hasReal = (ds?.barCount ?? 0) > 0;
                 const hasCsv = (customDatasets[inst.id]?.length ?? 0) > 0;
+                const quote = activePrices[inst.id];
+                const isSelected = activePane.symbol === inst.id;
                 const isFocused = idx === activeIdx;
+                const chgPct =
+                  quote && quote.prevClose > 0
+                    ? ((quote.price - quote.prevClose) / quote.prevClose) * 100
+                    : null;
+
                 return (
                   <button
                     key={inst.id}
                     type="button"
                     data-sym-idx={idx}
-                    onMouseEnter={() => setActiveIdx(idx)}
+                    onMouseEnter={() => {
+                      setActiveIdx(idx);
+                      if (!replayActive && !isSelected) {
+                        prefetchChartWindow(inst.id, activePane.timeframe);
+                      }
+                    }}
+                    onFocus={() => {
+                      if (!replayActive && !isSelected) {
+                        prefetchChartWindow(inst.id, activePane.timeframe);
+                      }
+                    }}
                     onClick={() => handleSelect(inst.id)}
-                    className={`w-full flex items-center justify-between px-4 py-2.5 text-left transition-colors ${
+                    className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
                       isFocused
-                        ? 'bg-[#2962FF]/20'
-                        : activePane.symbol === inst.id
-                        ? 'bg-[#2962FF]/10 hover:bg-[#2E2E2E]/70'
-                        : 'hover:bg-[#2E2E2E]/70'
+                        ? 'bg-[#2962FF]/15 ring-1 ring-[#2962FF]/35'
+                        : isSelected
+                        ? 'bg-white/[0.05] hover:bg-white/[0.08]'
+                        : 'hover:bg-white/[0.05]'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#DBDBDB]">
-                        <span>{inst.ticker}</span>
-                        <span className="font-mono text-[11px] font-normal text-[#9598A1]">
-                          {inst.id}
-                        </span>
-                        {hasCsv ? (
-                          <span className="px-1.5 py-0.5 rounded bg-[#2962FF]/15 text-[#60A5FA] text-[10px] font-mono">
-                            CSV
+                    <div className="flex items-center gap-3 min-w-0">
+                      <SymbolBadge symbol={inst.id} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13px] font-semibold text-[#F4F5F7] tracking-[-0.01em] truncate">
+                            {inst.ticker.replace('/', '')}
                           </span>
-                        ) : hasReal ? (
-                          <span className="px-1.5 py-0.5 rounded bg-[#089981]/15 text-[#089981] text-[10px] font-mono">
-                            REAL · {ds!.source}
+                          <span className="px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-medium text-[#8E93A2] uppercase tracking-wide shrink-0 leading-none">
+                            {inst.exchange}
                           </span>
-                        ) : (
-                          <span className="px-1.5 py-0.5 rounded bg-[#2E2E2E] text-[#9598A1] text-[10px] font-mono">
-                            Not synced
-                          </span>
-                        )}
+                          {hasCsv ? (
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#60A5FA] shrink-0" title="Imported CSV data" />
+                          ) : hasReal ? (
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#089981] shrink-0" title={`Live · ${ds!.source}`} />
+                          ) : null}
+                        </div>
+                        <div className="text-[11.5px] text-[#8E93A2] truncate mt-0.5">
+                          {inst.displayName} · {inst.assetClass}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#9598A1] truncate">{inst.description}</div>
                     </div>
-                    <div className="text-right text-[11px] text-[#9598A1] font-mono shrink-0 ml-3 flex items-center gap-2">
-                      <div>
-                        <div>{inst.assetClass}</div>
-                        <div className="text-[10px]">{inst.exchange}</div>
-                      </div>
-                      {isFocused && (
-                        <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#3D3D3D] text-[10px] text-[#DBDBDB]">
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      {quote ? (
+                        <div className="text-right tabular-nums">
+                          <div className="text-[12.5px] font-medium text-[#E2E4EA]">
+                            {formatPrice(quote.price, inst.id)}
+                          </div>
+                          {chgPct != null && (
+                            <div
+                              className={`text-[11px] font-medium ${
+                                chgPct >= 0 ? 'text-[#34D399]' : 'text-[#F87171]'
+                              }`}
+                            >
+                              {chgPct >= 0 ? '+' : ''}
+                              {chgPct.toFixed(2)}%
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#787E8F]">{inst.assetClass}</span>
+                      )}
+
+                      {isSelected ? (
+                        <span className="w-5 h-5 rounded-full bg-[#2962FF]/20 text-[#6EA0FF] flex items-center justify-center shrink-0">
+                          <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                        </span>
+                      ) : isFocused ? (
+                        <kbd className="hidden sm:inline-flex items-center justify-center h-5 px-1.5 rounded bg-[#0E1015] border border-white/[0.1] text-[10px] text-[#9EA3B0]">
                           ↵
                         </kbd>
-                      )}
+                      ) : null}
                     </div>
                   </button>
                 );
@@ -269,7 +316,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </div>
         </>
       )}
-    </div>
+    </StudioModal>
   );
 };
 
@@ -539,55 +586,30 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-label="Alchemist ISC 1.0 Indicators"
-      className="w-full max-w-3xl max-h-[90dvh] flex flex-col bg-[#13151A] border border-[#2A2E39] rounded-t-xl sm:rounded-lg shadow-2xl overflow-hidden"
-    >
-      {/* Top Studio Header */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#1A1D24] border-b border-[#2A2E39]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-md bg-[#2962FF]/20 border border-[#2962FF]/40 flex items-center justify-center shrink-0">
-            <Layers className="w-4 h-4 text-[#669DF6]" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-[#F2F2F2] truncate">
-                Alchemist ISC 1.0 · Indicators
-              </h2>
-              <span className="px-1.5 py-0.5 rounded bg-[#222631] border border-[#2A2E39] text-[10px] font-mono text-[#9598A1] shrink-0">
-                {indicators.length}/{INDICATOR_CATALOG.length} active
-              </span>
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
+    <StudioModal size="xl" ariaLabel="Alchemist ISC 1.0 Indicators">
+      <StudioModalHeader
+        icon={<Layers className="w-4 h-4" strokeWidth={1.85} />}
+        accent="blue"
+        title="Indicators"
+        subtitle="Alchemist ISC 1.0"
+        badge={`${indicators.length}/${INDICATOR_CATALOG.length} active`}
+        actions={
+          <StudioButton
+            size="sm"
+            variant={allActive ? 'danger' : 'success'}
             onClick={toggleStackAll}
-            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
-              allActive
-                ? 'bg-[#F23645]/12 hover:bg-[#F23645]/22 border-[#F23645]/40 text-[#F87171]'
-                : 'bg-[#089981]/15 hover:bg-[#089981]/25 border-[#089981]/45 text-[#34D399]'
-            }`}
           >
             {allActive ? 'Clear All' : '+ Load Both'}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Indicators"
-            className="p-1.5 rounded-md text-[#9598A1] hover:text-[#F2F2F2] hover:bg-[#222631] transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+          </StudioButton>
+        }
+        onClose={onClose}
+        closeAriaLabel="Close Indicators"
+      />
 
       {/* Master-Detail Body */}
       <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
         {/* Left Navigation Rail */}
-        <aside className="sm:w-64 shrink-0 bg-[#161920] border-b sm:border-b-0 sm:border-r border-[#2A2E39] p-3 flex flex-col justify-between gap-3">
+        <aside className="sm:w-64 shrink-0 bg-[#121419] border-b sm:border-b-0 sm:border-r border-white/[0.07] p-3 flex flex-col justify-between gap-3">
           <div className="grid grid-cols-2 sm:grid-cols-1 gap-2">
             {INDICATOR_CATALOG.map((cat, idx) => {
               const inst = indicators.find((i) => i.type === cat.type);
@@ -1296,7 +1318,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           )}
         </section>
       </div>
-    </div>
+    </StudioModal>
   );
 };
 
@@ -1405,51 +1427,43 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-label="Historical Data Importer and Connectors"
-      className="w-full max-w-2xl bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden text-xs"
-    >
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
-        <h2 className="text-sm font-semibold text-[#DBDBDB]">
-          CSV / JSON Data Importer &amp; Feed Connectors
-        </h2>
-        <button type="button" onClick={onClose} aria-label="Close Data Importer" className="text-[#9598A1] hover:text-[#DBDBDB]">
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+    <StudioModal size="xl" ariaLabel="Historical Data Importer and Connectors">
+      <StudioModalHeader
+        icon={<Upload className="w-4 h-4" strokeWidth={1.85} />}
+        accent="emerald"
+        title="Data Importer & Feed Connectors"
+        badge={`${syncedRealCount}/${INSTRUMENT_LIST.length} synced`}
+        onClose={onClose}
+        closeAriaLabel="Close Data Importer"
+      />
 
-      <div className="p-4 space-y-4 max-h-[78dvh] overflow-y-auto">
+      <div className="p-4 space-y-4 max-h-[78dvh] overflow-y-auto pb-[max(16px,env(safe-area-inset-bottom))]">
         {/* Link to Real SQLite Market Data Manager */}
-        <div className="bg-[#0F0F0F] border border-[#2E2E2E] rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-[#0E1015] border border-white/[0.07] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2.5">
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#DBDBDB]">
-              <Database className="w-3.5 h-3.5 text-[#089981]" />
-              <span>Real SQLite Market Database ({syncedRealCount}/{INSTRUMENT_LIST.length} synced)</span>
+            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[#F4F5F7]">
+              <Database className="w-3.5 h-3.5 text-[#34D399]" />
+              <span>Real Market Database ({syncedRealCount}/{INSTRUMENT_LIST.length} synced)</span>
             </div>
-            <div className="text-[11px] text-[#9598A1] mt-0.5">
+            <div className="text-[11.5px] text-[#8E93A2] mt-0.5 tabular-nums">
               Client IndexedDB cache: {idbStats.count} day chunks ({(idbStats.totalBytes / (1024 * 1024)).toFixed(2)} MB)
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveModal('data_manager')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-semibold transition-colors"
-          >
+          <StudioButton size="sm" variant="primary" onClick={() => setActiveModal('data_manager')}>
             <Database className="w-3.5 h-3.5" />
             <span>Open Data Manager</span>
-          </button>
+          </StudioButton>
         </div>
 
         {/* CSV / JSON Uploader */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-[#9598A1]">Target Symbol:</span>
+              <span className="text-[12px] text-[#8E93A2]">Target Symbol</span>
               <select
                 value={targetSymbol}
                 onChange={(e) => setTargetSymbol(e.target.value as SymbolId)}
-                className="bg-[#0F0F0F] border border-[#2E2E2E] rounded px-2 py-1 text-xs text-[#DBDBDB]"
+                className="studio-input !h-8 px-2.5 text-[12.5px]"
               >
                 {INSTRUMENT_LIST.map((i) => (
                   <option key={i.id} value={i.id}>
@@ -1458,23 +1472,15 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 ))}
               </select>
               {customDatasets[targetSymbol] && (
-                <button
-                  type="button"
-                  onClick={() => clearCustomDataset(targetSymbol)}
-                  className="px-2 py-1 rounded bg-[#2E2E2E] text-[#F23645] text-[11px]"
-                >
-                  Clear Imported CSV
-                </button>
+                <StudioButton size="sm" variant="danger" onClick={() => clearCustomDataset(targetSymbol)}>
+                  Clear CSV
+                </StudioButton>
               )}
             </div>
-            <button
-              type="button"
-              onClick={handleExportCurrentCsv}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] text-[11px]"
-            >
+            <StudioButton size="sm" variant="secondary" onClick={handleExportCurrentCsv}>
               <Download className="w-3.5 h-3.5" />
               <span>Export CSV</span>
-            </button>
+            </StudioButton>
           </div>
 
           <label
@@ -1484,13 +1490,13 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               const f = e.dataTransfer.files?.[0];
               if (f) void handleFile(f);
             }}
-            className="flex flex-col items-center justify-center border-2 border-dashed border-[#2E2E2E] hover:border-[#2962FF] rounded-md p-6 bg-[#0F0F0F]/70 cursor-pointer transition-colors"
+            className="flex flex-col items-center justify-center border border-dashed border-white/[0.14] hover:border-[#2962FF]/70 rounded-xl p-6 bg-[#0E1015]/80 cursor-pointer transition-colors"
           >
-            <Upload className="w-6 h-6 text-[#2962FF] mb-2" />
-            <span className="font-medium text-[#DBDBDB]">
+            <Upload className="w-6 h-6 text-[#6EA0FF] mb-2" />
+            <span className="text-[13px] font-medium text-[#F4F5F7]">
               Drop CSV or JSON file here, or click to browse
             </span>
-            <span className="text-[11px] text-[#9598A1] mt-1">
+            <span className="text-[11.5px] text-[#8E93A2] mt-1">
               Supports TradingView CSV, OANDA v20 JSON/CSV, and MT4/MT5 OHLCV exports
             </span>
             <input
@@ -1506,66 +1512,63 @@ const DataImporterModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </label>
 
           {statusMsg && (
-            <div className="flex items-center gap-1.5 text-[#089981] bg-[#089981]/10 border border-[#089981]/30 rounded px-3 py-1.5">
+            <div className="flex items-center gap-1.5 text-[12px] text-[#34D399] bg-[#089981]/12 border border-[#089981]/30 rounded-lg px-3 py-2">
               <Check className="w-4 h-4 shrink-0" />
               <span>{statusMsg}</span>
             </div>
           )}
           {errorMsg && (
-            <div className="text-[#F23645] bg-[#F23645]/10 border border-[#F23645]/30 rounded px-3 py-1.5">
+            <div className="text-[12px] text-[#F87171] bg-[#F23645]/12 border border-[#F23645]/30 rounded-lg px-3 py-2">
               {errorMsg}
             </div>
           )}
         </div>
 
         {/* Pluggable DataFeedAdapter Connectors */}
-        <div className="border-t border-[#2E2E2E] pt-3 space-y-2">
-          <div className="text-[11px] font-semibold text-[#9598A1]">
+        <div className="border-t border-white/[0.07] pt-3.5 space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8E93A2]">
             Pluggable DataFeedAdapter Connectors
           </div>
           <div className="space-y-2">
             {PLUGGABLE_CONNECTORS.map((conn) => (
               <div
                 key={conn.provider}
-                className="flex items-center justify-between gap-3 bg-[#0F0F0F] border border-[#2E2E2E] rounded p-2.5"
+                className="flex items-center justify-between gap-3 bg-[#0E1015] border border-white/[0.07] rounded-lg p-3"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-[#DBDBDB]">{conn.name}</div>
-                  <div className="text-[11px] text-[#9598A1]">{conn.description}</div>
-                  <div className="text-[10px] font-mono text-[#9598A1] mt-0.5 truncate">
+                  <div className="text-[13px] font-semibold text-[#F4F5F7]">{conn.name}</div>
+                  <div className="text-[11.5px] text-[#8E93A2] mt-0.5">{conn.description}</div>
+                  <div className="text-[10.5px] text-[#787E8F] mt-0.5 truncate">
                     {conn.supportedSymbols.join(' · ')}
                   </div>
                 </div>
                 {conn.provider === 'binance' ? (
-                  <button
-                    type="button"
-                    disabled={fetchingBinance}
-                    onClick={handlePullBinanceLive}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-medium shrink-0 disabled:opacity-50"
-                  >
+                  <StudioButton size="sm" variant="primary" disabled={fetchingBinance} onClick={handlePullBinanceLive}>
                     <RefreshCw className={`w-3 h-3 ${fetchingBinance ? 'animate-spin' : ''}`} />
                     <span>Fetch Latest</span>
-                  </button>
+                  </StudioButton>
                 ) : conn.provider === 'builtin' ? (
-                  <span className="text-[11px] font-mono text-[#089981] shrink-0">Active</span>
+                  <span className="px-2 py-0.5 rounded-md bg-[#089981]/15 border border-[#089981]/35 text-[11px] font-medium text-[#34D399] shrink-0">
+                    Active
+                  </span>
                 ) : (
-                  <button
-                    type="button"
+                  <StudioButton
+                    size="sm"
+                    variant="secondary"
                     onClick={() =>
                       showToast(
                         `${conn.name} live feed connector requires server-side API credentials to activate.`
                       )
                     }
-                    className="px-2.5 py-1 rounded bg-[#2E2E2E] text-[#DBDBDB] hover:bg-[#3D3D3D] text-[11px] shrink-0"
                   >
                     Adapter Ready
-                  </button>
+                  </StudioButton>
                 )}
               </div>
             ))}
           </div>
         </div>
       </div>
-    </div>
+    </StudioModal>
   );
 };

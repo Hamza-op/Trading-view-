@@ -2,28 +2,32 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * TradingView (2023+) dark theme tokens.
- * Neutral near-black surfaces, 4px gutters, system "Trebuchet/-apple-system" UI font,
- * #089981 / #F23645 candle colors and #2962FF accent.
+ * QuantReplay Studio — Single Unified Obsidian Design System.
+ * Consistent Inter typography, tabular numerals, neutral obsidian surfaces,
+ * hairline borders, and #2962FF / #089981 / #F23645 semantic accents.
  */
 @layer base {
   :root {
-    --tv-bg: #0D0D0D;
-    --tv-panel: #1E1E1E;
-    --tv-panel-hover: #2E2E2E;
-    --tv-border: #2E2E2E;
-    --tv-text: #DBDBDB;
-    --tv-muted: #9598A1;
+    --tv-bg: #0D0F14;
+    --tv-panel: #14161B;
+    --tv-panel-elevated: #191C23;
+    --tv-panel-inset: #0E1015;
+    --tv-panel-hover: #232732;
+    --tv-border: rgba(255, 255, 255, 0.08);
+    --tv-border-strong: rgba(255, 255, 255, 0.14);
+    --tv-text: #E2E4EA;
+    --tv-text-strong: #F4F5F7;
+    --tv-muted: #8E93A2;
     --tv-bull: #FF9800;
     --tv-bear: #FFFFFF;
     --tv-accent: #2962FF;
-    --tv-font: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
+    --tv-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color-scheme: dark;
   }
 
   * {
     box-sizing: border-box;
-    border-color: #2E2E2E;
+    border-color: #262A34;
   }
 
   button:focus-visible,
@@ -32,9 +36,8 @@
   select:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid rgba(41, 98, 255, 0.85);
+    outline: 1.5px solid rgba(41, 98, 255, 0.75);
     outline-offset: -1px;
-    border-radius: 4px;
   }
 
   html,
@@ -45,19 +48,27 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #2E2E2E;
-    color: #DBDBDB;
+    background-color: #23262F;
+    color: var(--tv-text);
     font-family: var(--tv-font);
     font-size: 13px;
-    line-height: 1.38;
+    line-height: 1.4;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     overscroll-behavior: none;
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
   }
 
-  button {
+  button,
+  input,
+  select,
+  textarea {
     font-family: inherit;
+  }
+
+  button {
     cursor: pointer;
     touch-action: manipulation;
   }
@@ -66,21 +77,21 @@
   }
   ::selection {
     background: rgba(41, 98, 255, 0.35);
+    color: #ffffff;
   }
 }
 
 /*
- * TradingView renders numbers in the same UI font with tabular figures — never a code font.
- * Override any legacy `font-mono` usage so prices/OHLC look native.
+ * Consistent Inter typography everywhere — numbers use tabular figures rather than a clashing monospace font.
  */
 .font-mono,
 .tabular-nums {
   font-family: var(--tv-font);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0;
+  letter-spacing: -0.01em;
 }
 
-/* TradingView-style thin scrollbars */
+/* Refined thin scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -91,12 +102,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #4A4A4A;
-  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #5E5E5E;
+  background: rgba(255, 255, 255, 0.28);
 }
 
 /* Prevent unintended text selection while drawing on chart */
@@ -120,7 +131,7 @@
   backface-visibility: hidden;
 }
 
-/* TradingView toolbar button & menu primitives — inside @layer components so Tailwind responsive utilities (.hidden, .sm:inline-flex) ALWAYS win! */
+/* Unified Studio UI Primitives — inside @layer components so Tailwind responsive utilities ALWAYS win */
 @layer components {
   .tv-btn {
     display: inline-flex;
@@ -129,23 +140,24 @@
     gap: 6px;
     height: 38px;
     padding: 0 8px;
-    border-radius: 4px;
-    color: #DBDBDB;
-    font-size: 14px;
+    border-radius: 6px;
+    color: #D5D8E0;
+    font-size: 13px;
+    font-weight: 500;
     white-space: nowrap;
-    transition: background-color 0.08s ease, color 0.08s ease, transform 0.08s ease;
+    transition: background-color 0.1s ease, color 0.1s ease, transform 0.08s ease;
     touch-action: manipulation;
   }
   .tv-btn:hover {
-    background-color: #2E2E2E;
-    color: #F2F2F2;
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #F4F5F7;
   }
   .tv-btn:active {
-    background-color: #383838;
-    transform: scale(0.96);
+    background-color: rgba(255, 255, 255, 0.11);
+    transform: scale(0.97);
   }
   .tv-btn:disabled {
-    opacity: 0.3;
+    opacity: 0.35;
     pointer-events: none;
   }
   .tv-btn-icon {
@@ -154,51 +166,89 @@
   }
   .tv-sep {
     width: 1px;
-    height: 22px;
+    height: 20px;
     margin: 0 4px;
-    background-color: #2E2E2E;
+    background-color: rgba(255, 255, 255, 0.09);
     flex-shrink: 0;
   }
 
-  /* Glassmorphic TradingView dropdown menu with smooth micro-entrance */
+  /* Unified Studio Dropdown / Popover Menu */
   .tv-menu {
-    background-color: rgba(24, 24, 28, 0.94);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32), 0 14px 36px rgba(0, 0, 0, 0.62);
+    background-color: rgba(20, 22, 27, 0.96);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 10px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38), 0 18px 44px rgba(0, 0, 0, 0.68);
     padding: 6px 0;
-    font-size: 14px;
-    color: #DBDBDB;
-    animation: tvMenuEnter 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+    font-size: 13px;
+    color: #E2E4EA;
+    animation: tvMenuEnter 0.14s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .tv-menu-item {
     display: flex;
     align-items: center;
     width: 100%;
-    height: 32px;
-    padding: 0 16px;
+    height: 34px;
+    padding: 0 14px;
     text-align: left;
     gap: 10px;
-    transition: background-color 0.1s ease;
+    font-size: 13px;
+    transition: background-color 0.1s ease, color 0.1s ease;
   }
   .tv-menu-item:hover {
-    background-color: rgba(255, 255, 255, 0.08);
-    color: #F2F2F2;
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #F4F5F7;
   }
   .tv-menu-title {
-    padding: 8px 16px 4px;
-    font-size: 11px;
-    color: #9598A1;
-    letter-spacing: 0.4px;
+    padding: 8px 14px 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #8E93A2;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
+  }
+
+  /* Unified Studio Modal Dialog Animation */
+  .studio-dialog-enter {
+    animation: studioDialogEnter 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Unified Studio Input Field */
+  .studio-input {
+    height: 36px;
+    background-color: #0E1015;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 8px;
+    color: #F4F5F7;
+    font-size: 13px;
+    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  }
+  .studio-input::placeholder {
+    color: #787E8F;
+  }
+  .studio-input:focus,
+  .studio-input:focus-within {
+    outline: none;
+    border-color: rgba(41, 98, 255, 0.72);
+    box-shadow: 0 0 0 2px rgba(41, 98, 255, 0.16);
   }
 
   @keyframes tvMenuEnter {
     from {
       opacity: 0;
-      transform: translateY(3px) scale(0.985);
+      transform: translateY(4px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes studioDialogEnter {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.985);
     }
     to {
       opacity: 1;
@@ -241,15 +291,7 @@
       width: 34px;
     }
     .tv-menu-item {
-      height: 40px;
+      height: 38px;
     }
-  }
-}
-
-@media (max-width: 639px) {
-  input,
-  select,
-  textarea {
-    font-size: 16px;
   }
 }

@@ -1,6 +1,13 @@
 import React, { useEffect } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, HelpCircle } from 'lucide-react';
 import { useTradingStore } from '../store/useTradingStore';
+import {
+  StudioButton,
+  StudioModal,
+  StudioModalBackdrop,
+  StudioModalFooter,
+  StudioModalHeader,
+} from './ui/StudioModal';
 
 export const ConfirmDialog: React.FC = () => {
   const confirmDialog = useTradingStore((s) => s.confirmDialog);
@@ -22,65 +29,53 @@ export const ConfirmDialog: React.FC = () => {
   if (!confirmDialog) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-dialog-title"
-      data-testid="confirm-dialog"
-      className="fixed inset-0 z-[70] bg-black/65 flex items-center justify-center p-4"
-      onClick={closeConfirm}
-    >
-      <div
-        className="w-full max-w-[400px] bg-[#1E1E1E] border border-[#2E2E2E] rounded-md shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+    <StudioModalBackdrop onClose={closeConfirm} align="center" zIndexClass="z-[70]">
+      <StudioModal
+        size="sm"
+        sheetOnMobile={false}
+        ariaLabelledBy="confirm-dialog-title"
+        testId="confirm-dialog"
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
-          <div className="flex items-center gap-2">
-            {confirmDialog.danger && <AlertTriangle className="w-4 h-4 text-[#F23645]" />}
-            <h2 id="confirm-dialog-title" className="text-sm font-semibold text-[#F2F2F2]">
-              {confirmDialog.title}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={closeConfirm}
-            aria-label="Close confirmation"
-            className="p-1 rounded text-[#9598A1] hover:text-white hover:bg-[#2E2E2E]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <StudioModalHeader
+          icon={
+            confirmDialog.danger ? (
+              <AlertTriangle className="w-4 h-4" strokeWidth={1.85} />
+            ) : (
+              <HelpCircle className="w-4 h-4" strokeWidth={1.85} />
+            )
+          }
+          accent={confirmDialog.danger ? 'danger' : 'blue'}
+          title={confirmDialog.title}
+          titleId="confirm-dialog-title"
+          onClose={closeConfirm}
+          closeAriaLabel="Close confirmation"
+        />
 
-        <div className="px-4 py-4 text-xs leading-relaxed text-[#DBDBDB]">
+        <div className="px-4 py-4 text-[13px] leading-relaxed text-[#D5D8E0]">
           {confirmDialog.message}
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#2E2E2E] bg-[#0F0F0F]/60">
-          <button
-            type="button"
-            onClick={closeConfirm}
-            className="px-3 py-1.5 rounded text-xs font-medium bg-[#2E2E2E] hover:bg-[#3D3D3D] text-[#DBDBDB] transition-colors"
-          >
-            {confirmDialog.cancelLabel || 'Cancel'}
-          </button>
-          <button
-            type="button"
-            data-testid="confirm-dialog-accept"
-            onClick={() => {
-              const fn = confirmDialog.onConfirm;
-              closeConfirm();
-              fn();
-            }}
-            className={`px-3 py-1.5 rounded text-xs font-semibold text-white transition-colors ${
-              confirmDialog.danger
-                ? 'bg-[#F23645] hover:bg-[#D32F2F]'
-                : 'bg-[#2962FF] hover:bg-[#1E53E5]'
-            }`}
-          >
-            {confirmDialog.confirmLabel || 'Confirm'}
-          </button>
-        </div>
-      </div>
-    </div>
+        <StudioModalFooter
+          right={
+            <>
+              <StudioButton variant="secondary" onClick={closeConfirm}>
+                {confirmDialog.cancelLabel || 'Cancel'}
+              </StudioButton>
+              <StudioButton
+                variant={confirmDialog.danger ? 'danger' : 'primary'}
+                data-testid="confirm-dialog-accept"
+                onClick={() => {
+                  const fn = confirmDialog.onConfirm;
+                  closeConfirm();
+                  fn();
+                }}
+              >
+                {confirmDialog.confirmLabel || 'Confirm'}
+              </StudioButton>
+            </>
+          }
+        />
+      </StudioModal>
+    </StudioModalBackdrop>
   );
 };

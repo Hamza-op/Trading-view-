@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Keyboard, Search, X } from 'lucide-react';
+import { Keyboard } from 'lucide-react';
 import { useTradingStore } from '../store/useTradingStore';
+import {
+  StudioModal,
+  StudioModalBackdrop,
+  StudioModalHeader,
+  StudioSearchInput,
+} from './ui/StudioModal';
 
 interface ShortcutItem {
   keys: string[];
@@ -122,83 +128,55 @@ export const ShortcutsModal: React.FC = () => {
   if (activeModal !== 'shortcuts') return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="shortcuts-modal-title"
-      data-testid="shortcuts-modal"
-      className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={() => setActiveModal(null)}
-    >
-      <div
-        className="w-full max-w-[740px] max-h-[90dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+    <StudioModalBackdrop onClose={() => setActiveModal(null)}>
+      <StudioModal
+        size="xl"
+        ariaLabelledBy="shortcuts-modal-title"
+        testId="shortcuts-modal"
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#2E2E2E]">
-          <div className="flex items-center gap-2">
-            <Keyboard className="w-4 h-4 text-[#2962FF]" />
-            <h2 id="shortcuts-modal-title" className="text-sm font-semibold text-[#F2F2F2]">
-              Keyboard Shortcuts
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveModal(null)}
-            aria-label="Close shortcuts"
-            className="p-1 rounded text-[#9598A1] hover:text-white hover:bg-[#2E2E2E]"
-          >
-            <X className="w-4 h-4" />
-          </button>
+        <StudioModalHeader
+          icon={<Keyboard className="w-4 h-4" strokeWidth={1.85} />}
+          accent="blue"
+          title="Keyboard Shortcuts"
+          titleId="shortcuts-modal-title"
+          onClose={() => setActiveModal(null)}
+          closeAriaLabel="Close shortcuts"
+        />
+
+        <div className="px-4 py-3 bg-[#14161B] border-b border-white/[0.07] shrink-0">
+          <StudioSearchInput
+            autoFocus
+            value={query}
+            onChange={setQuery}
+            placeholder="Search shortcuts (e.g. invert, copy, magnet, replay, zoom)..."
+            testId="shortcuts-search-input"
+            clearAriaLabel="Clear shortcut search"
+          />
         </div>
 
-        <div className="px-4 py-2.5 border-b border-[#2E2E2E] bg-[#161616]">
-          <div className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 text-[#9598A1] absolute left-2.5 pointer-events-none" />
-            <input
-              type="text"
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search shortcuts (e.g. invert, copy, magnet, replay, zoom)..."
-              data-testid="shortcuts-search-input"
-              className="w-full pl-8 pr-7 py-1.5 rounded bg-[#0F0F0F] border border-[#2E2E2E] focus:border-[#2962FF] outline-none text-xs text-[#F2F2F2] placeholder-[#9598A1]"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Clear shortcut search"
-                className="absolute right-2 text-[#9598A1] hover:text-[#F2F2F2]"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex-1 min-h-0 p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-5 pb-[env(safe-area-inset-bottom)]">
+        <div className="flex-1 min-h-0 p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-5 pb-[max(16px,env(safe-area-inset-bottom))]">
           {filteredGroups.length === 0 ? (
-            <div className="col-span-full py-8 text-center text-xs text-[#9598A1]">
+            <div className="col-span-full py-10 text-center text-[12.5px] text-[#8E93A2]">
               No shortcuts match &ldquo;{query}&rdquo;
             </div>
           ) : (
             filteredGroups.map((group) => (
               <div key={group.title} className="space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8E93A2]">
                   {group.title}
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-0.5">
                   {group.items.map((item) => (
                     <div
                       key={item.desc}
-                      className="flex items-center justify-between gap-2 text-xs text-[#DBDBDB] py-1 border-b border-[#2E2E2E]/50"
+                      className="flex items-center justify-between gap-2 text-[12.5px] text-[#D5D8E0] py-1.5 border-b border-white/[0.05]"
                     >
                       <span>{item.desc}</span>
                       <div className="flex items-center gap-1 shrink-0">
                         {item.keys.map((k) => (
                           <kbd
                             key={k}
-                            className="px-1.5 py-0.5 rounded bg-[#0F0F0F] border border-[#3D3D3D] text-[10px] font-mono text-[#F2F2F2]"
+                            className="px-1.5 py-0.5 rounded-md bg-[#0E1015] border border-white/[0.1] text-[10.5px] font-medium text-[#E2E4EA]"
                           >
                             {k}
                           </kbd>
@@ -211,7 +189,7 @@ export const ShortcutsModal: React.FC = () => {
             ))
           )}
         </div>
-      </div>
-    </div>
+      </StudioModal>
+    </StudioModalBackdrop>
   );
 };

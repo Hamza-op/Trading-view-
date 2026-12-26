@@ -29,6 +29,11 @@ import {
   normalizeUsername,
 } from '../data/profileStorage';
 import { buildTeamInviteUrl, testGitHubConnection } from '../data/githubSync';
+import {
+  StudioModal,
+  StudioModalBackdrop,
+  StudioModalHeader,
+} from './ui/StudioModal';
 
 function formatRelativeTime(ts: number | null): string {
   if (!ts || !Number.isFinite(ts) || ts <= 0) return 'Synced on GitHub';
@@ -217,69 +222,55 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   };
 
   return (
-    <div
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Team Profile Switcher"
-        data-testid="profile-modal"
-        className="w-full max-w-xl max-h-[90dvh] flex flex-col bg-[#1E1E1E] border border-[#2E2E2E] rounded-t-xl sm:rounded-md shadow-2xl overflow-hidden text-xs"
+    <StudioModalBackdrop onClose={onClose}>
+      <StudioModal
+        size="lg"
+        ariaLabel="Team Profile Switcher"
+        testId="profile-modal"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#2E2E2E] shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <h2 className="text-sm font-semibold text-[#F2F2F2] whitespace-nowrap flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-[#2962FF]" />
-              <span>Team Profiles</span>
-            </h2>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setTab('profiles')}
-                className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                  tab === 'profiles'
-                    ? 'bg-[#2962FF] text-white'
-                    : 'text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#2E2E2E]/60'
-                }`}
-              >
-                Profiles ({knownProfiles.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('github')}
-                className={`px-2.5 py-1 rounded text-xs font-medium transition-colors flex items-center gap-1 ${
-                  tab === 'github'
-                    ? 'bg-[#2962FF] text-white'
-                    : 'text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#2E2E2E]/60'
-                }`}
-              >
-                <GitBranch className="w-3.5 h-3.5" />
-                <span>GitHub Sync</span>
-                {ghConfig.token && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#089981]" />
-                )}
-              </button>
-            </div>
-          </div>
+        <StudioModalHeader
+          icon={<Users className="w-4 h-4" strokeWidth={1.85} />}
+          accent="blue"
+          title="Team Profiles"
+          badge={`${knownProfiles.length} profiles`}
+          onClose={onClose}
+          closeAriaLabel="Close Team Profiles"
+        />
+
+        {/* Studio Segmented Tab Strip */}
+        <div className="flex items-center gap-1 px-4 py-2 bg-[#14161B] border-b border-white/[0.07] shrink-0">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close Team Profiles"
-            className="p-1 rounded text-[#9598A1] hover:text-[#DBDBDB] hover:bg-[#2E2E2E]"
+            onClick={() => setTab('profiles')}
+            className={`h-7 px-3 rounded-lg text-[12px] font-medium transition-all ${
+              tab === 'profiles'
+                ? 'bg-[#2962FF] text-white shadow-[0_1px_8px_rgba(41,98,255,0.35)]'
+                : 'bg-white/[0.04] border border-white/[0.06] text-[#9EA3B0] hover:text-[#F4F5F7] hover:bg-white/[0.08]'
+            }`}
           >
-            <X className="w-4 h-4" />
+            Profiles ({knownProfiles.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('github')}
+            className={`h-7 px-3 rounded-lg text-[12px] font-medium transition-all inline-flex items-center gap-1.5 ${
+              tab === 'github'
+                ? 'bg-[#2962FF] text-white shadow-[0_1px_8px_rgba(41,98,255,0.35)]'
+                : 'bg-white/[0.04] border border-white/[0.06] text-[#9EA3B0] hover:text-[#F4F5F7] hover:bg-white/[0.08]'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>GitHub Sync</span>
+            {ghConfig.token && (
+              <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+            )}
           </button>
         </div>
 
         {tab === 'profiles' ? (
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 pb-[env(safe-area-inset-bottom)]">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 pb-[max(16px,env(safe-area-inset-bottom))]">
             {/* Active Profile Summary Banner */}
-            <div className="rounded-md bg-[#0F0F0F] border border-[#2E2E2E] p-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="rounded-xl bg-[#0E1015] border border-white/[0.07] p-3.5 flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-inner"
@@ -762,7 +753,7 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </StudioModal>
+    </StudioModalBackdrop>
   );
 };
