@@ -1701,6 +1701,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       width: host.clientWidth || 800,
       height: host.clientHeight || 500,
       layout: {
+        attributionLogo: false,
         background:
           chartSettings.backgroundType === 'gradient'
             ? {
