@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
 import { PriceScaleModeType } from '../data/types';
 import { SessionStatus } from './sessionClock';
+import { EngineHudPill } from '../components/EngineHudPill';
 
 export type RangePreset = '1D' | '5D' | '1M' | '3M' | '6M' | 'YTD' | '1Y' | '3Y' | 'ALL';
 
@@ -30,6 +31,7 @@ interface ChartBottomStripProps {
   clockText?: string;
   timezone?: string;
   sessionStatus?: SessionStatus;
+  showEngineHud?: boolean;
   priceScaleMode: PriceScaleModeType;
   autoScale: boolean;
   showMaximizeBtn?: boolean;
@@ -50,6 +52,7 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
   clockText,
   timezone,
   sessionStatus,
+  showEngineHud = false,
   priceScaleMode,
   autoScale,
   showMaximizeBtn = false,
@@ -112,8 +115,10 @@ export const ChartBottomStrip: React.FC<ChartBottomStripProps> = ({
       </button>
     </div>
 
-    {/* Right: Live Session Pill + Timezone Clock + Scale Controls (%, log, auto) + Reset/Maximize */}
+    {/* Right: Rust WASM HUD + Live Session Pill + Timezone Clock + Scale Controls (%, log, auto) + Reset/Maximize */}
     <div className="flex items-center gap-0.5 shrink-0">
+      {showEngineHud && <EngineHudPill />}
+
       {sessionStatus && (
         <div
           data-testid={`session-status-pill-${paneId}`}

@@ -1,3 +1,5 @@
+import { wasmCombineBidAskMid } from '../src/engine/rustDataEngine.ts';
+
 export interface PriceCandleBar {
   time: number; // UTC seconds
   open: number;
@@ -85,6 +87,8 @@ export function combineBidAskToMidCandles(
   decimals?: number
 ): PriceCandleBar[] {
   if (bidBars.length === 0 && askBars.length === 0) return [];
+  const wasmMid = wasmCombineBidAskMid(bidBars, askBars, decimals);
+  if (wasmMid) return wasmMid;
   if (askBars.length === 0) {
     return decimals == null
       ? bidBars.slice()

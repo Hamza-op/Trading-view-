@@ -33,6 +33,7 @@ import {
   pipsToPrice,
 } from '../data/instruments';
 import { getImportedChartCandles } from '../data/realDatasetHelpers';
+import { prefetchChartWindow } from '../data/marketClient';
 import { formatTimestampInTz } from '../chart/transforms';
 import { useTradingStore } from '../store/useTradingStore';
 import { SymbolBadge } from './SymbolBadge';
@@ -494,6 +495,16 @@ export const RightSidebar: React.FC = () => {
                               <button
                                 key={inst.id}
                                 type="button"
+                                onPointerEnter={() => {
+                                  if (!replayActive && !isBlindHidden && inst.id !== activePane.symbol) {
+                                    prefetchChartWindow(inst.id, activePane.timeframe);
+                                  }
+                                }}
+                                onFocus={() => {
+                                  if (!replayActive && !isBlindHidden && inst.id !== activePane.symbol) {
+                                    prefetchChartWindow(inst.id, activePane.timeframe);
+                                  }
+                                }}
                                 onClick={() => {
                                   if (isBlindHidden) {
                                     showToast('Blind Mode active — click Reveal to switch symbols');

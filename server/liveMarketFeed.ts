@@ -28,6 +28,7 @@ import {
   getBucketSessionRange,
   getUtcBucketStart,
 } from '../src/data/replayHelpers.ts';
+import { wasmMergeCandles } from '../src/engine/rustDataEngine.ts';
 
 export interface LiveCandleBar {
   time: number; // UTC seconds
@@ -210,16 +211,25 @@ export function aggregateLiveBars(
 export function mergeCandlesByTime(base: LiveCandleBar[], tail: LiveCandleBar[]): LiveCandleBar[] {
   if (tail.length === 0) return base;
   if (base.length === 0) return tail;
+  const wasmMerged = wasmMergeCandles(base, tail);
+  if (wasmMerged) return wasmMerged;
   const map = new Map<number, LiveCandleBar>();
   for (const c of base) map.set(c.time, c);
   for (const c of tail) map.set(c.time, c);
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
-const DUKASCOPY_MIN_INTERVAL_MS = 260;
-const DUKASCOPY_MAX_CONCURRENT = 2;
+const DUKASCOPY_MIN_INTERVAL_MS = Math.max(
+  40,
+  Number(process.env.DUKASCOPY_INTERVAL_MS) || 260
+);
+const DUKASCOPY_MAX_CONCURRENT = Math.max(
+  1,
+  Math.min(8, Number(process.env.DUKASCOPY_CONCURRENCY) || 2)
+);
 let dukaActive = 0;
 let dukaNextAllowedAt = 0;
+let dukaAdaptivePenaltyMs = 0;
 const dukaWaiters: Array<() => void> = [];
 
 async function acquireDukascopySlot(): Promise<void> {
@@ -229,7 +239,8 @@ async function acquireDukascopySlot(): Promise<void> {
   dukaActive++;
   const now = Date.now();
   const waitMs = Math.max(0, dukaNextAllowedAt - now);
-  dukaNextAllowedAt = Math.max(now, dukaNextAllowedAt) + DUKASCOPY_MIN_INTERVAL_MS;
+  dukaNextAllowedAt =
+    Math.max(now, dukaNextAllowedAt) + DUKASCOPY_MIN_INTERVAL_MS + dukaAdaptivePenaltyMs;
   if (waitMs > 0) {
     await new Promise((r) => setTimeout(r, waitMs));
   }
@@ -272,7 +283,12 @@ async function fetchDukascopySide(
         signal: AbortSignal.timeout(12_000),
       });
       status = res.status;
-      if (res.ok) {
+      if (status === 429) {
+        dukaAdaptivePenaltyMs = Math.min(400, dukaAdaptivePenaltyMs + 90);
+      } else if (res.ok) {
+        if (dukaAdaptivePenaltyMs > 0) {
+          dukaAdaptivePenaltyMs = Math.max(0, dukaAdaptivePenaltyMs - 15);
+        }
         const text = await res.text();
         const parsed = parseDukascopyJsonpBars(text);
         if (parsed.length > 0 || attempt === maxAttempts - 1) return parsed;

@@ -6,15 +6,53 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund --legacy-peer-deps
-      - run: npx tsc --noEmit
-      - run: npm test
-      - run: npm run build
+
+      - name: Cache node_modules
+        id: node-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package.json') }}
+
+      - name: Install dependencies
+        if: steps.node-cache.outputs.cache-hit != 'true'
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+
+      - name: Cache Rust WASM build
+        id: wasm-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            rust-engine/target
+            public/wasm/quant_engine.wasm
+          key: rust-wasm-${{ runner.os }}-${{ hashFiles('rust-engine/**') }}
+
+      - name: Compile Rust WebAssembly engine
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npm run build:wasm
+
+      - name: Typecheck, test, and build in parallel (Rust Rolldown + Rust WASM)
+        run: |
+          npx tsc --noEmit & PID_TSC=$!
+          npm test & PID_TEST=$!
+          npm run build & PID_BUILD=$!
+          RC=0
+          wait $PID_TSC || RC=1
+          wait $PID_TEST || RC=1
+          wait $PID_BUILD || RC=1
+          exit $RC

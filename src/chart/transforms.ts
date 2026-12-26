@@ -1,10 +1,15 @@
 import { Candle, TimezoneId } from '../data/types';
+import { wasmToHeikinAshi } from '../engine/rustDataEngine';
 
 /**
- * Computes Heikin Ashi candles from standard OHLC candles.
+ * Computes Heikin Ashi candles from standard OHLC candles (Rust WASM accelerated when ready).
  */
 export function toHeikinAshi(candles: Candle[]): Candle[] {
   if (candles.length === 0) return [];
+  if (candles.length >= 64) {
+    const wasmOut = wasmToHeikinAshi(candles);
+    if (wasmOut) return wasmOut;
+  }
   const result: Candle[] = [];
   let prevHaOpen = (candles[0].open + candles[0].close) / 2;
   let prevHaClose = (candles[0].open + candles[0].high + candles[0].low + candles[0].close) / 4;

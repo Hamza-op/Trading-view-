@@ -32,6 +32,7 @@ import {
 import { ChartType, LayoutMode, Timeframe } from '../data/types';
 import { INSTRUMENT_LIST, TIMEFRAMES, getDisplayTicker } from '../data/instruments';
 import { getAvatarInitials } from '../data/profileStorage';
+import { prefetchChartWindow } from '../data/marketClient';
 import { useTradingStore } from '../store/useTradingStore';
 
 interface TopToolbarProps {
@@ -195,7 +196,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const barRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
+    const onDocClick = (e: PointerEvent) => {
       if (barRef.current && !barRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
       }
@@ -203,10 +204,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
-    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('pointerdown', onDocClick);
     document.addEventListener('fullscreenchange', onFsChange);
     return () => {
-      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('pointerdown', onDocClick);
       document.removeEventListener('fullscreenchange', onFsChange);
     };
   }, []);
@@ -257,6 +258,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     <div key={tf} className="tv-menu-item group">
       <button
         type="button"
+        onPointerEnter={() => {
+          if (!replayActive && tf !== activePane.timeframe) {
+            prefetchChartWindow(activePane.symbol, tf);
+          }
+        }}
+        onFocus={() => {
+          if (!replayActive && tf !== activePane.timeframe) {
+            prefetchChartWindow(activePane.symbol, tf);
+          }
+        }}
         onClick={() => {
           setPaneTimeframe(activePane.id, tf);
           setOpenMenu(null);
@@ -291,8 +302,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
       className="h-[44px] sm:h-[38px] shrink-0 bg-[#0F0F0F] flex items-center justify-between pl-1 pr-1 sm:pr-1.5 gap-0.5 sm:gap-1 select-none z-[40] w-full overflow-visible"
     >
       {/* Left cluster */}
-      <div className="flex items-center min-w-0 h-full">
-        {/* Team Profile Switcher & Live Sync Status Pill */}
+      <div className="flex items-center flex-1 min-w-0 h-full gap-0 sm:gap-0.5">
+        {/* Team Profile Switcher & Live Sync Status Pill (on < 440px accessible inside mobile More menu) */}
         <button
           type="button"
           data-testid="toolbar-profile-btn"
@@ -313,7 +324,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
               : 'Pick your username to load & auto-save all settings'
           }
           aria-label="Team Profile Switcher"
-          className="tv-btn shrink-0 !px-1.5 sm:!px-2 gap-1.5"
+          className="tv-btn hidden min-[440px]:inline-flex shrink-0 !px-1.5 sm:!px-2 gap-1.5"
         >
           <span
             className="relative w-[22px] h-[22px] rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
@@ -362,14 +373,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           data-testid="toolbar-symbol-btn"
           onClick={handleOpenSymbolSearch}
           title={isBlindHidden ? 'Symbol hidden during Blind Mode' : 'Symbol Search (Ctrl+K)'}
-          className={`tv-btn shrink-0 !px-1.5 sm:!px-2.5 max-w-[106px] sm:max-w-none ${isBlindHidden ? '!text-[#F7A600]' : ''}`}
+          className={`tv-btn min-w-0 shrink !px-1.5 sm:!px-2.5 max-w-[112px] sm:max-w-none !gap-1 sm:!gap-1.5 ${isBlindHidden ? '!text-[#F7A600]' : ''}`}
         >
           {isBlindHidden ? (
-            <EyeOff className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0" strokeWidth={1.5} />
+            <EyeOff className="w-[16px] h-[16px] sm:w-[18px] sm:h-[18px] shrink-0" strokeWidth={1.5} />
           ) : (
-            <Search className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] text-[#DBDBDB] shrink-0" strokeWidth={1.5} />
+            <Search className="w-[16px] h-[16px] sm:w-[18px] sm:h-[18px] text-[#DBDBDB] shrink-0" strokeWidth={1.5} />
           )}
-          <span className="font-semibold text-[13px] sm:text-[14px] text-[#F2F2F2] uppercase truncate">{displayTicker}</span>
+          <span className="font-semibold text-[12.5px] sm:text-[14px] text-[#F2F2F2] uppercase truncate">{displayTicker}</span>
         </button>
 
         {!isBlindHidden && activePane.symbol === 'USDJPY' && (
@@ -395,6 +406,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
               <button
                 key={tf}
                 type="button"
+                onPointerEnter={() => {
+                  if (!replayActive && tf !== activePane.timeframe) {
+                    prefetchChartWindow(activePane.symbol, tf);
+                  }
+                }}
+                onFocus={() => {
+                  if (!replayActive && tf !== activePane.timeframe) {
+                    prefetchChartWindow(activePane.symbol, tf);
+                  }
+                }}
                 onClick={() => setPaneTimeframe(activePane.id, tf)}
                 title={TF_LONG_LABEL[tf]}
                 className={`tv-btn !px-[5px] !text-[13px] ${
@@ -411,12 +432,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
               type="button"
               onClick={() => setOpenMenu(openMenu === 'tf' ? null : 'tf')}
               aria-label="Select Timeframe"
-              className={`tv-btn !px-1.5 ${openMenu === 'tf' ? 'bg-[#2E2E2E]' : ''}`}
+              className={`tv-btn !px-1 sm:!px-1.5 !gap-0.5 sm:!gap-1 ${openMenu === 'tf' ? 'bg-[#2E2E2E]' : ''}`}
             >
-              <span className={`text-[#2962FF] ${activeIsFav ? 'xl:hidden' : ''}`}>
+              <span className={`text-[13px] sm:text-[14px] text-[#2962FF] ${activeIsFav ? 'xl:hidden' : ''}`}>
                 {TF_LABEL[activePane.timeframe]}
               </span>
-              <ChevronDown className="w-4 h-4 text-[#DBDBDB]" strokeWidth={1.5} />
+              <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#DBDBDB]" strokeWidth={1.5} />
             </button>
 
             {openMenu === 'tf' && (
@@ -527,7 +548,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           onClick={() => setActiveModal('indicators')}
           title="Indicators, metrics, and strategies"
           aria-label="Indicators"
-          className="tv-btn shrink-0"
+          className="tv-btn shrink-0 !w-[32px] sm:!w-[34px] lg:!w-auto !px-0 lg:!px-2"
         >
           <Activity {...ICON} />
           <span className="hidden lg:inline">Indicators</span>
@@ -564,7 +585,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           data-testid="toolbar-replay-btn"
           onClick={toggleReplayMode}
           title="Bar Replay"
-          className={`tv-btn shrink-0 ${replayActive ? '!text-[#2962FF]' : ''}`}
+          className={`tv-btn shrink-0 !w-[32px] sm:!w-[34px] lg:!w-auto !px-0 lg:!px-2 ${replayActive ? '!text-[#2962FF]' : ''}`}
         >
           <Rewind {...ICON} />
           <span className="hidden lg:inline">Replay</span>
@@ -693,7 +714,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           onClick={() => setActiveModal('settings')}
           title="Settings"
           aria-label="Chart Settings"
-          className="tv-btn tv-btn-icon"
+          className="tv-btn tv-btn-icon hidden min-[350px]:inline-flex !w-[32px] sm:!w-[34px]"
         >
           <Settings {...ICON} />
         </button>
@@ -749,7 +770,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           type="button"
           data-testid="toolbar-trade-btn"
           onClick={() => setOrderPanelOpen(!orderPanelOpen)}
-          className={`ml-1 sm:ml-1.5 h-[30px] px-2.5 sm:px-3.5 rounded-md text-[13px] sm:text-[14px] font-medium whitespace-nowrap transition-colors ${
+          className={`ml-0.5 sm:ml-1.5 h-[28px] sm:h-[30px] px-2 sm:px-3.5 rounded-md text-[12.5px] sm:text-[14px] font-medium whitespace-nowrap transition-colors ${
             orderPanelOpen
               ? 'bg-[#1E53E5] text-white'
               : 'bg-[#2962FF] text-white hover:bg-[#1E53E5]'
@@ -763,7 +784,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           onClick={() => setRightSidebarOpen(!rightSidebarOpen)}
           title="Toggle watchlist"
           aria-label="Toggle Right Sidebar"
-          className={`tv-btn tv-btn-icon md:hidden relative ${rightSidebarOpen ? '!text-[#2962FF]' : ''}`}
+          className={`tv-btn tv-btn-icon !w-[32px] sm:!w-[34px] md:hidden relative ${rightSidebarOpen ? '!text-[#2962FF]' : ''}`}
         >
           <PanelRight {...ICON} />
           {activeAlertsCount > 0 && (
@@ -777,9 +798,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
             type="button"
             onClick={() => setOpenMenu(openMenu === 'mobileMore' ? null : 'mobileMore')}
             aria-label="More Actions"
-            className={`tv-btn tv-btn-icon ${openMenu === 'mobileMore' ? 'bg-[#2E2E2E]' : ''}`}
+            className={`tv-btn tv-btn-icon !w-[30px] relative ${openMenu === 'mobileMore' ? 'bg-[#2E2E2E]' : ''}`}
           >
             <MoreVertical className="w-[18px] h-[18px]" strokeWidth={1.6} />
+            {activeProfileUsername && profileSyncStatus === 'error' && (
+              <span className="min-[440px]:hidden absolute top-1.5 right-1 w-2 h-2 rounded-full bg-[#F23645]" />
+            )}
           </button>
 
           {openMenu === 'mobileMore' && (
@@ -794,6 +818,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
               >
                 <User className="w-4 h-4 text-[#2962FF]" />
                 <span>{activeProfileUsername ? `@${activeProfileUsername}` : 'Team Profile'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setActiveModal('settings');
+                }}
+                className="tv-menu-item"
+              >
+                <Settings className="w-4 h-4 text-[#9598A1]" />
+                <span>Chart Settings</span>
               </button>
               <button
                 type="button"

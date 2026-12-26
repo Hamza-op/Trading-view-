@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { INSTRUMENTS, pipsToPrice } from './data/instruments';
 import { startLiveFeedClient } from './data/liveFeedClient';
@@ -6,6 +6,7 @@ import { useTradingStore } from './store/useTradingStore';
 import { ChartViewport } from './chart/ChartViewport';
 import { isQuickIntervalStartKey } from './chart/intervalParser';
 import { TopToolbar } from './components/TopToolbar';
+import { QuickTimeframeStrip } from './components/QuickTimeframeStrip';
 import { LeftDrawingToolbar } from './components/LeftDrawingToolbar';
 import { FloatingFavoritesBar } from './components/FloatingFavoritesBar';
 import { FloatingPropertiesBar } from './components/FloatingPropertiesBar';
@@ -13,36 +14,35 @@ import { RightToolRail } from './components/RightToolRail';
 import { ReplayBar } from './components/ReplayBar';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { BottomDrawer } from './components/BottomDrawer';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-// Lazy-load heavy panels & modals so the initial chart paints fast
-const BottomDrawer = lazy(() =>
-  import('./components/BottomDrawer').then((m) => ({ default: m.BottomDrawer }))
-);
-const OrderPanel = lazy(() =>
+// Lazy-load secondary panels & modals with retry + stale-deploy chunk recovery
+const OrderPanel = lazyWithRetry(() =>
   import('./components/OrderPanel').then((m) => ({ default: m.OrderPanel }))
 );
-const RightSidebar = lazy(() =>
+const RightSidebar = lazyWithRetry(() =>
   import('./components/RightSidebar').then((m) => ({ default: m.RightSidebar }))
 );
-const Modals = lazy(() =>
+const Modals = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.Modals }))
 );
-const DataManagerModal = lazy(() =>
+const DataManagerModal = lazyWithRetry(() =>
   import('./components/DataManagerModal').then((m) => ({ default: m.DataManagerModal }))
 );
-const DrawingSettingsModal = lazy(() =>
+const DrawingSettingsModal = lazyWithRetry(() =>
   import('./components/DrawingSettingsModal').then((m) => ({ default: m.DrawingSettingsModal }))
 );
-const ShortcutsModal = lazy(() =>
+const ShortcutsModal = lazyWithRetry(() =>
   import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
 );
-const CommandPalette = lazy(() =>
+const CommandPalette = lazyWithRetry(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
-const QuickIntervalModal = lazy(() =>
+const QuickIntervalModal = lazyWithRetry(() =>
   import('./components/QuickIntervalModal').then((m) => ({ default: m.QuickIntervalModal }))
 );
-const ProfileModal = lazy(() =>
+const ProfileModal = lazyWithRetry(() =>
   import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
 );
 
@@ -162,12 +162,15 @@ export default function App() {
       return () => stopLiveFeed();
     }
     const mq = window.matchMedia('(max-width: 767px)');
+    const coarseMq = window.matchMedia('(pointer: coarse)');
     const handleViewport = (matches: boolean) => {
       if (matches) {
         useTradingStore.getState().setRightSidebarOpen(false);
       }
     };
-    handleViewport(mq.matches);
+    // On mobile phones (including Chrome "Desktop site" mode where width is ~980px),
+    // start with the right sidebar closed so the chart is never crushed on touch screens.
+    handleViewport(mq.matches || (coarseMq.matches && window.innerWidth <= 1180));
     const onChange = (e: MediaQueryListEvent) => handleViewport(e.matches);
     mq.addEventListener('change', onChange);
     return () => {
@@ -831,8 +834,9 @@ export default function App() {
         {/* Left Drawing Toolbar */}
         <LeftDrawingToolbar />
 
-        {/* Center Column: Charts Grid + Collapsible Bottom Drawer */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0 relative gap-[4px]">
+        {/* Center Column: Quick Mobile/Tablet TF Strip + Charts Grid + Collapsible Bottom Drawer */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 relative gap-[2px] md:gap-[4px]">
+          <QuickTimeframeStrip />
           <div className={`flex-1 min-h-0 grid gap-[3px] bg-[#2E2E2E] ${gridClass}`}>
             {visiblePanes.map((pane, idx) => (
               <div
@@ -858,23 +862,27 @@ export default function App() {
           </div>
 
           {/* Collapsible Bottom Analytics / Trading Panel / Journal / Runs / Strategy Drawer */}
-          <Suspense fallback={<div className="h-[38px] shrink-0 bg-[#0F0F0F]" />}>
+          <ErrorBoundary scope="Bottom Drawer" compact>
             <BottomDrawer />
-          </Suspense>
+          </ErrorBoundary>
         </main>
 
         {/* Docked TradingView Order Panel (never obscures price axis or on-chart pills!) */}
         {orderPanelOpen && (
-          <Suspense fallback={null}>
-            <OrderPanel onCaptureScreenshot={captureActiveChart} />
-          </Suspense>
+          <ErrorBoundary scope="Order Panel" compact>
+            <Suspense fallback={null}>
+              <OrderPanel onCaptureScreenshot={captureActiveChart} />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* Collapsible Right Sidebar (Watchlist / Alerts / Object Tree / Data Window) */}
         {rightSidebarOpen && (
-          <Suspense fallback={null}>
-            <RightSidebar />
-          </Suspense>
+          <ErrorBoundary scope="Right Sidebar" compact>
+            <Suspense fallback={null}>
+              <RightSidebar />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* Far-Right Vertical Tool Rail */}
@@ -885,61 +893,63 @@ export default function App() {
       <FloatingFavoritesBar />
       <FloatingPropertiesBar />
       <ReplayBar />
-      {activeModal &&
-        activeModal !== 'data_manager' &&
-        activeModal !== 'shortcuts' &&
-        activeModal !== 'profile' && (
+      <ErrorBoundary scope="Modal Dialog" compact onResetExtra={() => setActiveModal(null)} resetExtraLabel="Close Modal">
+        {activeModal &&
+          activeModal !== 'data_manager' &&
+          activeModal !== 'shortcuts' &&
+          activeModal !== 'profile' && (
+            <Suspense fallback={null}>
+              <Modals />
+            </Suspense>
+          )}
+        {activeModal === 'profile' && (
           <Suspense fallback={null}>
-            <Modals />
+            <ProfileModal onClose={() => setActiveModal(null)} />
           </Suspense>
         )}
-      {activeModal === 'profile' && (
-        <Suspense fallback={null}>
-          <ProfileModal onClose={() => setActiveModal(null)} />
-        </Suspense>
-      )}
-      {activeModal === 'data_manager' && (
-        <Suspense fallback={null}>
-          <DataManagerModal />
-        </Suspense>
-      )}
-      {editingDrawingSettingsId && (
-        <Suspense fallback={null}>
-          <DrawingSettingsModal />
-        </Suspense>
-      )}
-      {activeModal === 'shortcuts' && (
-        <Suspense fallback={null}>
-          <ShortcutsModal />
-        </Suspense>
-      )}
-      {commandPaletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPalette
-            onClose={() => setCommandPaletteOpen(false)}
-            onSnapshot={handleSnapshot}
-            onResetChartView={() => useTradingStore.getState().triggerResetChart()}
-            onToggleMaximizePane={() => {
-              const st = useTradingStore.getState();
-              st.toggleMaximizePane(st.activePaneId);
-            }}
-          />
-        </Suspense>
-      )}
-      {quickIntervalValue != null && (
-        <Suspense fallback={null}>
-          <QuickIntervalModal
-            value={quickIntervalValue}
-            onChange={setQuickIntervalValue}
-            onSubmit={(tf) => {
-              const st = useTradingStore.getState();
-              st.setPaneTimeframe(st.activePaneId, tf);
-              st.showToast(`Timeframe switched to ${tf}`);
-            }}
-            onClose={() => setQuickIntervalValue(null)}
-          />
-        </Suspense>
-      )}
+        {activeModal === 'data_manager' && (
+          <Suspense fallback={null}>
+            <DataManagerModal />
+          </Suspense>
+        )}
+        {editingDrawingSettingsId && (
+          <Suspense fallback={null}>
+            <DrawingSettingsModal />
+          </Suspense>
+        )}
+        {activeModal === 'shortcuts' && (
+          <Suspense fallback={null}>
+            <ShortcutsModal />
+          </Suspense>
+        )}
+        {commandPaletteOpen && (
+          <Suspense fallback={null}>
+            <CommandPalette
+              onClose={() => setCommandPaletteOpen(false)}
+              onSnapshot={handleSnapshot}
+              onResetChartView={() => useTradingStore.getState().triggerResetChart()}
+              onToggleMaximizePane={() => {
+                const st = useTradingStore.getState();
+                st.toggleMaximizePane(st.activePaneId);
+              }}
+            />
+          </Suspense>
+        )}
+        {quickIntervalValue != null && (
+          <Suspense fallback={null}>
+            <QuickIntervalModal
+              value={quickIntervalValue}
+              onChange={setQuickIntervalValue}
+              onSubmit={(tf) => {
+                const st = useTradingStore.getState();
+                st.setPaneTimeframe(st.activePaneId, tf);
+                st.showToast(`Timeframe switched to ${tf}`);
+              }}
+              onClose={() => setQuickIntervalValue(null)}
+            />
+          </Suspense>
+        )}
+      </ErrorBoundary>
       <ConfirmDialog />
 
       {/* Toast Notification */}

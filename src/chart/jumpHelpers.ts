@@ -43,16 +43,16 @@ export function computeJumpVisibleRange(
 
   let barsInWindow = Math.max(1, total - lo);
 
-  // Higher timeframes (4H, 1D, 1W): 24h is only 1–6 bars — guarantee a clean analyzable context
-  const minReadableBars = tf === '1W' ? 32 : tf === '1D' ? 40 : tf === '4H' ? 42 : 24;
+  // Higher timeframes (4H, 1D, 1W, 1M): 24h is only 1–6 bars — guarantee a clean analyzable context
+  const minReadableBars =
+    tf === '1M' ? 24 : tf === '1W' ? 32 : tf === '1D' ? 40 : tf === '4H' ? 42 : 24;
   if (barsInWindow < minReadableBars) {
     barsInWindow = Math.min(total, minReadableBars);
   }
 
-  // Ultra-low timeframes (1m, 3m, or 5m on mobile): prevent crushing candles into < 3px hairlines
-  // while keeping the full 24h+ loaded directly to the left for seamless scroll!
+  // Prevent crushing candles into hairlines on narrow mobile screens while keeping full 24h+ scrollable
   const safePlotW = Math.max(220, viewportWidth - 76);
-  const maxReadableBars = Math.max(72, Math.floor(safePlotW / 3.4));
+  const maxReadableBars = Math.max(44, Math.floor(safePlotW / 4.2));
   if (barsInWindow > maxReadableBars) {
     barsInWindow = maxReadableBars;
   }

@@ -195,9 +195,15 @@ let activeSlots = 0;
 let nextAllowedAt = 0;
 const slotQueue: Array<() => void> = [];
 
-async function acquireSlot(): Promise<void> {
+async function acquireSlot(priority = false): Promise<void> {
   if (activeSlots >= MAX_CONCURRENT) {
-    await new Promise<void>((resolve) => slotQueue.push(resolve));
+    await new Promise<void>((resolve) => {
+      if (priority) {
+        slotQueue.unshift(resolve);
+      } else {
+        slotQueue.push(resolve);
+      }
+    });
   }
   activeSlots++;
   const now = Date.now();
@@ -222,7 +228,8 @@ function fetchDukascopyJsonpSide(
   interval: string,
   cursorMs: number,
   limit: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { priority?: boolean; timeoutMs?: number }
 ): Promise<Candle[]> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.resolve([]);
@@ -232,9 +239,10 @@ function fetchDukascopyJsonpSide(
   }
 
   const safeLimit = Math.min(2500, Math.max(2, Math.floor(limit)));
+  const timeoutMs = Math.max(2000, Math.min(15_000, options?.timeoutMs ?? 8_000));
 
   return (async () => {
-    await acquireSlot();
+    await acquireSlot(Boolean(options?.priority));
     if (signal?.aborted) {
       releaseSlot();
       return [];
@@ -285,7 +293,7 @@ function fetchDukascopyJsonpSide(
         signal.addEventListener('abort', onAbort, { once: true });
       }
 
-      const timer = setTimeout(() => finish([], true), 10_000);
+      const timer = setTimeout(() => finish([], true), timeoutMs);
 
       win[cbName] = (payload: unknown) => {
         finish(parseDukascopyRawRows(payload), false);
@@ -308,7 +316,11 @@ function fetchDukascopyJsonpSide(
         `&limit=${safeLimit}` +
         `&jsonp=${cbName}`;
 
-      (document.head || document.documentElement).appendChild(script);
+      try {
+        (document.head || document.documentElement).appendChild(script);
+      } catch {
+        finish([]);
+      }
     });
   })();
 }
@@ -331,7 +343,7 @@ export async function fetchBrowserDukascopyMidCandles(
   symbol: SymbolId,
   tf: Timeframe,
   limit: number,
-  options?: { cursorSec?: number; maxAgeMs?: number; signal?: AbortSignal }
+  options?: { cursorSec?: number; maxAgeMs?: number; signal?: AbortSignal; priority?: boolean; timeoutMs?: number }
 ): Promise<{ bars: Candle[]; bid: number | null; ask: number | null }> {
   const cfg = BROWSER_DUKASCOPY_SYMBOLS[symbol];
   if (!cfg || typeof window === 'undefined') {
@@ -373,12 +385,14 @@ export async function fetchBrowserDukascopyMidCandles(
     return { bars: res.bars, bid: res.bid, ask: res.ask };
   }
 
+  const sideOpts = { priority: options?.priority, timeoutMs: options?.timeoutMs };
+
   const work = (async (): Promise<CacheEntry> => {
     try {
       // Do not bind a single caller's AbortSignal to a shared coalesced fetch.
       const [bidBars, askBars] = await Promise.all([
-        fetchDukascopyJsonpSide(cfg.instrument, 'B', tfInfo.interval, cursorMs, fetchLimit),
-        fetchDukascopyJsonpSide(cfg.instrument, 'A', tfInfo.interval, cursorMs, fetchLimit),
+        fetchDukascopyJsonpSide(cfg.instrument, 'B', tfInfo.interval, cursorMs, fetchLimit, undefined, sideOpts),
+        fetchDukascopyJsonpSide(cfg.instrument, 'A', tfInfo.interval, cursorMs, fetchLimit, undefined, sideOpts),
       ]);
 
       let mid = combineDukascopyBidAskToMid(bidBars, askBars, cfg.decimals);

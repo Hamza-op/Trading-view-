@@ -61,7 +61,7 @@ export const LeftDrawingToolbar: React.FC = () => {
   const barRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const onOutside = (e: MouseEvent) => {
+    const onOutside = (e: PointerEvent) => {
       if (barRef.current && !barRef.current.contains(e.target as Node)) {
         setOpenFlyout(null);
       }
@@ -73,11 +73,11 @@ export const LeftDrawingToolbar: React.FC = () => {
       }
     };
     const onResize = () => setOpenFlyout(null);
-    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('pointerdown', onOutside);
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     return () => {
-      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('pointerdown', onOutside);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
     };
@@ -106,12 +106,13 @@ export const LeftDrawingToolbar: React.FC = () => {
         : 'text-[#DBDBDB] hover:bg-[#2E2E2E] hover:text-[#F2F2F2]'
     }`;
 
+  // Clear BottomDrawer (38px) + ChartBottomStrip (38px) + Time Axis (28px) + TV attribution logo (~42px + gap)
   const mobileFabBottom =
-    (bottomDrawerOpen ? bottomDrawerHeight + 88 : 92) + (replayActive ? 86 : 0);
+    (bottomDrawerOpen ? bottomDrawerHeight + 154 : 154) + (replayActive ? 86 : 0);
 
   return (
     <>
-      {/* Mobile Drawing Tools Floating Toggle Pill (gives chart 100% width on phones without covering bottom strip!) */}
+      {/* Mobile Drawing Tools Floating Toggle Pill (gives chart 100% width on phones without covering bottom strip or TV logo!) */}
       <button
         type="button"
         data-testid="mobile-draw-tools-toggle"
@@ -119,13 +120,13 @@ export const LeftDrawingToolbar: React.FC = () => {
         style={{ bottom: mobileFabBottom }}
         aria-label={mobileOpen ? 'Close Drawing Tools' : 'Open Drawing Tools'}
         title="Drawing Tools"
-        className={`md:hidden fixed left-2 z-[26] h-9 px-2.5 rounded-full border shadow-lg flex items-center gap-1.5 text-[12px] font-medium transition-colors ${
+        className={`md:hidden fixed left-2 z-[26] h-8 px-2.5 rounded-full border shadow-lg flex items-center gap-1.5 text-[12px] font-medium transition-colors ${
           mobileOpen || activeTool !== 'crosshair'
             ? 'bg-[#2962FF] border-[#2962FF] text-white'
             : 'bg-[#1E1E1E]/95 border-[#363A45] text-[#DBDBDB]'
         }`}
       >
-        <DrawingToolIcon tool={activeTool} className="w-5 h-5" />
+        <DrawingToolIcon tool={activeTool} className="w-4 h-4" />
         <span className="max-w-[90px] truncate">
           {mobileOpen ? 'Done' : activeTool === 'crosshair' ? 'Draw' : ALL_DRAWING_TOOLS[activeTool]?.label ?? 'Draw'}
         </span>
@@ -176,7 +177,7 @@ export const LeftDrawingToolbar: React.FC = () => {
               className={`absolute right-0 top-1/2 -translate-y-1/2 w-3.5 md:w-3 h-9 flex items-center justify-center rounded-l text-[#9598A1] hover:bg-[#2E2E2E] hover:text-[#F2F2F2] transition-opacity ${
                 openFlyout === group.category
                   ? 'opacity-100 bg-[#2E2E2E]'
-                  : 'opacity-80 md:opacity-0 md:group-hover/cat:opacity-100'
+                  : 'opacity-80 md:opacity-0 md:group-hover/cat:opacity-100 [@media(hover:none)]:opacity-85'
               }`}
             >
               <ChevronRight className="w-2.5 h-2.5" strokeWidth={2} />

@@ -1,4 +1,5 @@
 import { Candle } from '../data/types';
+import { wasmSanitizeCandles } from '../engine/rustDataEngine';
 
 /** O(log N) binary search for exact candle index by timestamp */
 export function findCandleIndexByTime(candles: Candle[], targetTime: number): number {
@@ -288,4 +289,160 @@ export function mapTimeToXMonotonic(
     return xNext - (1 - frac) * safeSpacing;
   }
   return null;
+}
+
+/**
+ * Ensures candles passed to Lightweight Charts v5 are strictly ascending by unique integer
+ * timestamp with valid finite positive OHLC values (O(N) zero-copy fast path when already clean).
+ */
+export function sanitizeCandlesForChart(candles: Candle[]): Candle[] {
+  const len = candles.length;
+  if (len === 0) return candles;
+
+  let alreadyClean = true;
+  let prevTime = -Infinity;
+  for (let i = 0; i < len; i++) {
+    const c = candles[i];
+    if (
+      !c ||
+      !Number.isFinite(c.time) ||
+      !Number.isFinite(c.open) ||
+      !Number.isFinite(c.high) ||
+      !Number.isFinite(c.low) ||
+      !Number.isFinite(c.close) ||
+      c.open <= 0 ||
+      c.high <= 0 ||
+      c.low <= 0 ||
+      c.close <= 0 ||
+      c.high < Math.max(c.open, c.close, c.low) ||
+      c.low > Math.min(c.open, c.close, c.high) ||
+      !Number.isFinite(c.volume) ||
+      c.volume < 0 ||
+      Math.floor(c.time) !== c.time ||
+      c.time <= prevTime
+    ) {
+      alreadyClean = false;
+      break;
+    }
+    prevTime = c.time;
+  }
+  if (alreadyClean) return candles;
+
+  if (len >= 128) {
+    const wasmFixed = wasmSanitizeCandles(candles);
+    if (wasmFixed) return wasmFixed;
+  }
+
+  const valid: Candle[] = [];
+  for (let i = 0; i < len; i++) {
+    const c = candles[i];
+    if (
+      !c ||
+      !Number.isFinite(c.time) ||
+      !Number.isFinite(c.open) ||
+      !Number.isFinite(c.high) ||
+      !Number.isFinite(c.low) ||
+      !Number.isFinite(c.close) ||
+      c.open <= 0 ||
+      c.high <= 0 ||
+      c.low <= 0 ||
+      c.close <= 0
+    ) {
+      continue;
+    }
+    const o = c.open;
+    const cl = c.close;
+    const h = Math.max(o, c.high, c.low, cl);
+    const l = Math.min(o, c.high, c.low, cl);
+    valid.push({
+      time: Math.floor(c.time),
+      open: o,
+      high: h,
+      low: l,
+      close: cl,
+      volume: Number.isFinite(c.volume) && c.volume >= 0 ? c.volume : 0,
+    });
+  }
+  valid.sort((a, b) => a.time - b.time);
+
+  const deduped: Candle[] = [];
+  for (let i = 0; i < valid.length; i++) {
+    const bar = valid[i];
+    const prev = deduped[deduped.length - 1];
+    if (prev && prev.time === bar.time) {
+      deduped[deduped.length - 1] = bar;
+    } else {
+      deduped.push(bar);
+    }
+  }
+  return deduped;
+}
+
+/**
+ * Computes a crisp, readable bar count scaled to the available chart plot width
+ * so candles stay legible on narrow phones (~42 bars) and spacious on desktops (~110-130 bars).
+ */
+export function computeResponsiveBarCount(
+  plotWidth: number,
+  totalBars: number,
+  minBars = 36,
+  maxBars = 130
+): number {
+  const safeW = Number.isFinite(plotWidth) && plotWidth > 120 ? plotWidth : 800;
+  const target = Math.max(minBars, Math.min(maxBars, Math.round(safeW / 7.5)));
+  if (totalBars <= 0) return target;
+  return Math.min(totalBars, target);
+}
+
+/**
+ * Computes the target visible logical range after a timeframe switch or initial load:
+ * - Preserves the trader's historical focus timestamp when scrolled back into history.
+ * - Frames cleanly at the latest right edge with responsive candle density when viewing live/latest bars.
+ */
+export function computeTimeframeSwitchRange(params: {
+  candles: Candle[];
+  plotWidth: number;
+  anchorTime?: number | null;
+  wasAtLatestEdge?: boolean;
+  rightOffsetBars?: number;
+}): { from: number; to: number } {
+  const { candles, plotWidth, anchorTime = null, wasAtLatestEdge = true, rightOffsetBars } = params;
+  const total = candles.length;
+  if (total === 0) return { from: 0, to: 10 };
+
+  const visibleBars = computeResponsiveBarCount(plotWidth, total);
+  const rightPad =
+    rightOffsetBars != null
+      ? Math.max(2, Math.min(20, rightOffsetBars))
+      : Math.max(4, Math.min(12, Math.round(visibleBars * 0.1)));
+
+  if (
+    !wasAtLatestEdge &&
+    anchorTime != null &&
+    Number.isFinite(anchorTime) &&
+    anchorTime >= candles[0].time &&
+    anchorTime <= candles[total - 1].time
+  ) {
+    const anchorIdx = findNearestCandleIndexByTime(candles, anchorTime);
+    const half = visibleBars / 2;
+    let from = anchorIdx - half;
+    let to = anchorIdx + half;
+    const maxTo = total + rightPad;
+    if (to > maxTo) {
+      const shift = to - maxTo;
+      to = maxTo;
+      from -= shift;
+    }
+    if (from < -4) {
+      const shift = -4 - from;
+      from = -4;
+      to = Math.min(maxTo, to + shift);
+    }
+    return { from, to };
+  }
+
+  return {
+    from: Math.max(0, total - visibleBars),
+    to: total + rightPad,
+  };
 }

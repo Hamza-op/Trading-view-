@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react';
+import { clearChunkReloadGuard, isChunkLoadError } from '../utils/lazyWithRetry';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -12,17 +13,20 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    const chunkErr = isChunkLoadError(error);
     return {
       hasError: true,
+      isChunkError: chunkErr,
       errorMessage: error instanceof Error ? error.message : String(error ?? 'Unexpected error'),
     };
   }
@@ -32,7 +36,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   handleRetry = () => {
-    this.setState({ hasError: false, errorMessage: '' });
+    if (this.state.isChunkError) {
+      clearChunkReloadGuard();
+      window.location.reload();
+      return;
+    }
+    this.setState({ hasError: false, errorMessage: '', isChunkError: false });
   };
 
   render() {
@@ -41,6 +50,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
 
     const { scope, compact, onResetExtra, resetExtraLabel } = this.props;
+    const { isChunkError, errorMessage } = this.state;
 
     return (
       <div
@@ -55,10 +65,16 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           </div>
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-[#F2F2F2]">
-              {scope ? `${scope} hit an unexpected error` : 'Something went wrong'}
+              {isChunkError
+                ? 'A newer version of QuantReplay is available'
+                : scope
+                ? `${scope} hit an unexpected error`
+                : 'Something went wrong'}
             </h2>
             <p className="text-xs text-[#9598A1] break-words">
-              {this.state.errorMessage || 'A rendering error occurred. Your saved workspace is safe.'}
+              {isChunkError
+                ? 'A background update or brief network drop prevented loading a module. Reload to load the latest files — your saved workspace is safe.'
+                : errorMessage || 'A rendering error occurred. Your saved workspace is safe.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -68,9 +84,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white text-xs font-semibold"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Retry</span>
+              <span>{isChunkError ? 'Reload Latest' : 'Retry'}</span>
             </button>
-            {onResetExtra && (
+            {onResetExtra && !isChunkError && (
               <button
                 type="button"
                 onClick={() => {
@@ -83,10 +99,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 <span>{resetExtraLabel || 'Reset & Retry'}</span>
               </button>
             )}
-            {!compact && (
+            {!compact && !isChunkError && (
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => {
+                  clearChunkReloadGuard();
+                  window.location.reload();
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#2E2E2E] hover:bg-[#2E2E2E] text-[#9598A1] hover:text-[#DBDBDB] text-xs"
               >
                 Reload Page

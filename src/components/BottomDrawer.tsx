@@ -659,6 +659,7 @@ export const BottomDrawer: React.FC = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
       try {
         if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
       } catch {
@@ -670,6 +671,7 @@ export const BottomDrawer: React.FC = () => {
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', cleanup);
     window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   };
 
   if (!activePane) return null;

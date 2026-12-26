@@ -1,4 +1,5 @@
 import { Candle } from '../data/types';
+import { wasmCalcATR, wasmCalcEMA, wasmCalcSMA } from '../engine/rustDataEngine';
 
 export interface TimeValue {
   time: number;
@@ -7,6 +8,10 @@ export interface TimeValue {
 }
 
 export function calcSMA(values: number[], length: number): Array<number | null> {
+  if (length > 0 && values.length >= Math.max(128, length)) {
+    const wasmOut = wasmCalcSMA(values, length);
+    if (wasmOut) return wasmOut;
+  }
   const out: Array<number | null> = new Array(values.length).fill(null);
   if (length <= 0 || values.length < length) return out;
   let sum = 0;
@@ -19,6 +24,10 @@ export function calcSMA(values: number[], length: number): Array<number | null> 
 }
 
 export function calcEMA(values: number[], length: number): Array<number | null> {
+  if (length > 0 && values.length >= Math.max(128, length)) {
+    const wasmOut = wasmCalcEMA(values, length);
+    if (wasmOut) return wasmOut;
+  }
   const out: Array<number | null> = new Array(values.length).fill(null);
   if (length <= 0 || values.length < length) return out;
   const k = 2 / (length + 1);
@@ -34,6 +43,10 @@ export function calcEMA(values: number[], length: number): Array<number | null> 
 }
 
 export function calcATR(candles: Candle[], length = 14): Array<number | null> {
+  if (Number.isFinite(length) && length >= 1 && candles.length >= Math.max(128, Math.floor(length) + 1)) {
+    const wasmOut = wasmCalcATR(candles, Math.floor(length));
+    if (wasmOut) return wasmOut;
+  }
   const out: Array<number | null> = new Array(candles.length).fill(null);
   if (!Number.isFinite(length) || length < 1 || candles.length < length + 1) return out;
   length = Math.floor(length);

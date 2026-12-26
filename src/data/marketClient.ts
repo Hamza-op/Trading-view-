@@ -26,6 +26,10 @@ import {
   fetchBrowserDukascopyMidCandles,
   supportsBrowserDukascopy,
 } from './dukascopyBrowser';
+import {
+  recordPrefetchHit,
+  wasmMergeCandles,
+} from '../engine/rustDataEngine';
 
 export interface ServerDatasetsResponse {
   dbExists: boolean;
@@ -145,6 +149,9 @@ const staticFileCache = new Map<string, Candle[]>();
 const staticFileInFlight = new Map<string, Promise<Candle[]>>();
 const staticExecBufferCache = new Map<string, Candle[]>();
 const staticExecBufferInFlight = new Map<string, Promise<Candle[]>>();
+const MAX_LIVE_WINDOW_CACHE = 64;
+const liveWindowLru = new Map<string, { candles: Candle[]; fetchedAt: number }>();
+const prefetchInFlight = new Map<string, Promise<void>>();
 
 function findLastIndexAtOrBefore(bars: Candle[], ts: number): number {
   let lo = 0;
@@ -264,10 +271,59 @@ function lruSet<T>(map: Map<string, T>, key: string, value: T, maxSize: number):
   map.set(key, value);
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 8000
+): Promise<Response> {
+  const controller = new AbortController();
+  const callerSignal = init.signal;
+  if (callerSignal?.aborted) {
+    controller.abort();
+  }
+  const onCallerAbort = () => controller.abort();
+  callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+function withSoftTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallback);
+      }
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      },
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(fallback);
+        }
+      }
+    );
+  });
+}
+
 async function fetchDirectBinanceKlines(
   tf: Timeframe,
   limit: number,
-  options?: { startTimeSec?: number; endTimeSec?: number; signal?: AbortSignal }
+  options?: { startTimeSec?: number; endTimeSec?: number; signal?: AbortSignal; timeoutMs?: number }
 ): Promise<Candle[]> {
   const interval = BINANCE_INTERVAL_MAP[tf];
   const safeLimit = Math.min(1000, Math.max(2, Math.floor(limit)));
@@ -290,13 +346,18 @@ async function fetchDirectBinanceKlines(
 
   const isFinalizedHistorical =
     options?.endTimeSec != null && options.endTimeSec < Math.floor(Date.now() / 1000) - 120;
+  const perHostTimeoutMs = options?.timeoutMs ?? 4500;
 
   for (const host of BINANCE_REST_HOSTS) {
     try {
-      const res = await fetch(`${host}/api/v3/klines?${qs.toString()}`, {
-        signal: options?.signal,
-        cache: isFinalizedHistorical ? 'default' : 'no-store',
-      });
+      const res = await fetchWithTimeout(
+        `${host}/api/v3/klines?${qs.toString()}`,
+        {
+          signal: options?.signal,
+          cache: isFinalizedHistorical ? 'default' : 'no-store',
+        },
+        perHostTimeoutMs
+      );
       if (!res.ok) continue;
       const rows = (await res.json()) as Array<Array<string | number>>;
       if (!Array.isArray(rows)) continue;
@@ -315,12 +376,22 @@ async function fetchDirectBinanceKlines(
           Number.isFinite(high) &&
           Number.isFinite(low) &&
           Number.isFinite(close) &&
-          open > 0
+          open > 0 &&
+          high > 0 &&
+          low > 0 &&
+          close > 0
         ) {
-          out.push({ time, open, high, low, close, volume });
+          out.push({
+            time,
+            open,
+            high: Math.max(open, high, low, close),
+            low: Math.min(open, high, low, close),
+            close,
+            volume: Number.isFinite(volume) && volume >= 0 ? volume : 0,
+          });
         }
       }
-      return out;
+      if (out.length > 0) return out;
     } catch {
       if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     }
@@ -328,19 +399,27 @@ async function fetchDirectBinanceKlines(
   return [];
 }
 
-async function fetchStaticTfCandles(
+const STATIC_FALLBACK_SOURCES: Partial<Record<Timeframe, Timeframe[]>> = {
+  '3m': ['1m'],
+  '5m': ['1m'],
+  '15m': ['5m', '1m'],
+  '30m': ['15m', '5m', '1m'],
+  '1H': ['30m', '15m', '5m'],
+  '4H': ['1H', '30m', '15m'],
+  '1D': ['4H', '1H'],
+  '1W': ['1D', '4H', '1H'],
+  '1M': ['1D', '1W'],
+};
+
+async function fetchStaticTfFileRaw(
   symbol: SymbolId,
   tf: Timeframe,
   signal?: AbortSignal
 ): Promise<Candle[]> {
-  if (tf === '3m') {
-    const mins = await fetchStaticTfCandles(symbol, '1m', signal);
-    return aggregateCandlesByTimeframe(mins, '3m', symbol);
-  }
   const slug = STATIC_SYMBOL_SLUG[symbol];
   const cacheKey = `${slug}:${tf}`;
   const cached = staticFileCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached && cached.length > 0) return cached;
 
   let inflight = staticFileInFlight.get(cacheKey);
   if (!inflight) {
@@ -348,27 +427,70 @@ async function fetchStaticTfCandles(
     inflight = (async (): Promise<Candle[]> => {
       try {
         const url = `${getBasePath()}market-data/${slug}/${tf}.json`;
-        const res = await fetch(url);
-        if (!res.ok) return [];
-        const ct = res.headers.get('content-type') ?? '';
-        if (ct.includes('text/html')) return [];
-        const raw = (await res.json()) as Array<[number, number, number, number, number, number]>;
-        if (!Array.isArray(raw)) return [];
-        const parsed: Candle[] = [];
-        for (let i = 0; i < raw.length; i++) {
-          const r = raw[i];
-          if (!Array.isArray(r) || r.length < 5) continue;
-          parsed.push({
-            time: Number(r[0]),
-            open: Number(r[1]),
-            high: Number(r[2]),
-            low: Number(r[3]),
-            close: Number(r[4]),
-            volume: Number(r[5] ?? 0),
-          });
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await fetchWithTimeout(
+              url,
+              { cache: attempt > 0 ? 'reload' : 'default' },
+              8000
+            );
+            if (!res.ok) {
+              if (res.status >= 500 && attempt === 0) {
+                await new Promise((r) => setTimeout(r, 350));
+                continue;
+              }
+              return [];
+            }
+            const ct = res.headers.get('content-type') ?? '';
+            if (ct.includes('text/html')) return [];
+            const raw = (await res.json()) as Array<[number, number, number, number, number, number]>;
+            if (!Array.isArray(raw)) return [];
+            const parsed: Candle[] = [];
+            for (let i = 0; i < raw.length; i++) {
+              const r = raw[i];
+              if (!Array.isArray(r) || r.length < 5) continue;
+              const time = Math.floor(Number(r[0]));
+              const open = Number(r[1]);
+              const high = Number(r[2]);
+              const low = Number(r[3]);
+              const close = Number(r[4]);
+              const volume = Number(r[5] ?? 0);
+              if (
+                !Number.isFinite(time) ||
+                !Number.isFinite(open) ||
+                !Number.isFinite(high) ||
+                !Number.isFinite(low) ||
+                !Number.isFinite(close) ||
+                open <= 0 ||
+                high <= 0 ||
+                low <= 0 ||
+                close <= 0
+              ) {
+                continue;
+              }
+              parsed.push({
+                time,
+                open,
+                high: Math.max(open, high, low, close),
+                low: Math.min(open, high, low, close),
+                close,
+                volume: Number.isFinite(volume) && volume >= 0 ? volume : 0,
+              });
+            }
+            // Only cache non-empty snapshots so transient empty/failed fetches can recover later
+            if (parsed.length > 0) {
+              staticFileCache.set(cacheKey, parsed);
+            }
+            return parsed;
+          } catch {
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 350));
+              continue;
+            }
+            return [];
+          }
         }
-        staticFileCache.set(cacheKey, parsed);
-        return parsed;
+        return [];
       } finally {
         staticFileInFlight.delete(cacheKey);
       }
@@ -377,6 +499,35 @@ async function fetchStaticTfCandles(
     staticFileInFlight.set(cacheKey, inflight);
   }
   return raceWithAbort(inflight, signal);
+}
+
+async function fetchStaticTfCandles(
+  symbol: SymbolId,
+  tf: Timeframe,
+  signal?: AbortSignal,
+  allowFallback = true
+): Promise<Candle[]> {
+  if (tf === '3m') {
+    const mins = await fetchStaticTfFileRaw(symbol, '1m', signal);
+    return mins.length > 0 ? aggregateCandlesByTimeframe(mins, '3m', symbol) : [];
+  }
+  const direct = await fetchStaticTfFileRaw(symbol, tf, signal);
+  if (direct.length > 0 || !allowFallback) {
+    return direct;
+  }
+  // If this exact timeframe's static snapshot was empty/failed during export, synthesize it from a finer available snapshot
+  const fallbacks = STATIC_FALLBACK_SOURCES[tf];
+  if (fallbacks) {
+    for (const srcTf of fallbacks) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const srcBars = await fetchStaticTfFileRaw(symbol, srcTf, signal);
+      if (srcBars.length > 0) {
+        const agg = aggregateCandlesByTimeframe(srcBars, tf, symbol);
+        if (agg.length > 0) return agg;
+      }
+    }
+  }
+  return [];
 }
 
 function isFlatBar(c: Candle): boolean {
@@ -406,6 +557,30 @@ function mergeCandlesByTimestamp(base: Candle[], overlay: Candle[]): Candle[] {
       }
     }
     if (sorted) return overlay.concat(base);
+  }
+
+  // Rust WASM linear O(N+M) two-pointer merge avoids JS Map + Array.from + sort allocations
+  if (base.length + overlay.length >= 128) {
+    let baseAsc = true;
+    for (let i = 1; i < base.length; i++) {
+      if (base[i].time <= base[i - 1].time) {
+        baseAsc = false;
+        break;
+      }
+    }
+    let overlayAsc = baseAsc;
+    if (overlayAsc) {
+      for (let i = 1; i < overlay.length; i++) {
+        if (overlay[i].time <= overlay[i - 1].time) {
+          overlayAsc = false;
+          break;
+        }
+      }
+    }
+    if (baseAsc && overlayAsc) {
+      const wasmMerged = wasmMergeCandles(base, overlay);
+      if (wasmMerged) return wasmMerged;
+    }
   }
 
   const map = new Map<number, Candle>();
@@ -518,6 +693,7 @@ export function clearMarketClientCaches(): void {
   nextBarLru.clear();
   nextBarInFlight.clear();
   staticExecBufferCache.clear();
+  liveWindowLru.clear();
 }
 
 export async function fetchServerDatasets(): Promise<ServerDatasetsResponse> {
@@ -525,7 +701,7 @@ export async function fetchServerDatasets(): Promise<ServerDatasetsResponse> {
 
   if (!staticHostingMode) {
     try {
-      const res = await fetch('/api/datasets', { cache: 'no-store' });
+      const res = await fetchWithTimeout('/api/datasets', { cache: 'no-store' }, 6000);
       const ct = res.headers.get('content-type') ?? '';
       if (res.ok && ct.includes('application/json')) {
         data = (await res.json()) as ServerDatasetsResponse;
@@ -537,16 +713,41 @@ export async function fetchServerDatasets(): Promise<ServerDatasetsResponse> {
 
   if (!data) {
     const staticUrl = `${getBasePath()}market-data/datasets.json`;
-    const res = await fetch(staticUrl, { cache: 'no-store' });
-    if (!res.ok) {
-      throw new Error(`Unable to load market datasets (HTTP ${res.status})`);
+    let lastErr: Error | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetchWithTimeout(
+          staticUrl,
+          { cache: attempt === 0 ? 'no-store' : 'reload' },
+          8000
+        );
+        if (!res.ok) {
+          lastErr = new Error(`Unable to load market datasets (HTTP ${res.status})`);
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 400 * Math.pow(3, attempt)));
+            continue;
+          }
+          throw lastErr;
+        }
+        const ct = res.headers.get('content-type') ?? '';
+        if (ct.includes('text/html')) {
+          throw new Error('Market datasets JSON not found on static host');
+        }
+        data = (await res.json()) as ServerDatasetsResponse;
+        staticHostingMode = true;
+        break;
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400 * Math.pow(3, attempt)));
+          continue;
+        }
+        throw lastErr;
+      }
     }
-    const ct = res.headers.get('content-type') ?? '';
-    if (ct.includes('text/html')) {
-      throw new Error('Market datasets JSON not found on static host');
+    if (!data) {
+      throw lastErr ?? new Error('Unable to load market datasets');
     }
-    data = (await res.json()) as ServerDatasetsResponse;
-    staticHostingMode = true;
   }
 
   datasetRegistry.clear();
@@ -627,14 +828,114 @@ export async function fetchLatestQuoteForSymbol(symbol: SymbolId): Promise<{
   }
 }
 
+function liveWindowKey(symbol: SymbolId, tf: Timeframe): string {
+  return `${symbol}:${tf}`;
+}
+
+function idbWindowKey(symbol: SymbolId, tf: Timeframe): string {
+  return `win:v1:${symbol}:${tf}`;
+}
+
+function cacheLiveWindow(symbol: SymbolId, tf: Timeframe, candles: Candle[]): void {
+  if (candles.length === 0) return;
+  const bounded = candles.length > 2500 ? candles.slice(candles.length - 2500) : candles;
+  lruSet(liveWindowLru, liveWindowKey(symbol, tf), { candles: bounded, fetchedAt: Date.now() }, MAX_LIVE_WINDOW_CACHE);
+  const resTag: '1D' | '1H' | '1m' =
+    tf === '1D' || tf === '1W' || tf === '1M' ? '1D' : tf === '1H' || tf === '4H' ? '1H' : '1m';
+  void saveHistoryChunk(idbWindowKey(symbol, tf), symbol, resTag, bounded);
+}
+
+/**
+ * Synchronous 0ms L1 RAM lookup for instant chart switching before async revalidation completes.
+ */
+export function getInstantCachedWindow(
+  symbol: SymbolId,
+  tf: Timeframe,
+  maxAgeMs = 15 * 60_000
+): Candle[] | null {
+  const hit = lruGet(liveWindowLru, liveWindowKey(symbol, tf));
+  if (hit && hit.candles.length > 0 && Date.now() - hit.fetchedAt <= maxAgeMs) {
+    return hit.candles;
+  }
+  return null;
+}
+
+/**
+ * Predictive background prefetcher (called on hover/focus or idle) so timeframe & symbol clicks hit L1 RAM in <1ms.
+ */
+export function prefetchChartWindow(symbol: SymbolId, tf: Timeframe, limit = 1200): void {
+  if (!datasetRegistry.has(symbol)) return;
+  const key = liveWindowKey(symbol, tf);
+  const existing = liveWindowLru.get(key);
+  if (existing && existing.candles.length > 0 && Date.now() - existing.fetchedAt < 30_000) {
+    return;
+  }
+  if (prefetchInFlight.has(key)) return;
+
+  const task = (async () => {
+    try {
+      const res = await fetchChartCandlesWindow({ symbol, tf, asOf: null, limit });
+      if (res.candles.length > 0) {
+        recordPrefetchHit(1);
+      }
+    } catch {
+      // Silent background prefetch
+    } finally {
+      prefetchInFlight.delete(key);
+    }
+  })();
+
+  prefetchInFlight.set(key, task);
+}
+
+const ADJACENT_PREFETCH_ORDER: Record<Timeframe, Timeframe[]> = {
+  '1m': ['5m', '15m', '1H'],
+  '3m': ['5m', '15m', '1m'],
+  '5m': ['15m', '1H', '1m'],
+  '15m': ['1H', '5m', '4H', '1D'],
+  '30m': ['1H', '15m', '4H'],
+  '1H': ['4H', '15m', '1D', '5m'],
+  '4H': ['1D', '1H', '15m'],
+  '1D': ['4H', '1H', '1W'],
+  '1W': ['1D', '1M', '4H'],
+  '1M': ['1W', '1D'],
+};
+
+let adjacentPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function prefetchAdjacentTimeframes(symbol: SymbolId, currentTf: Timeframe): void {
+  if (typeof window === 'undefined' || !datasetRegistry.has(symbol)) return;
+  if (adjacentPrefetchTimer != null) {
+    clearTimeout(adjacentPrefetchTimer);
+    adjacentPrefetchTimer = null;
+  }
+  const neighbors = ADJACENT_PREFETCH_ORDER[currentTf] ?? ['15m', '1H', '4H'];
+  adjacentPrefetchTimer = setTimeout(() => {
+    adjacentPrefetchTimer = null;
+    const schedule = (fn: () => void) => {
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void })
+        .requestIdleCallback;
+      if (typeof ric === 'function') {
+        ric(fn, { timeout: 1200 });
+      } else {
+        setTimeout(fn, 150);
+      }
+    };
+    neighbors.slice(0, 3).forEach((tf, idx) => {
+      setTimeout(() => schedule(() => prefetchChartWindow(symbol, tf)), idx * 240);
+    });
+  }, 380);
+}
+
 export async function fetchChartCandlesWindow(params: {
   symbol: SymbolId;
   tf: Timeframe;
   asOf?: number | null;
   limit?: number;
   signal?: AbortSignal;
+  onPreliminaryData?: (candles: Candle[], source: 'ram' | 'idb' | 'static') => void;
 }): Promise<CandleWindowResponse> {
-  const { symbol, tf, asOf, limit = 1200, signal } = params;
+  const { symbol, tf, asOf, limit = 1200, signal, onPreliminaryData } = params;
   const ds = datasetRegistry.get(symbol);
   const isLiveWindow = asOf == null;
   const effectiveAsOf = !isLiveWindow ? Math.floor(asOf) : undefined;
@@ -663,6 +964,25 @@ export async function fetchChartCandlesWindow(params: {
     const existingWin = windowInFlight.get(cacheKey);
     if (existingWin) {
       return raceWithAbort(existingWin, signal);
+    }
+  }
+
+  let deliveredPreliminary = false;
+  if (isLiveWindow && onPreliminaryData && !signal?.aborted) {
+    const ramHit = getInstantCachedWindow(symbol, tf);
+    if (ramHit && ramHit.length > 0) {
+      deliveredPreliminary = true;
+      onPreliminaryData(ramHit.length > limit ? ramHit.slice(ramHit.length - limit) : ramHit, 'ram');
+    } else {
+      // Non-blocking L2 IndexedDB binary Float64Array fast-paint (~3-8ms across full reloads!)
+      void loadHistoryChunk(idbWindowKey(symbol, tf))
+        .then((idbBars) => {
+          if (signal?.aborted || deliveredPreliminary || !idbBars || idbBars.length === 0) return;
+          deliveredPreliminary = true;
+          const sliced = idbBars.length > limit ? idbBars.slice(idbBars.length - limit) : idbBars;
+          onPreliminaryData(sliced, 'idb');
+        })
+        .catch(() => {});
     }
   }
 
@@ -733,83 +1053,103 @@ export async function fetchChartCandlesWindow(params: {
           candles = await stitchStaticAsOf(symbol, tf, allStatic, effectiveAsOf, limit);
         } else {
           let mergedLive = allStatic;
+          const hasStaticBase = mergedLive.length > 0;
+          // Paint static snapshot immediately via SWR BEFORE waiting on Dukascopy/TV scanner!
+          if (hasStaticBase && onPreliminaryData && !deliveredPreliminary && !signal?.aborted) {
+            deliveredPreliminary = true;
+            const prelimSlice = mergedLive.length > limit ? mergedLive.slice(mergedLive.length - limit) : mergedLive;
+            onPreliminaryData(prelimSlice, 'static');
+          }
+          // When static bars already exist, cap live enrichment wait so slow/blocked third-party
+          // endpoints (Dukascopy/TV scanner) never hold up chart rendering for 10-16+ seconds.
+          const enrichTimeoutMs = hasStaticBase ? 3500 : 8500;
 
-          // Backfill EVERY candle between static snapshot end and `now` directly via Dukascopy JSONP
-          // so lower timeframes (1m/3m/5m/15m/30m/1H) and HTF never have a gap before the live candle.
-          if (supportsBrowserDukascopy(symbol)) {
-            const nowSec = Math.floor(Date.now() / 1000);
-            const tfSec = TIMEFRAME_SECONDS[tf];
-            const lastStaticTs =
-              mergedLive.length > 0 ? mergedLive[mergedLive.length - 1].time : 0;
-            const gapSec = Math.max(0, nowSec - lastStaticTs);
-            const isIntraday =
-              tf === '1m' || tf === '3m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1H';
-            const backfillLimit = isIntraday
-              ? mergedLive.length === 0 || gapSec > 12 * 3600
-                ? Math.min(1800, limit)
-                : Math.min(1800, Math.max(36, Math.ceil(gapSec / tfSec) + 24))
-              : Math.min(80, Math.max(10, Math.ceil(gapSec / tfSec) + 6));
+          const nowSec = Math.floor(Date.now() / 1000);
+          const tfSec = TIMEFRAME_SECONDS[tf];
+          const lastStaticTs = hasStaticBase ? mergedLive[mergedLive.length - 1].time : 0;
+          const gapSec = Math.max(0, nowSec - lastStaticTs);
+          const isIntraday =
+            tf === '1m' || tf === '3m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1H';
+          const backfillLimit = isIntraday
+            ? !hasStaticBase || gapSec > 12 * 3600
+              ? Math.min(1800, limit)
+              : Math.min(1800, Math.max(36, Math.ceil(gapSec / tfSec) + 24))
+            : Math.min(80, Math.max(10, Math.ceil(gapSec / tfSec) + 6));
 
-            try {
-              const duka = await fetchBrowserDukascopyMidCandles(symbol, tf, backfillLimit, {
-                maxAgeMs: isIntraday ? 8_000 : 20_000,
+          const dukaTask = supportsBrowserDukascopy(symbol)
+            ? withSoftTimeout(
+                fetchBrowserDukascopyMidCandles(symbol, tf, backfillLimit, {
+                  maxAgeMs: isIntraday ? 8_000 : 20_000,
+                  priority: true,
+                  timeoutMs: hasStaticBase ? 4500 : 8500,
+                }).catch(() => ({ bars: [] as Candle[], bid: null, ask: null })),
+                enrichTimeoutMs,
+                { bars: [] as Candle[], bid: null, ask: null }
+              )
+            : Promise.resolve({ bars: [] as Candle[], bid: null, ask: null });
+
+          const tvTask =
+            symbol !== 'BTCUSD' && TV_SCANNER_TICKERS[symbol]
+              ? withSoftTimeout(
+                  fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500).catch(() => new Map()),
+                  enrichTimeoutMs,
+                  new Map()
+                )
+              : Promise.resolve(new Map());
+
+          const [duka, quotes] = await Promise.all([dukaTask, tvTask]);
+
+          if (duka.bars.length > 0) {
+            // If USTEC static LTF snapshot had stale cash-only Yahoo bars, prefer clean 24/5 Dukascopy bars
+            if (symbol === 'USTEC' && isIntraday && gapSec > 6 * 3600 && duka.bars.length >= 200) {
+              const earliestDuka = duka.bars[0].time;
+              const prefix = mergedLive.filter((b) => b.time < earliestDuka);
+              mergedLive = mergeCandlesByTimestamp(prefix, duka.bars);
+            } else {
+              mergedLive = mergeCandlesByTimestamp(mergedLive, duka.bars);
+            }
+            if (symbol === 'USTEC') {
+              const lastDuka = duka.bars[duka.bars.length - 1];
+              const prevClose = latestCloseCache.get(symbol)?.prevClose ?? lastDuka.open;
+              latestCloseCache.set(symbol, {
+                price: lastDuka.close,
+                prevClose,
+                time: lastDuka.time,
               });
-              if (duka.bars.length > 0) {
-                // If USTEC static LTF snapshot had stale cash-only Yahoo bars, prefer clean 24/5 Dukascopy bars
-                if (symbol === 'USTEC' && isIntraday && gapSec > 6 * 3600 && duka.bars.length >= 200) {
-                  const earliestDuka = duka.bars[0].time;
-                  const prefix = mergedLive.filter((b) => b.time < earliestDuka);
-                  mergedLive = mergeCandlesByTimestamp(prefix, duka.bars);
-                } else {
-                  mergedLive = mergeCandlesByTimestamp(mergedLive, duka.bars);
-                }
-                if (symbol === 'USTEC') {
-                  const lastDuka = duka.bars[duka.bars.length - 1];
-                  const prevClose = latestCloseCache.get(symbol)?.prevClose ?? lastDuka.open;
-                  latestCloseCache.set(symbol, {
-                    price: lastDuka.close,
-                    prevClose,
-                    time: lastDuka.time,
-                  });
-                }
-              }
-            } catch {
-              // Fall back cleanly to static snapshot + TV scanner overlay
             }
           }
 
           candles = mergedLive.length > limit ? mergedLive.slice(mergedLive.length - limit) : mergedLive;
 
           // Overlay live TradingView active candle on top of the gap-free Dukascopy/Yahoo tail
-          if (symbol !== 'BTCUSD' && TV_SCANNER_TICKERS[symbol]) {
-            const quotes = await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500);
-            const tvQ = quotes.get(symbol);
-            if (tvQ) {
-              const recent1m = recordStaticLive1mBar(symbol, tvQ.candle1m);
-              const buf = recent1m.length > 0 ? recent1m : getStaticLive1mBars(symbol);
-              if (buf.length > 0) {
-                candles = mergeExecBarsIntoChartCandles(candles, buf, tf, symbol);
+          const tvQ = quotes.get(symbol);
+          if (tvQ) {
+            const recent1m = recordStaticLive1mBar(symbol, tvQ.candle1m);
+            const buf = recent1m.length > 0 ? recent1m : getStaticLive1mBars(symbol);
+            if (buf.length > 0) {
+              candles = mergeExecBarsIntoChartCandles(candles, buf, tf, symbol);
+            }
+            const tvBar = tf === '1m' ? tvQ.candle1m : tvQ.tfCandles[tf];
+            if (tvBar) {
+              const last = candles[candles.length - 1];
+              if (last && last.time === tvBar.time) {
+                candles = mergeCandlesByTimestamp(candles, [tvBar]);
+              } else if (!last || tvBar.time > last.time) {
+                candles = [...candles, tvBar];
+              } else if (candles.length >= 2 && candles[candles.length - 2].time === tvBar.time) {
+                candles = mergeCandlesByTimestamp(candles, [tvBar]);
               }
-              const tvBar = tf === '1m' ? tvQ.candle1m : tvQ.tfCandles[tf];
-              if (tvBar) {
-                const last = candles[candles.length - 1];
-                if (last && last.time === tvBar.time) {
-                  candles = mergeCandlesByTimestamp(candles, [tvBar]);
-                } else if (!last || tvBar.time > last.time) {
-                  candles = [...candles, tvBar];
-                } else if (candles.length >= 2 && candles[candles.length - 2].time === tvBar.time) {
-                  candles = mergeCandlesByTimestamp(candles, [tvBar]);
-                }
-              }
-              if (candles.length > limit) {
-                candles = candles.slice(candles.length - limit);
-              }
+            }
+            if (candles.length > limit) {
+              candles = candles.slice(candles.length - limit);
             }
           }
         }
       }
 
-      if (!isLiveWindow && candles.length > 0) {
+      if (isLiveWindow && candles.length > 0) {
+        cacheLiveWindow(symbol, tf, candles);
+      } else if (!isLiveWindow && candles.length > 0) {
         lruSet(windowLru, cacheKey, candles, MAX_WINDOW_CACHE);
       }
       const minTs = ds?.minTs ?? (candles[0]?.time ?? 0);
@@ -845,11 +1185,30 @@ export async function fetchChartCandlesWindow(params: {
       qs.set('asOf', String(effectiveAsOf));
     }
 
-    const res = await fetch(`/api/candles?${qs.toString()}`, {
-      // Shared historical fetches don't take a single caller's AbortSignal
-      signal: isLiveWindow ? signal : undefined,
-      cache: isLiveWindow ? 'no-store' : 'default',
-    });
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        res = await fetchWithTimeout(
+          `/api/candles?${qs.toString()}`,
+          {
+            // Shared historical fetches don't take a single caller's AbortSignal
+            signal: isLiveWindow ? signal : undefined,
+            cache: isLiveWindow ? 'no-store' : 'default',
+          },
+          12_000
+        );
+        if (res.ok || (res.status < 500 && res.status !== 429)) break;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        if (attempt === 1) throw err;
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+    if (!res) {
+      throw new Error('Market data request failed');
+    }
     if (!res.ok) {
       let errMsg = `HTTP ${res.status}`;
       try {
@@ -861,7 +1220,9 @@ export async function fetchChartCandlesWindow(params: {
       throw new Error(errMsg);
     }
     const data = (await res.json()) as CandleWindowResponse;
-    if (!isLiveWindow && data.candles.length > 0) {
+    if (isLiveWindow && data.candles.length > 0) {
+      cacheLiveWindow(symbol, tf, data.candles);
+    } else if (!isLiveWindow && data.candles.length > 0) {
       lruSet(windowLru, cacheKey, data.candles, MAX_WINDOW_CACHE);
     }
 

@@ -4894,13 +4894,33 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   setActiveStrategyResult: (activeStrategyResult) => set({ activeStrategyResult }),
 
-  setRightSidebarOpen: (rightSidebarOpen) => set({ rightSidebarOpen }),
-  setRightSidebarTab: (rightSidebarTab) => set({ rightSidebarTab, rightSidebarOpen: true }),
+  setRightSidebarOpen: (rightSidebarOpen) =>
+    set((state) => ({
+      rightSidebarOpen,
+      orderPanelOpen:
+        rightSidebarOpen && typeof window !== 'undefined' && window.innerWidth < 1180
+          ? false
+          : state.orderPanelOpen,
+    })),
+  setRightSidebarTab: (rightSidebarTab) =>
+    set((state) => ({
+      rightSidebarTab,
+      rightSidebarOpen: true,
+      orderPanelOpen:
+        typeof window !== 'undefined' && window.innerWidth < 1180 ? false : state.orderPanelOpen,
+    })),
   setBottomDrawerOpen: (bottomDrawerOpen) => set({ bottomDrawerOpen }),
   setBottomDrawerTab: (bottomDrawerTab) => set({ bottomDrawerTab, bottomDrawerOpen: true }),
   setBottomDrawerHeight: (bottomDrawerHeight) =>
     set({ bottomDrawerHeight: Math.max(180, Math.min(560, bottomDrawerHeight)) }),
-  setOrderPanelOpen: (orderPanelOpen) => set({ orderPanelOpen }),
+  setOrderPanelOpen: (orderPanelOpen) =>
+    set((state) => ({
+      orderPanelOpen,
+      rightSidebarOpen:
+        orderPanelOpen && typeof window !== 'undefined' && window.innerWidth < 1180
+          ? false
+          : state.rightSidebarOpen,
+    })),
   setActiveModal: (activeModal) =>
     set({
       activeModal,

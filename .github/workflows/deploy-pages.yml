@@ -4,8 +4,19 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      snapshot_mode:
+        description: 'Market snapshot export mode (auto, quotes-only, incremental, full)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - quotes-only
+          - incremental
+          - full
   schedule:
-    # Refresh all instruments' static market snapshots every 30 minutes
+    # Refresh all instruments' static market snapshots every 30 minutes (incremental Rust-merged delta)
     - cron: '*/30 * * * *'
 
 permissions:
@@ -32,16 +43,52 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      - name: Cache node_modules
+        id: node-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package.json') }}
+
       - name: Install dependencies
+        if: steps.node-cache.outputs.cache-hit != 'true'
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
-      - name: Export real market data snapshot (all symbols)
+      - name: Cache Rust WASM build
+        id: wasm-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            rust-engine/target
+            public/wasm/quant_engine.wasm
+          key: rust-wasm-${{ runner.os }}-${{ hashFiles('rust-engine/**') }}
+
+      - name: Compile Rust WebAssembly engine
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npm run build:wasm
+
+      - name: Cache rolling market data snapshot
+        uses: actions/cache@v4
+        with:
+          path: public/market-data
+          key: market-data-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            market-data-v2-
+
+      - name: Export real market data snapshot (Rust WASM accelerated)
         env:
           OANDA_API_KEY: ${{ secrets.OANDA_API_KEY }}
           OANDA_ENV: ${{ secrets.OANDA_ENV }}
+          DUKASCOPY_CONCURRENCY: '4'
+          DUKASCOPY_INTERVAL_MS: '90'
+          DUKASCOPY_SYMBOL_WORKERS: '3'
+          SNAPSHOT_MAX_AGE_MINUTES: '60'
+          EXPORT_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_mode || (github.event_name == 'schedule' && 'incremental' || 'auto') }}
         run: npm run data:export-static
 
-      - name: Build static site for GitHub Pages
+      - name: Build static site (Vite 8 Rust Rolldown)
         env:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
         run: npm run build

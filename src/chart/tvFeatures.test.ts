@@ -5,11 +5,15 @@ import { getSessionStatus } from './sessionClock';
 import {
   classifyPinchAxis,
   classifyTouchPanAxis,
+  computeResponsiveBarCount,
+  computeTimeframeSwitchRange,
   mapTimeToXMonotonic,
+  sanitizeCandlesForChart,
   scalePriceRange,
   timeToLogicalIndex,
   translatePointsPreservingSize,
 } from './viewportHelpers';
+import { isChunkLoadError } from '../utils/lazyWithRetry';
 import { formatTickMarkInTz, toRenko } from './transforms';
 import { createDrawingObject } from '../drawings/catalog';
 import { hitTestDrawing } from '../drawings/math';
@@ -801,4 +805,81 @@ test('store addDrawing stamps paneId and jumpChartToTimestamp emits chartJumpEve
   assert.equal(ev2.paneId, 'pane_2');
   assert.equal(useTradingStore.getState().replayActive, replayBefore);
 });
+
+test('sanitizeCandlesForChart enforces strict ascending unique timestamps and valid OHLC (zero-copy when clean)', () => {
+  const clean = [
+    { time: 1700000000, open: 100, high: 105, low: 98, close: 102, volume: 10 },
+    { time: 1700000900, open: 102, high: 108, low: 101, close: 106, volume: 15 },
+  ];
+  assert.equal(sanitizeCandlesForChart(clean), clean, 'Clean arrays should return the same reference');
+
+  const dirty = [
+    { time: 1700001800, open: 105, high: 102, low: 109, close: 106, volume: -5 }, // out-of-order + inverted H/L + negative vol
+    { time: 1700000900, open: 102, high: 104, low: 100, close: 103, volume: 8 },
+    { time: 1700000900, open: 102, high: 106, low: 99, close: 105, volume: 12 }, // duplicate timestamp (later wins)
+    { time: 1700002700, open: Number.NaN, high: 110, low: 95, close: 100, volume: 1 }, // invalid NaN
+    { time: 1700003600, open: 0, high: 110, low: 95, close: 100, volume: 1 }, // non-positive price
+  ];
+  const fixed = sanitizeCandlesForChart(dirty);
+  assert.equal(fixed.length, 2);
+  assert.equal(fixed[0].time, 1700000900);
+  assert.equal(fixed[0].close, 105);
+  assert.equal(fixed[1].time, 1700001800);
+  assert.equal(fixed[1].high, 109);
+  assert.equal(fixed[1].low, 102);
+  assert.equal(fixed[1].volume, 0);
+});
+
+test('computeTimeframeSwitchRange scales bar density to viewport width and preserves historical scroll focus', () => {
+  const candles = Array.from({ length: 400 }, (_, i) => ({
+    time: 1700000000 + i * 900,
+    open: 100 + i * 0.1,
+    high: 101 + i * 0.1,
+    low: 99 + i * 0.1,
+    close: 100.5 + i * 0.1,
+    volume: 10,
+  }));
+
+  // Mobile plot width (~290px) shows ~39 crisp candles instead of cramming 110+
+  const mobileBars = computeResponsiveBarCount(290, candles.length);
+  const desktopBars = computeResponsiveBarCount(960, candles.length);
+  assert.ok(mobileBars >= 36 && mobileBars <= 50, `Expected readable mobile bars, got ${mobileBars}`);
+  assert.ok(desktopBars >= 100 && desktopBars <= 130, `Expected spacious desktop bars, got ${desktopBars}`);
+
+  // When at latest edge, frames right edge cleanly with right offset
+  const latestRange = computeTimeframeSwitchRange({
+    candles,
+    plotWidth: 290,
+    wasAtLatestEdge: true,
+    rightOffsetBars: 8,
+  });
+  assert.equal(latestRange.to, 408);
+  assert.equal(latestRange.from, 400 - mobileBars);
+
+  // When scrolled back to historical candle #150, switching TF centers around that timestamp
+  const anchorTime = candles[150].time;
+  const histRange = computeTimeframeSwitchRange({
+    candles,
+    plotWidth: 750,
+    anchorTime,
+    wasAtLatestEdge: false,
+  });
+  const mid = (histRange.from + histRange.to) / 2;
+  assert.ok(Math.abs(mid - 150) <= 1, `Expected range centered near index 150, got ${mid}`);
+});
+
+test('isChunkLoadError identifies Vite/GitHub Pages dynamic import failures accurately', () => {
+  assert.equal(
+    isChunkLoadError(
+      new TypeError(
+        'Failed to fetch dynamically imported module: https://hamza-op.github.io/Trading-view-/assets/BottomDrawer-B0Pmww6v.js'
+      )
+    ),
+    true
+  );
+  assert.equal(isChunkLoadError(new Error('Importing a module script failed.')), true);
+  assert.equal(isChunkLoadError(new Error('ChunkLoadError: Loading chunk 12 failed')), true);
+  assert.equal(isChunkLoadError(new Error('Cannot read properties of undefined')), false);
+});
+
 

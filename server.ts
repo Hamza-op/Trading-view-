@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 import { registerMarketApi } from './server/marketApi.ts';
 import { registerProfilesApi } from './server/profilesApi.ts';
 import { ALL_SYMBOLS } from './scripts/data/db.ts';
+import { initRustDataEngineFromBytes } from './src/engine/rustDataEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -109,6 +110,7 @@ function compressionMiddleware(req: Request, res: Response, next: NextFunction):
           '.html': 'text/html; charset=utf-8',
           '.json': 'application/json; charset=utf-8',
           '.svg': 'image/svg+xml',
+          '.wasm': 'application/wasm',
         };
         const ct = mimeMap[ext];
         if (ct && COMPRESSIBLE_CT.test(ct)) {
@@ -151,6 +153,11 @@ function compressionMiddleware(req: Request, res: Response, next: NextFunction):
 const staticCompressedCache = new Map<string, { mtimeMs: number; data: Buffer; encoded: boolean }>();
 
 async function startServer() {
+  const wasmFile = path.resolve(__dirname, 'public/wasm/quant_engine.wasm');
+  if (fs.existsSync(wasmFile)) {
+    void initRustDataEngineFromBytes(fs.readFileSync(wasmFile));
+  }
+
   const app = express();
   app.disable('x-powered-by');
   app.use(compressionMiddleware);
