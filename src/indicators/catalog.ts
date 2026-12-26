@@ -124,6 +124,35 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
       histogram: '#64748B',
     },
   },
+  {
+    type: 'smc_inducement',
+    name: 'SMC Inducement (IDM) & Structure',
+    shortName: 'Inducement (IDM)',
+    category: 'Smart Money & Sessions',
+    pane: 'overlay',
+    description:
+      'Zero-lookahead mechanical SMC Inducement detector: marks the true valid pullback liquidity trap (ignoring inside bars), confirms swing structure only after IDM sweep, and plots BOS, CHoCH, Sweeps (×), and Strong/Weak levels.',
+    defaultParams: {
+      mode: 'mechanical',
+      swingLength: 4,
+      minPullbackAtr: 0.15,
+      bosBreakMode: 'close',
+      maxHistory: 4,
+      opacity: 75,
+      showActiveIdm: true,
+      showSweptIdm: true,
+      showStructure: true,
+      showSweeps: true,
+      showProtectedLevel: true,
+      showLabels: true,
+    },
+    defaultColors: {
+      idm: '#F59E0B',
+      bullish: '#089981',
+      bearish: '#F23645',
+      sweep: '#94A3B8',
+    },
+  },
 ];
 
 const VALID_INDICATOR_TYPES = new Set<string>(INDICATOR_CATALOG.map((c) => c.type));

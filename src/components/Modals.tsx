@@ -539,6 +539,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     if (!inst) {
       if (type === 'msnr_key_levels') return 'Valid & unused levels only';
       if (type === 'volume_profile_nodes') return 'Gaussian-KDE HVN / LVN & VA';
+      if (type === 'smc_inducement') return 'Mechanical valid pullback IDM';
       return 'All-session SMC × LIT entries';
     }
     if (type === 'msnr_key_levels') {
@@ -560,6 +561,11 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           ? `${Number(inst.params.compositeSessions ?? 3)}D Comp`
           : `${Number(inst.params.lookbackBars ?? 120)}b Roll`;
       return `${modeLabel} · Top ${Number(inst.params.maxNodes ?? 3)} HVN/LVN · ${Number(inst.params.opacity ?? 65)}%`;
+    }
+    if (type === 'smc_inducement') {
+      const modeLabel = String(inst.params.mode ?? 'mechanical') === 'swing' ? 'Swing Pivot' : 'Mechanical';
+      const brkLabel = String(inst.params.bosBreakMode ?? 'close') === 'wick' ? 'Wick' : 'Close';
+      return `${modeLabel} · ${brkLabel} BOS · Last ${Number(inst.params.maxHistory ?? 4)} · ${Number(inst.params.opacity ?? 75)}%`;
     }
     const sessCount = [
       inst.params.allowAsia !== false,
@@ -788,6 +794,23 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     ['Low Volume Nodes (LVN)', 'Thin-liquidity pockets between HVNs'],
                     ['POC & 70% Value Area', 'Standard CBOT/TV VAH, VAL & Point of Control'],
                     ['Gaussian-KDE · Zero Lookahead', 'Smooth, bin-bias-free & Bar Replay safe'],
+                  ].map(([title, sub]) => (
+                    <div
+                      key={title}
+                      className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3"
+                    >
+                      <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
+                      <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : selectedCatalog.type === 'smc_inducement' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ['Valid Pullback IDM', 'Mechanical candle-break pullbacks (inside bars ignored)'],
+                    ['IDM-Confirmed Structure', 'BOS only prints after intervening IDM is swept'],
+                    ['CHoCH & Liquidity Sweeps', 'Protected Strong L/H breaks + wick-only × sweeps'],
+                    ['Zero Lookahead · Low Noise', '100% Bar Replay safe with history cap & opacity'],
                   ].map(([title, sub]) => (
                     <div
                       key={title}
@@ -1244,6 +1267,260 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       })
                     }
                   />
+                </div>
+              </div>
+            </div>
+          ) : selectedInd.type === 'smc_inducement' ? (
+            <div className="space-y-4">
+              {/* Detection Mode & Structure Break Rule */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                    Inducement Detection Mode
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { id: 'mechanical', label: 'Mechanical', hint: 'Valid candle pullback' },
+                      { id: 'swing', label: 'Swing Pivot', hint: 'Multi-bar internal pivot' },
+                    ].map((m) => {
+                      const active = String(selectedInd.params.mode ?? 'mechanical') === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            updateIndicator(selectedInd.id, {
+                              params: { ...selectedInd.params, mode: m.id },
+                            })
+                          }
+                          className={`text-left p-2.5 rounded-lg border transition-all ${
+                            active
+                              ? 'bg-[#2962FF]/15 border-[#2962FF] text-[#F2F2F2]'
+                              : 'bg-[#1A1D24] border-[#2A2E39] hover:border-[#3D4354] text-[#DBDBDB]'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">{m.label}</div>
+                          <div className="text-[10px] text-[#9598A1] mt-0.5 leading-snug">{m.hint}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                    BOS / CHoCH Confirmation
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { id: 'close', label: 'Candle Close', hint: 'Wick-only = × Sweep' },
+                      { id: 'wick', label: 'Wick Break', hint: 'Any wick breaks level' },
+                    ].map((b) => {
+                      const active = String(selectedInd.params.bosBreakMode ?? 'close') === b.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() =>
+                            updateIndicator(selectedInd.id, {
+                              params: { ...selectedInd.params, bosBreakMode: b.id },
+                            })
+                          }
+                          className={`text-left p-2.5 rounded-lg border transition-all ${
+                            active
+                              ? 'bg-[#2962FF]/15 border-[#2962FF] text-[#F2F2F2]'
+                              : 'bg-[#1A1D24] border-[#2A2E39] hover:border-[#3D4354] text-[#DBDBDB]'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">{b.label}</div>
+                          <div className="text-[10px] text-[#9598A1] mt-0.5 leading-snug">{b.hint}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Layer Visibility */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                  Markings &amp; Layers
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    {
+                      key: 'showActiveIdm',
+                      label: 'Active IDM (Live Trap)',
+                      hint: 'Unswept inducement waiting to be taken',
+                      colorKey: 'idm',
+                      defaultCol: '#F59E0B',
+                    },
+                    {
+                      key: 'showSweptIdm',
+                      label: 'Swept IDM History',
+                      hint: 'Recent taken inducements (terminated at ×)',
+                    },
+                    {
+                      key: 'showStructure',
+                      label: 'BOS & CHoCH Structure',
+                      hint: 'IDM-confirmed BOS & protected CHoCH',
+                    },
+                    {
+                      key: 'showSweeps',
+                      label: 'Liquidity Sweeps (×)',
+                      hint: 'Wick-only grabs beyond structure',
+                      colorKey: 'sweep',
+                      defaultCol: '#94A3B8',
+                    },
+                    {
+                      key: 'showProtectedLevel',
+                      label: 'Strong / Weak Levels',
+                      hint: 'Live protected low/high & confirmed target',
+                    },
+                    {
+                      key: 'showLabels',
+                      label: 'Chart Labels',
+                      hint: 'Compact IDM, BOS, CHoCH & right tags',
+                    },
+                  ].map((item) => {
+                    const checked = selectedInd.params[item.key] !== false;
+                    const colorVal = item.colorKey ? selectedInd.colors[item.colorKey] || item.defaultCol! : '';
+                    const safeHex =
+                      item.colorKey && /^#[0-9a-fA-F]{6}$/.test(colorVal) ? colorVal : item.defaultCol ?? '';
+                    return (
+                      <div
+                        key={item.key}
+                        className={`flex items-center justify-between gap-2 p-2.5 rounded-lg border transition-colors ${
+                          checked
+                            ? 'bg-[#1A1D24] border-[#343947]'
+                            : 'bg-[#161920] border-[#252934] opacity-70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {item.colorKey && (
+                            <label
+                              title={`Pick color for ${item.label}`}
+                              className="w-4 h-4 rounded-full border border-white/25 cursor-pointer shrink-0"
+                              style={{ backgroundColor: safeHex }}
+                            >
+                              <input
+                                type="color"
+                                value={safeHex}
+                                onChange={(e) =>
+                                  updateIndicator(selectedInd.id, {
+                                    colors: { ...selectedInd.colors, [item.colorKey!]: e.target.value },
+                                  })
+                                }
+                                className="sr-only"
+                              />
+                            </label>
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">{item.label}</div>
+                            <div className="text-[10px] text-[#9598A1] truncate">{item.hint}</div>
+                          </div>
+                        </div>
+                        <SwitchToggle
+                          size="sm"
+                          checked={checked}
+                          ariaLabel={item.label}
+                          onChange={(v) =>
+                            updateIndicator(selectedInd.id, {
+                              params: { ...selectedInd.params, [item.key]: v },
+                            })
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Parameters & Visual Weight */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                  Precision, Colors &amp; Visual Weight
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <StepperNumber
+                    label="Swing Length"
+                    value={Number(selectedInd.params.swingLength ?? 4)}
+                    min={2}
+                    max={12}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, swingLength: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Min Pullback (ATR)"
+                    value={Number(selectedInd.params.minPullbackAtr ?? 0.15)}
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, minPullbackAtr: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="History Depth"
+                    value={Number(selectedInd.params.maxHistory ?? 4)}
+                    min={1}
+                    max={12}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, maxHistory: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
+                    label="Opacity %"
+                    value={Number(selectedInd.params.opacity ?? 75)}
+                    min={20}
+                    max={100}
+                    step={5}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, opacity: v },
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex items-center gap-3 pt-1">
+                  {[
+                    { key: 'bullish', label: 'Bullish Structure', fallback: '#089981' },
+                    { key: 'bearish', label: 'Bearish Structure', fallback: '#F23645' },
+                  ].map((c) => {
+                    const col = selectedInd.colors[c.key] || c.fallback;
+                    const safeHex = /^#[0-9a-fA-F]{6}$/.test(col) ? col : c.fallback;
+                    return (
+                      <div
+                        key={c.key}
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]"
+                      >
+                        <label
+                          title={`Pick ${c.label} color`}
+                          className="w-4 h-4 rounded-full border border-white/25 cursor-pointer shrink-0"
+                          style={{ backgroundColor: safeHex }}
+                        >
+                          <input
+                            type="color"
+                            value={safeHex}
+                            onChange={(e) =>
+                              updateIndicator(selectedInd.id, {
+                                colors: { ...selectedInd.colors, [c.key]: e.target.value },
+                              })
+                            }
+                            className="sr-only"
+                          />
+                        </label>
+                        <span className="text-[11px] text-[#B2B5BE]">{c.label}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

@@ -13,6 +13,11 @@ import {
   calcMsnrKeyLevels,
   calcVolumeProfile,
 } from '../indicators/priceAction';
+import {
+  InducementMode,
+  StructureBreakMode,
+  calcInducementStructure,
+} from '../indicators/inducement';
 import { ALL_DRAWING_TOOLS } from './catalog';
 import {
   CanvasMapper,
@@ -611,6 +616,261 @@ function renderVolumeProfileOverlay(
   ctx.restore();
 }
 
+function renderInducementOverlay(
+  ctx: CanvasRenderingContext2D,
+  mapper: CanvasMapper,
+  ind: IndicatorInstance,
+  layout: PAOverlayLayout
+) {
+  const rawMode = String(ind.params.mode ?? 'mechanical');
+  const mode: InducementMode = rawMode === 'swing' ? 'swing' : 'mechanical';
+  const swingLength = Math.max(2, Math.min(12, Math.round(Number(ind.params.swingLength) || 4)));
+  const minPullbackAtr = Math.max(0, Math.min(1.5, Number(ind.params.minPullbackAtr ?? 0.15)));
+  const rawBreak = String(ind.params.bosBreakMode ?? 'close');
+  const bosBreakMode: StructureBreakMode = rawBreak === 'wick' ? 'wick' : 'close';
+  const maxHistory = Math.max(1, Math.min(12, Math.round(Number(ind.params.maxHistory) || 4)));
+  const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 75) / 100));
+
+  const showActiveIdm = ind.params.showActiveIdm !== false;
+  const showSweptIdm = ind.params.showSweptIdm !== false;
+  const showStructure = ind.params.showStructure !== false;
+  const showSweeps = ind.params.showSweeps !== false;
+  const showProtectedLevel = ind.params.showProtectedLevel !== false;
+  const showLabels = ind.params.showLabels !== false;
+
+  const result = memoizeCandleCalc(
+    mapper.candles,
+    `smc_idm:${mode}:${swingLength}:${minPullbackAtr}:${bosBreakMode}:${maxHistory}`,
+    () =>
+      calcInducementStructure(mapper.candles, {
+        mode,
+        swingLength,
+        minPullbackAtr,
+        bosBreakMode,
+        maxHistory,
+      })
+  );
+
+  if (!result.trend) return;
+
+  const { placer, plotRight, plotH, fillScale } = layout;
+  const op = opacity * fillScale;
+  const colIdm = ind.colors.idm || '#F59E0B';
+  const colBull = ind.colors.bullish || '#089981';
+  const colBear = ind.colors.bearish || '#F23645';
+  const colSweep = ind.colors.sweep || '#94A3B8';
+
+  const drawCrossMarker = (x: number, y: number, color: string, alpha: number, radius = 3.2) => {
+    ctx.strokeStyle = hexToRgba(color, alpha);
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x - radius, y - radius);
+    ctx.lineTo(x + radius, y + radius);
+    ctx.moveTo(x + radius, y - radius);
+    ctx.lineTo(x - radius, y + radius);
+    ctx.stroke();
+  };
+
+  const drawCenteredMicroLabel = (
+    text: string,
+    cx: number,
+    y: number,
+    above: boolean,
+    color: string,
+    alpha: number
+  ) => {
+    ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    ctx.fillStyle = hexToRgba(color, alpha);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = above ? 'bottom' : 'top';
+    const ly = above ? Math.max(11, y - 3) : Math.min(plotH - 11, y + 3);
+    ctx.fillText(text, cx, ly);
+  };
+
+  ctx.save();
+
+  // 1. Confirmed BOS, CHoCH, and external Liquidity Sweeps (capped to recent history)
+  for (const ev of result.structureEvents) {
+    if (ev.kind === 'SWEEP' && !showSweeps) continue;
+    if ((ev.kind === 'BOS' || ev.kind === 'CHoCH') && !showStructure) continue;
+
+    const x1Raw = mapper.timeToX(ev.fromTime);
+    const x2Raw = mapper.timeToX(ev.toTime);
+    const y = mapper.priceToY(ev.price);
+    if (y == null || y < -10 || y > plotH + 10) continue;
+    if (x1Raw == null && x2Raw == null) continue;
+
+    const x1 = Math.max(0, Math.min(plotRight, x1Raw ?? 0));
+    const x2 = Math.max(0, Math.min(plotRight, x2Raw ?? plotRight));
+    if (x2 < 0 || x1 > plotRight || Math.abs(x2 - x1) < 2) continue;
+
+    const color =
+      ev.kind === 'SWEEP' ? colSweep : ev.direction === 'bullish' ? colBull : colBear;
+    const isBullLine = ev.direction === 'bullish';
+
+    ctx.strokeStyle = hexToRgba(color, (ev.kind === 'CHoCH' ? 0.78 : ev.kind === 'BOS' ? 0.62 : 0.5) * op);
+    ctx.lineWidth = ev.kind === 'CHoCH' ? 1.15 : 0.9;
+    if (ev.kind === 'CHoCH') {
+      ctx.setLineDash([]);
+    } else if (ev.kind === 'BOS') {
+      ctx.setLineDash([4, 3]);
+    } else {
+      ctx.setLineDash([1.5, 2.5]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x2, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (ev.kind === 'SWEEP') {
+      drawCrossMarker(x2, y, color, 0.82 * op, 3.0);
+    }
+
+    if (showLabels && Math.abs(x2 - x1) >= 20) {
+      const midX = (x1 + x2) / 2;
+      const labelText = ev.kind === 'SWEEP' ? '×' : ev.kind;
+      drawCenteredMicroLabel(
+        labelText,
+        midX,
+        y,
+        isBullLine,
+        color,
+        Math.max(0.55, (ev.kind === 'CHoCH' ? 0.92 : 0.8) * opacity)
+      );
+    }
+  }
+
+  // 2. Recently Swept Inducements (terminated cleanly at the exact sweep bar)
+  if (showSweptIdm) {
+    for (const idm of result.sweptIdms) {
+      if (idm.sweptTime == null) continue;
+      const x1Raw = mapper.timeToX(idm.originTime);
+      const x2Raw = mapper.timeToX(idm.sweptTime);
+      const y = mapper.priceToY(idm.price);
+      if (y == null || y < -10 || y > plotH + 10) continue;
+      if (x1Raw == null && x2Raw == null) continue;
+
+      const x1 = Math.max(0, Math.min(plotRight, x1Raw ?? 0));
+      const x2 = Math.max(0, Math.min(plotRight, x2Raw ?? plotRight));
+      if (x2 < 0 || x1 > plotRight) continue;
+
+      ctx.strokeStyle = hexToRgba(colIdm, 0.44 * op);
+      ctx.lineWidth = 0.85;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      drawCrossMarker(x2, y, colIdm, 0.78 * op, 3.0);
+
+      if (showLabels && Math.abs(x2 - x1) >= 24) {
+        // Bullish trend IDM sits below price -> label below; bearish IDM sits above -> label above
+        const placeAbove = idm.direction === 'bearish';
+        drawCenteredMicroLabel('IDM', (x1 + x2) / 2, y, placeAbove, colIdm, Math.max(0.48, 0.72 * opacity));
+      }
+    }
+  }
+
+  // 3. Current Protected Structural Level (Strong Low/High) & Confirmed Target (Weak High/Low)
+  if (showProtectedLevel) {
+    if (result.protectedLevel) {
+      const y = mapper.priceToY(result.protectedLevel.price);
+      if (y != null && y >= 6 && y <= plotH - 6) {
+        const x1Raw = mapper.timeToX(result.protectedLevel.time);
+        const x1 = Math.max(0, Math.min(plotRight - 24, x1Raw ?? 0));
+        const col = result.trend === 'bullish' ? colBull : colBear;
+        const tag = result.trend === 'bullish' ? 'Strong L' : 'Strong H';
+
+        ctx.strokeStyle = hexToRgba(col, 0.45 * op);
+        ctx.lineWidth = 0.9;
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(plotRight, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (showLabels) {
+          placer.drawRightTag(ctx, tag, col, plotRight - 2, y - 2, plotH, 0.16 * op, Math.max(0.55, 0.84 * opacity));
+        }
+      }
+    }
+
+    if (result.confirmedTarget) {
+      const y = mapper.priceToY(result.confirmedTarget.price);
+      if (y != null && y >= 6 && y <= plotH - 6) {
+        const x1Raw = mapper.timeToX(result.confirmedTarget.time);
+        const x1 = Math.max(0, Math.min(plotRight - 24, x1Raw ?? 0));
+        const col = result.trend === 'bullish' ? colBull : colBear;
+        const tag = result.trend === 'bullish' ? 'Weak H' : 'Weak L';
+
+        ctx.strokeStyle = hexToRgba(col, 0.42 * op);
+        ctx.lineWidth = 0.85;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(plotRight, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (showLabels) {
+          placer.drawRightTag(ctx, tag, col, plotRight - 2, y - 2, plotH, 0.15 * op, Math.max(0.52, 0.8 * opacity));
+        }
+      }
+    }
+  }
+
+  // 4. Live Active (Unswept) Inducement — the highest-priority actionable liquidity trap
+  if (showActiveIdm && result.activeIdm) {
+    const idm = result.activeIdm;
+    const y = mapper.priceToY(idm.price);
+    if (y != null && y >= 4 && y <= plotH - 4) {
+      const x1Raw = mapper.timeToX(idm.originTime);
+      const x1 = Math.max(0, Math.min(plotRight - 16, x1Raw ?? 0));
+
+      ctx.strokeStyle = hexToRgba(colIdm, Math.min(1, 0.88 * opacity));
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(plotRight, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Crisp origin ring at exact IDM pullback candle wick
+      if (x1Raw != null && x1Raw >= 0 && x1Raw <= plotRight) {
+        ctx.fillStyle = '#0F1117';
+        ctx.strokeStyle = hexToRgba(colIdm, Math.min(1, 0.95 * opacity));
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(x1Raw, y, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      if (showLabels) {
+        const tag = idm.direction === 'bullish' ? 'IDM ↓' : 'IDM ↑';
+        placer.drawRightTag(
+          ctx,
+          tag,
+          colIdm,
+          plotRight - 2,
+          y - 2,
+          plotH,
+          0.32 * op,
+          Math.max(0.75, 0.96 * opacity)
+        );
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
 function renderMsnrKeyLevelsOverlay(
   ctx: CanvasRenderingContext2D,
   mapper: CanvasMapper,
@@ -1020,13 +1280,14 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     ctx.restore();
   }
 
-  // 2. Overlay Canvas Indicators (Volume Profile background -> MSNR Key Levels -> Alchemist Entries)
+  // 2. Overlay Canvas Indicators (Volume Profile -> MSNR Key Levels -> SMC Inducement -> Alchemist Entries)
   if (!hideIndicators) {
     const activeCount = indicators.filter(
       (i) =>
         i.visible &&
         (i.type === 'volume_profile_nodes' ||
           i.type === 'msnr_key_levels' ||
+          i.type === 'smc_inducement' ||
           i.type === 'alchemist_entries')
     ).length;
     const paLayout: PAOverlayLayout = {
@@ -1045,6 +1306,11 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     for (const ind of indicators) {
       if (ind.visible && ind.type === 'msnr_key_levels') {
         renderMsnrKeyLevelsOverlay(ctx, mapper, ind, timeframe, paLayout);
+      }
+    }
+    for (const ind of indicators) {
+      if (ind.visible && ind.type === 'smc_inducement') {
+        renderInducementOverlay(ctx, mapper, ind, paLayout);
       }
     }
     for (const ind of indicators) {

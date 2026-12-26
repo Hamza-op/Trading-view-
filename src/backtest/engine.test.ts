@@ -354,16 +354,20 @@ test('Alchemist ISC 1.0 Backtester runs cleanly, guards empty candles, and optim
   assert.ok(optRows.length > 0, 'Optimizer should evaluate parameter grid cleanly');
 });
 
-test('Indicator catalog contains MSNR, Alchemist Entries, and Volume Profile HVN/LVN and starts empty by default', async () => {
+test('Indicator catalog contains MSNR, Alchemist Entries, Volume Profile HVN/LVN, and SMC Inducement and starts empty by default', async () => {
   const { DEFAULT_INDICATORS, filterValidIndicators } = await import('../indicators/catalog');
-  assert.equal(INDICATOR_CATALOG.length, 3, 'Catalog must contain MSNR, Alchemist Entries, and Volume Profile HVN/LVN');
+  assert.equal(
+    INDICATOR_CATALOG.length,
+    4,
+    'Catalog must contain MSNR, Alchemist Entries, Volume Profile HVN/LVN, and SMC Inducement'
+  );
   assert.deepEqual(
     INDICATOR_CATALOG.map((c) => c.type),
-    ['msnr_key_levels', 'alchemist_entries', 'volume_profile_nodes']
+    ['msnr_key_levels', 'alchemist_entries', 'volume_profile_nodes', 'smc_inducement']
   );
   assert.equal(DEFAULT_INDICATORS.length, 0, 'Chart must start empty by default');
 
-  for (const type of ['msnr_key_levels', 'alchemist_entries', 'volume_profile_nodes'] as const) {
+  for (const type of ['msnr_key_levels', 'alchemist_entries', 'volume_profile_nodes', 'smc_inducement'] as const) {
     const inst = createIndicatorInstance(type);
     assert.equal(inst.type, type);
     assert.equal(inst.visible, true);
