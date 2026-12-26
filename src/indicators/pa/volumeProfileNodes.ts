@@ -1,4 +1,5 @@
 import { Candle } from '../../data/types';
+import { wasmCalcVolumeProfileSlice } from '../../engine/rustDataEngine';
 
 export type VolumeProfileMode = 'rolling' | 'session' | 'composite';
 
@@ -430,6 +431,16 @@ export function calcVolumeProfileSlice(
   const hvnProminence = clamp(options.hvnProminence ?? 0.2, 0.05, 0.6);
   const lvnProminence = clamp(options.lvnProminence ?? 0.16, 0.04, 0.6);
   const maxNodes = clamp(Math.round(options.maxNodes ?? 3), 1, 8);
+
+  const wasmRes = wasmCalcVolumeProfileSlice(candles, s, e, {
+    bins: numBins,
+    kdeBandwidthAtr,
+    vaFraction,
+    hvnProminence,
+    lvnProminence,
+    maxNodes,
+  });
+  if (wasmRes) return wasmRes;
 
   let minPrice = Infinity;
   let maxPrice = -Infinity;

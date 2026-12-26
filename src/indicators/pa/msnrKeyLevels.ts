@@ -1,5 +1,6 @@
 import { Candle } from '../../data/types';
 import { calcATR } from '../calculations';
+import { wasmCalcMsnrKeyLevels } from '../../engine/rustDataEngine';
 
 export type MsnrKeyLevelKind =
   | 'R'
@@ -110,6 +111,19 @@ export function calcMsnrKeyLevels(
   const showStrongOb = options.showStrongOb !== false;
   const includeHistorical = Boolean(options.includeHistorical);
   const onlyValid = includeHistorical ? false : options.onlyValid !== false;
+
+  const wasmLevels = wasmCalcMsnrKeyLevels(candles, {
+    swingLength: swingLen,
+    maxLevels,
+    showSR,
+    showFlip,
+    showOcl,
+    showQm,
+    showStrongOb,
+    onlyValid,
+    includeHistorical,
+  });
+  if (wasmLevels) return wasmLevels;
 
   const lastBar = candles[n - 1];
   const lastTime = lastBar.time;
@@ -486,16 +500,19 @@ export function calcMsnrKeyLevels(
     const highPivots = pivots.filter((p) => p.isHigh);
     const lowPivots = pivots.filter((p) => !p.isHigh);
 
+    let lpPtr = 0;
     for (let h = 1; h < highPivots.length; h++) {
       const h2 = highPivots[h];
       const h1 = highPivots[h - 1];
       if (h2.invalidationPrice <= h1.invalidationPrice) continue;
 
-      const betweenLows = lowPivots.filter((lp) => lp.idx > h1.idx && lp.idx < h2.idx);
-      if (betweenLows.length === 0) continue;
-      const l1 = betweenLows.reduce((minP, cur) =>
-        cur.invalidationPrice < minP.invalidationPrice ? cur : minP
-      );
+      while (lpPtr < lowPivots.length && lowPivots[lpPtr].idx <= h1.idx) lpPtr++;
+      let l1: BodyPivot | null = null;
+      for (let scan = lpPtr; scan < lowPivots.length && lowPivots[scan].idx < h2.idx; scan++) {
+        const cur = lowPivots[scan];
+        if (!l1 || cur.invalidationPrice < l1.invalidationPrice) l1 = cur;
+      }
+      if (!l1) continue;
 
       let breakIdx = -1;
       for (let j = h2.idx + 1; j < n; j++) {
@@ -537,16 +554,19 @@ export function calcMsnrKeyLevels(
       }
     }
 
+    let hpPtr = 0;
     for (let l = 1; l < lowPivots.length; l++) {
       const l2 = lowPivots[l];
       const l1 = lowPivots[l - 1];
       if (l2.invalidationPrice >= l1.invalidationPrice) continue;
 
-      const betweenHighs = highPivots.filter((hp) => hp.idx > l1.idx && hp.idx < l2.idx);
-      if (betweenHighs.length === 0) continue;
-      const h1 = betweenHighs.reduce((maxP, cur) =>
-        cur.invalidationPrice > maxP.invalidationPrice ? cur : maxP
-      );
+      while (hpPtr < highPivots.length && highPivots[hpPtr].idx <= l1.idx) hpPtr++;
+      let h1: BodyPivot | null = null;
+      for (let scan = hpPtr; scan < highPivots.length && highPivots[scan].idx < l2.idx; scan++) {
+        const cur = highPivots[scan];
+        if (!h1 || cur.invalidationPrice > h1.invalidationPrice) h1 = cur;
+      }
+      if (!h1) continue;
 
       let breakIdx = -1;
       for (let j = l2.idx + 1; j < n; j++) {

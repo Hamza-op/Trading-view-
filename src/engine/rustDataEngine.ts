@@ -33,6 +33,45 @@ interface QuantWasmExports {
     decimals: number,
     outPtr: number
   ): number;
+  get_last_out_ptr(): number;
+  get_last_out_len(): number;
+  calc_volume_profile_kde(
+    inPtr: number,
+    count: number,
+    startIdx: number,
+    endIdx: number,
+    bins: number,
+    kdeBwAtr: number,
+    vaPct: number,
+    hvnProm: number,
+    lvnProm: number,
+    maxNodes: number
+  ): number;
+  calc_msnr_key_levels(
+    inPtr: number,
+    count: number,
+    swingLen: number,
+    maxLevels: number,
+    flags: number
+  ): number;
+  calc_inducement_structure(
+    inPtr: number,
+    count: number,
+    mode: number,
+    swingLen: number,
+    minPbAtr: number,
+    bosWick: number,
+    maxHist: number
+  ): number;
+  calc_alchemist_entries(
+    inPtr: number,
+    count: number,
+    paramsPtr: number,
+    smtPtr: number,
+    smtCount: number,
+    htfPtr: number,
+    htfCount: number
+  ): number;
 }
 
 export type DataSwitchSource = 'ram' | 'idb' | 'static' | 'network' | 'wasm' | 'none';
@@ -60,10 +99,35 @@ let initPromise: Promise<boolean> | null = null;
 interface ScratchBuf {
   ptr: number;
   cap: number; // number of f64 elements
+  // Last packed candle array metadata so multiple indicators share 1 packing pass!
+  cachedRef: Candle[] | null;
+  cachedSig: string;
 }
-const scratchA: ScratchBuf = { ptr: 0, cap: 0 };
-const scratchB: ScratchBuf = { ptr: 0, cap: 0 };
-const scratchOut: ScratchBuf = { ptr: 0, cap: 0 };
+const createScratch = (): ScratchBuf => ({ ptr: 0, cap: 0, cachedRef: null, cachedSig: '' });
+const scratchA: ScratchBuf = createScratch();
+const scratchB: ScratchBuf = createScratch();
+const scratchOut: ScratchBuf = createScratch();
+const scratchSmt: ScratchBuf = createScratch();
+const scratchHtf: ScratchBuf = createScratch();
+const scratchParams: ScratchBuf = createScratch();
+
+function resetAllScratches(): void {
+  for (const s of [scratchA, scratchB, scratchOut, scratchSmt, scratchHtf, scratchParams]) {
+    s.ptr = 0;
+    s.cap = 0;
+    s.cachedRef = null;
+    s.cachedSig = '';
+  }
+}
+
+function candleBufferSig(candles: Candle[]): string {
+  const len = candles.length;
+  if (len === 0) return '0';
+  const f = candles[0];
+  const m = candles[len >>> 1];
+  const l = candles[len - 1];
+  return `${len}|${f.time}|${m.time}:${m.close}|${l.time}:${l.open}:${l.high}:${l.low}:${l.close}:${l.volume}`;
+}
 
 let telemetry: EngineTelemetrySnapshot = {
   ready: false,
@@ -151,6 +215,8 @@ function ensureScratch(buf: ScratchBuf, neededF64: number): number {
     buf.ptr = 0;
     buf.cap = 0;
   }
+  buf.cachedRef = null;
+  buf.cachedSig = '';
   // Grow to next power-of-two-ish chunk for amortized O(1) allocations
   const allocLen = Math.max(neededF64, Math.min(neededF64 * 2, neededF64 + 65536));
   const ptr = wasmExports.alloc_f64(allocLen);
@@ -162,6 +228,10 @@ function ensureScratch(buf: ScratchBuf, neededF64: number): number {
 
 function packCandlesToWasm(candles: Candle[], buf: ScratchBuf): number {
   if (!wasmExports || candles.length === 0) return 0;
+  const sig = candleBufferSig(candles);
+  if (buf.ptr !== 0 && buf.cachedRef === candles && buf.cachedSig === sig) {
+    return buf.ptr;
+  }
   const needed = candles.length * STRIDE;
   const ptr = ensureScratch(buf, needed);
   if (ptr === 0) return 0;
@@ -176,6 +246,8 @@ function packCandlesToWasm(candles: Candle[], buf: ScratchBuf): number {
     view[base + 4] = c.close;
     view[base + 5] = c.volume;
   }
+  buf.cachedRef = candles;
+  buf.cachedSig = sig;
   return ptr;
 }
 
@@ -220,12 +292,7 @@ export async function initRustDataEngineFromBytes(bytes: BufferSource): Promise<
     }
     const ver = exp.engine_version();
     wasmExports = exp;
-    scratchA.ptr = 0;
-    scratchA.cap = 0;
-    scratchB.ptr = 0;
-    scratchB.cap = 0;
-    scratchOut.ptr = 0;
-    scratchOut.cap = 0;
+    resetAllScratches();
     telemetry = {
       ...telemetry,
       ready: true,
@@ -389,11 +456,13 @@ export function wasmToHeikinAshi(candles: Candle[]): Candle[] | null {
 
 /** Rust WASM SMA over number[] */
 export function wasmCalcSMA(values: number[], length: number): Array<number | null> | null {
-  if (!wasmExports || values.length < 128) return null;
+  if (!wasmExports || values.length < 64) return null;
   const t0 = nowMs();
-  const inPtr = ensureScratch(scratchA, values.length);
+  const inPtr = ensureScratch(scratchB, values.length);
   const outPtr = ensureScratch(scratchOut, values.length);
   if (!inPtr || !outPtr) return null;
+  scratchB.cachedRef = null;
+  scratchB.cachedSig = '';
   new Float64Array(wasmExports.memory.buffer, inPtr, values.length).set(values);
   wasmExports.calc_sma(inPtr, values.length, Math.max(0, Math.floor(length)), outPtr);
   const outView = new Float64Array(wasmExports.memory.buffer, outPtr, values.length);
@@ -408,11 +477,13 @@ export function wasmCalcSMA(values: number[], length: number): Array<number | nu
 
 /** Rust WASM EMA over number[] */
 export function wasmCalcEMA(values: number[], length: number): Array<number | null> | null {
-  if (!wasmExports || values.length < 128) return null;
+  if (!wasmExports || values.length < 64) return null;
   const t0 = nowMs();
-  const inPtr = ensureScratch(scratchA, values.length);
+  const inPtr = ensureScratch(scratchB, values.length);
   const outPtr = ensureScratch(scratchOut, values.length);
   if (!inPtr || !outPtr) return null;
+  scratchB.cachedRef = null;
+  scratchB.cachedSig = '';
   new Float64Array(wasmExports.memory.buffer, inPtr, values.length).set(values);
   wasmExports.calc_ema(inPtr, values.length, Math.max(0, Math.floor(length)), outPtr);
   const outView = new Float64Array(wasmExports.memory.buffer, outPtr, values.length);
@@ -541,6 +612,10 @@ export function runRustEngineBenchmark(barCount = 20_000): {
   const inPtr = ensureScratch(scratchA, flat.length);
   const midPtr = ensureScratch(scratchB, flat.length);
   const outPtr = ensureScratch(scratchOut, flat.length);
+  scratchA.cachedRef = null;
+  scratchA.cachedSig = '';
+  scratchB.cachedRef = null;
+  scratchB.cachedSig = '';
   new Float64Array(wasmExports.memory.buffer, inPtr, flat.length).set(flat);
 
   const rustStart = nowMs();
@@ -557,4 +632,680 @@ export function runRustEngineBenchmark(barCount = 20_000): {
     speedup: Number((jsMs / rustMs).toFixed(1)),
     rustReady: true,
   };
+}
+
+// ============================================================================
+// Native Rust/WASM Overlay Indicator Wrappers (sharing cached packed candles)
+// ============================================================================
+
+const MSNR_KINDS = [
+  'R',
+  'S',
+  'RBS',
+  'SBR',
+  'OCL_BULL',
+  'OCL_BEAR',
+  'QM_BULL',
+  'QM_BEAR',
+  'OB_BULL',
+  'OB_BEAR',
+] as const;
+
+type MsnrKindUnion = (typeof MSNR_KINDS)[number];
+
+function msnrLabelForKind(kind: MsnrKindUnion): string {
+  switch (kind) {
+    case 'R':
+      return 'R';
+    case 'S':
+      return 'S';
+    case 'RBS':
+      return 'RBS';
+    case 'SBR':
+      return 'SBR';
+    case 'OCL_BULL':
+    case 'OCL_BEAR':
+      return 'OCL';
+    case 'QM_BULL':
+    case 'QM_BEAR':
+      return 'QM';
+    case 'OB_BULL':
+    case 'OB_BEAR':
+      return 'Strong OB';
+  }
+}
+
+function shortPoiLabelForKind(kind: MsnrKindUnion): string {
+  switch (kind) {
+    case 'QM_BULL':
+    case 'QM_BEAR':
+      return 'QM';
+    case 'OB_BULL':
+    case 'OB_BEAR':
+      return 'OB';
+    case 'OCL_BULL':
+    case 'OCL_BEAR':
+      return 'OCL';
+    default:
+      return kind;
+  }
+}
+
+const ALCH_SESSIONS = ['ASIA', 'LONDON', 'NY_AM', 'NY_PM'] as const;
+const ALCH_SESSION_LABELS = ['ASIA', 'LDN', 'NY AM', 'NY PM'] as const;
+const ALCH_SESSION_PLAYS = [
+  'asia_sweep',
+  'asia_fibo',
+  'session_sweep',
+  'micro_cycle',
+  'all_session',
+] as const;
+const ALCH_QT_MODELS = ['AMDX', 'XAMD_REV', 'AMDX_REV'] as const;
+const ALCH_ASIA_PLAYS = ['asia_sweep', 'asia_fibo', 'killzone'] as const;
+
+/** Native Rust/WASM Gaussian-KDE Volume Profile slice calculation. */
+export function wasmCalcVolumeProfileSlice(
+  candles: Candle[],
+  startIdx: number,
+  endIdx: number,
+  opts: {
+    bins: number;
+    kdeBandwidthAtr: number;
+    vaFraction: number;
+    hvnProminence: number;
+    lvnProminence: number;
+    maxNodes: number;
+  }
+): {
+  bins: Array<{
+    price: number;
+    low: number;
+    high: number;
+    rawVolume: number;
+    buyVolume: number;
+    sellVolume: number;
+    kdeDensity: number;
+    inValueArea: boolean;
+  }>;
+  poc: number;
+  pocBinIndex: number;
+  vah: number;
+  val: number;
+  hvns: Array<{
+    kind: 'HVN';
+    price: number;
+    low: number;
+    high: number;
+    binIndex: number;
+    density: number;
+    prominence: number;
+    volumeShare: number;
+  }>;
+  lvns: Array<{
+    kind: 'LVN';
+    price: number;
+    low: number;
+    high: number;
+    binIndex: number;
+    density: number;
+    prominence: number;
+    volumeShare: number;
+  }>;
+  totalVolume: number;
+  minPrice: number;
+  maxPrice: number;
+  binSize: number;
+  atr: number;
+  dataMode: 'volume' | 'tpo_fallback';
+  fromTime: number;
+  toTime: number;
+  barCount: number;
+} | null {
+  if (!wasmExports || candles.length === 0) return null;
+  const s = Math.max(0, startIdx);
+  const e = Math.min(candles.length - 1, endIdx);
+  if (e < s || e - s + 1 < 5) return null;
+
+  const t0 = nowMs();
+  const inPtr = packCandlesToWasm(candles, scratchA);
+  if (!inPtr) return null;
+
+  const outLen = wasmExports.calc_volume_profile_kde(
+    inPtr,
+    candles.length,
+    s,
+    e,
+    opts.bins,
+    opts.kdeBandwidthAtr,
+    opts.vaFraction,
+    opts.hvnProminence,
+    opts.lvnProminence,
+    opts.maxNodes
+  );
+  if (outLen === 0) return null;
+  const outPtr = wasmExports.get_last_out_ptr();
+  if (!outPtr) return null;
+  const view = new Float64Array(wasmExports.memory.buffer, outPtr, outLen);
+
+  const numBins = view[0] | 0;
+  const pocIdx = view[1] | 0;
+  const valIdx = view[2] | 0;
+  const vahIdx = view[3] | 0;
+  const totalVolume = view[4];
+  const minPrice = view[5];
+  const maxPrice = view[6];
+  const binSize = view[7];
+  const atr = view[8];
+  const dataMode: 'volume' | 'tpo_fallback' = view[9] > 0.5 ? 'tpo_fallback' : 'volume';
+  const hvnCount = view[10] | 0;
+  const lvnCount = view[11] | 0;
+  const barCount = view[12] | 0;
+
+  let offset = 13;
+  const bins = new Array(numBins);
+  for (let b = 0; b < numBins; b++) {
+    const low = minPrice + b * binSize;
+    const high = low + binSize;
+    bins[b] = {
+      price: low + binSize * 0.5,
+      low,
+      high,
+      rawVolume: view[offset],
+      buyVolume: view[offset + 1],
+      sellVolume: view[offset + 2],
+      kdeDensity: view[offset + 3],
+      inValueArea: view[offset + 4] > 0.5,
+    };
+    offset += 5;
+  }
+
+  const hvns = new Array(hvnCount);
+  for (let i = 0; i < hvnCount; i++) {
+    hvns[i] = {
+      kind: 'HVN' as const,
+      price: view[offset],
+      low: view[offset + 1],
+      high: view[offset + 2],
+      binIndex: view[offset + 3] | 0,
+      density: view[offset + 4],
+      prominence: view[offset + 5],
+      volumeShare: view[offset + 6],
+    };
+    offset += 7;
+  }
+
+  const lvns = new Array(lvnCount);
+  for (let i = 0; i < lvnCount; i++) {
+    lvns[i] = {
+      kind: 'LVN' as const,
+      price: view[offset],
+      low: view[offset + 1],
+      high: view[offset + 2],
+      binIndex: view[offset + 3] | 0,
+      density: view[offset + 4],
+      prominence: view[offset + 5],
+      volumeShare: view[offset + 6],
+    };
+    offset += 7;
+  }
+
+  recordWasmOp(nowMs() - t0);
+  return {
+    bins,
+    poc: bins[pocIdx].price,
+    pocBinIndex: pocIdx,
+    vah: bins[vahIdx].high,
+    val: bins[valIdx].low,
+    hvns,
+    lvns,
+    totalVolume,
+    minPrice,
+    maxPrice,
+    binSize,
+    atr,
+    dataMode,
+    fromTime: candles[s].time,
+    toTime: candles[e].time,
+    barCount,
+  };
+}
+
+/** Native Rust/WASM MSNR Key Levels engine (all 7 body-based levels). */
+export function wasmCalcMsnrKeyLevels(
+  candles: Candle[],
+  opts: {
+    swingLength: number;
+    maxLevels: number;
+    showSR: boolean;
+    showFlip: boolean;
+    showOcl: boolean;
+    showQm: boolean;
+    showStrongOb: boolean;
+    onlyValid: boolean;
+    includeHistorical: boolean;
+  }
+): Array<{
+  id: string;
+  kind: MsnrKindUnion;
+  side: 'bull' | 'bear';
+  price: number;
+  zoneTop: number;
+  zoneBottom: number;
+  invalidationPrice: number;
+  originIdx: number;
+  originTime: number;
+  confirmIdx: number;
+  confirmTime: number;
+  endTime: number;
+  used: boolean;
+  firstTapIdx?: number;
+  invalidated: boolean;
+  invalidatedIdx?: number;
+  mitigated: boolean;
+  mitigatedIdx?: number;
+  touches: number;
+  label: string;
+}> | null {
+  if (!wasmExports || candles.length < 6) return null;
+  const t0 = nowMs();
+  const inPtr = packCandlesToWasm(candles, scratchA);
+  if (!inPtr) return null;
+
+  let flags = 0;
+  if (opts.showSR) flags |= 1;
+  if (opts.showFlip) flags |= 2;
+  if (opts.showOcl) flags |= 4;
+  if (opts.showQm) flags |= 8;
+  if (opts.showStrongOb) flags |= 16;
+  if (opts.onlyValid) flags |= 32;
+  if (opts.includeHistorical) flags |= 64;
+
+  const count = wasmExports.calc_msnr_key_levels(
+    inPtr,
+    candles.length,
+    opts.swingLength,
+    opts.maxLevels,
+    flags
+  );
+  const outLen = wasmExports.get_last_out_len();
+  const outPtr = wasmExports.get_last_out_ptr();
+  if (count === 0 || outLen === 0 || !outPtr) {
+    recordWasmOp(nowMs() - t0);
+    return [];
+  }
+  const view = new Float64Array(wasmExports.memory.buffer, outPtr, outLen);
+  const out = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const b = i * 16;
+    const kind = MSNR_KINDS[view[b] | 0] ?? 'R';
+    const originIdx = view[b + 6] | 0;
+    const confirmIdx = view[b + 8] | 0;
+    const used = view[b + 11] > 0.5;
+    const firstTapRaw = view[b + 12] | 0;
+    const invalidated = view[b + 13] > 0.5;
+    const invRaw = view[b + 14] | 0;
+    const firstTapIdx = firstTapRaw >= 0 ? firstTapRaw : undefined;
+    const invalidatedIdx = invRaw >= 0 ? invRaw : undefined;
+    const mitigated = used || invalidated;
+    const mitigatedIdx =
+      invalidatedIdx != null && firstTapIdx != null && used
+        ? Math.min(invalidatedIdx, firstTapIdx)
+        : invalidatedIdx != null
+        ? invalidatedIdx
+        : used && firstTapIdx != null
+        ? firstTapIdx
+        : undefined;
+    const id =
+      kind === 'RBS' || kind === 'SBR' || kind === 'QM_BULL' || kind === 'QM_BEAR'
+        ? `${kind}_${originIdx}_${confirmIdx}`
+        : `${kind}_${originIdx}`;
+    out[i] = {
+      id,
+      kind,
+      side: view[b + 1] > 0.5 ? ('bear' as const) : ('bull' as const),
+      price: view[b + 2],
+      zoneTop: view[b + 3],
+      zoneBottom: view[b + 4],
+      invalidationPrice: view[b + 5],
+      originIdx,
+      originTime: view[b + 7],
+      confirmIdx,
+      confirmTime: view[b + 9],
+      endTime: view[b + 10],
+      used,
+      firstTapIdx,
+      invalidated,
+      invalidatedIdx,
+      mitigated,
+      mitigatedIdx,
+      touches: view[b + 15] | 0,
+      label: msnrLabelForKind(kind),
+    };
+  }
+  recordWasmOp(nowMs() - t0);
+  return out;
+}
+
+/** Native Rust/WASM SMC Inducement (IDM) & Structure engine. */
+export function wasmCalcInducementStructure(
+  candles: Candle[],
+  opts: {
+    mode: 'mechanical' | 'swing';
+    swingLength: number;
+    minPullbackAtr: number;
+    bosBreakMode: 'close' | 'wick';
+    maxHistory: number;
+  }
+): {
+  trend: 'bullish' | 'bearish' | null;
+  activeIdm: {
+    id: string;
+    direction: 'bullish' | 'bearish';
+    price: number;
+    originIndex: number;
+    originTime: number;
+    confirmedIndex: number;
+    confirmedTime: number;
+    status: 'active';
+  } | null;
+  idmSweptInLeg: boolean;
+  sweptIdms: Array<{
+    id: string;
+    direction: 'bullish' | 'bearish';
+    price: number;
+    originIndex: number;
+    originTime: number;
+    confirmedIndex: number;
+    confirmedTime: number;
+    status: 'swept';
+    sweptIndex?: number;
+    sweptTime?: number;
+    sweptPrice?: number;
+  }>;
+  structureEvents: Array<{
+    id: string;
+    kind: 'BOS' | 'CHoCH' | 'SWEEP';
+    direction: 'bullish' | 'bearish';
+    price: number;
+    fromIndex: number;
+    fromTime: number;
+    toIndex: number;
+    toTime: number;
+  }>;
+  protectedLevel: { price: number; index: number; time: number } | null;
+  confirmedTarget: { price: number; index: number; time: number } | null;
+  provisionalExtreme: { price: number; index: number; time: number } | null;
+} | null {
+  if (!wasmExports || candles.length < opts.swingLength * 2 + 2) return null;
+  const t0 = nowMs();
+  const inPtr = packCandlesToWasm(candles, scratchA);
+  if (!inPtr) return null;
+
+  const outLen = wasmExports.calc_inducement_structure(
+    inPtr,
+    candles.length,
+    opts.mode === 'swing' ? 1 : 0,
+    opts.swingLength,
+    opts.minPullbackAtr,
+    opts.bosBreakMode === 'wick' ? 1 : 0,
+    opts.maxHistory
+  );
+  if (outLen === 0) return null;
+  const outPtr = wasmExports.get_last_out_ptr();
+  if (!outPtr) return null;
+  const v = new Float64Array(wasmExports.memory.buffer, outPtr, outLen);
+
+  const trendCode = v[0] | 0;
+  const trend: 'bullish' | 'bearish' | null =
+    trendCode === 0 ? 'bullish' : trendCode === 1 ? 'bearish' : null;
+  const idmSweptInLeg = v[1] > 0.5;
+  const hasActive = v[2] > 0.5;
+  const protectedLevel =
+    v[3] > 0.5 ? { price: v[4], index: v[5] | 0, time: v[6] } : null;
+  const confirmedTarget =
+    v[7] > 0.5 ? { price: v[8], index: v[9] | 0, time: v[10] } : null;
+  const provisionalExtreme =
+    v[11] > 0.5 ? { price: v[12], index: v[13] | 0, time: v[14] } : null;
+  const sweptCount = v[15] | 0;
+  const evCount = v[16] | 0;
+
+  let off = 17;
+  let activeIdm = null;
+  if (hasActive) {
+    activeIdm = {
+      id: `idm_${v[off] | 0}`,
+      direction: v[off + 1] > 0.5 ? ('bearish' as const) : ('bullish' as const),
+      price: v[off + 2],
+      originIndex: v[off + 3] | 0,
+      originTime: v[off + 4],
+      confirmedIndex: v[off + 5] | 0,
+      confirmedTime: v[off + 6],
+      status: 'active' as const,
+    };
+    off += 9;
+  }
+
+  const sweptIdms = new Array(sweptCount);
+  for (let i = 0; i < sweptCount; i++) {
+    const sweptIdx = v[off + 7] | 0;
+    sweptIdms[i] = {
+      id: `idm_${v[off] | 0}`,
+      direction: v[off + 1] > 0.5 ? ('bearish' as const) : ('bullish' as const),
+      price: v[off + 2],
+      originIndex: v[off + 3] | 0,
+      originTime: v[off + 4],
+      confirmedIndex: v[off + 5] | 0,
+      confirmedTime: v[off + 6],
+      status: 'swept' as const,
+      sweptIndex: sweptIdx >= 0 ? sweptIdx : undefined,
+      sweptTime: sweptIdx >= 0 && sweptIdx < candles.length ? candles[sweptIdx].time : undefined,
+      sweptPrice: Number.isNaN(v[off + 8]) ? undefined : v[off + 8],
+    };
+    off += 9;
+  }
+
+  const structureEvents = new Array(evCount);
+  for (let i = 0; i < evCount; i++) {
+    const kc = v[off + 1] | 0;
+    structureEvents[i] = {
+      id: `st_${v[off] | 0}`,
+      kind: kc === 0 ? ('BOS' as const) : kc === 1 ? ('CHoCH' as const) : ('SWEEP' as const),
+      direction: v[off + 2] > 0.5 ? ('bearish' as const) : ('bullish' as const),
+      price: v[off + 3],
+      fromIndex: v[off + 4] | 0,
+      fromTime: v[off + 5],
+      toIndex: v[off + 6] | 0,
+      toTime: v[off + 7],
+    };
+    off += 8;
+  }
+
+  recordWasmOp(nowMs() - t0);
+  return {
+    trend,
+    activeIdm,
+    idmSweptInLeg,
+    sweptIdms,
+    structureEvents,
+    protectedLevel,
+    confirmedTarget,
+    provisionalExtreme,
+  };
+}
+
+/** Native Rust/WASM Alchemist ISC 1.0 Entry Points engine. */
+export function wasmCalcAlchemistEntries(
+  candles: Candle[],
+  opts: {
+    swingLen: number;
+    minRR: number;
+    targetRR: number;
+    slAtrBuffer: number;
+    minRiskAtr: number;
+    maxRiskAtr: number;
+    discountMax: number;
+    cooldownBars: number;
+    tapWindowBars: number;
+    asiaStartUtc: number;
+    asiaEndUtc: number;
+    qtUtcOffset: number;
+    allowAsia: boolean;
+    allowLondon: boolean;
+    allowNewYorkAm: boolean;
+    allowNewYorkPm: boolean;
+    requireInducement: boolean;
+    requireSessionSetup: boolean;
+    requireQuarterlyTheory: boolean;
+    requireSmt: boolean;
+    refineFromHtf: boolean;
+    requireTrendBias: boolean;
+    requireRejectionConfirm: boolean;
+    avoidHvnChop: boolean;
+    showSessionTag: boolean;
+    timeframe?: string;
+    smtCandles?: Candle[] | null;
+    smtInverse?: boolean;
+    smtTwinSymbol?: string;
+    htfCandles?: Candle[] | null;
+    htfTimeframe?: string;
+  }
+): Array<{
+  id: string;
+  idx: number;
+  time: number;
+  side: 'buy' | 'sell';
+  entryPrice: number;
+  slPrice: number;
+  tpPrice: number;
+  rr: number;
+  poiKind: MsnrKindUnion;
+  poiPrice: number;
+  htfRefinedFrom?: string;
+  hasInducement: boolean;
+  session: (typeof ALCH_SESSIONS)[number];
+  sessionPlay: (typeof ALCH_SESSION_PLAYS)[number];
+  asiaPlay: (typeof ALCH_ASIA_PLAYS)[number];
+  qtQuarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  qtModel: (typeof ALCH_QT_MODELS)[number];
+  hasSmt: boolean;
+  smtTwinSymbol?: string;
+  badge: string;
+}> | null {
+  if (!wasmExports || candles.length < 16) return null;
+  const t0 = nowMs();
+
+  const inPtr = packCandlesToWasm(candles, scratchA);
+  const paramsPtr = ensureScratch(scratchParams, 15);
+  if (!inPtr || !paramsPtr) return null;
+
+  const smtArr = opts.smtCandles && opts.smtCandles.length >= 10 ? opts.smtCandles : null;
+  const smtPtr = smtArr ? packCandlesToWasm(smtArr, scratchSmt) : 0;
+  const htfArr = opts.htfCandles && opts.htfCandles.length >= 10 ? opts.htfCandles : null;
+  const htfPtr = htfArr ? packCandlesToWasm(htfArr, scratchHtf) : 0;
+
+  let sessMask = 0;
+  if (opts.allowAsia) sessMask |= 1;
+  if (opts.allowLondon) sessMask |= 2;
+  if (opts.allowNewYorkAm) sessMask |= 4;
+  if (opts.allowNewYorkPm) sessMask |= 8;
+
+  let gateFlags = 0;
+  if (opts.requireInducement) gateFlags |= 1;
+  if (opts.requireSessionSetup) gateFlags |= 2;
+  if (opts.requireQuarterlyTheory) gateFlags |= 4;
+  if (opts.requireSmt) gateFlags |= 8;
+  if (opts.refineFromHtf) gateFlags |= 16;
+  if (opts.requireTrendBias) gateFlags |= 32;
+  if (opts.requireRejectionConfirm) gateFlags |= 64;
+  if (opts.avoidHvnChop) gateFlags |= 128;
+
+  const pv = new Float64Array(wasmExports.memory.buffer, paramsPtr, 15);
+  pv[0] = opts.swingLen;
+  pv[1] = opts.minRR;
+  pv[2] = opts.targetRR;
+  pv[3] = opts.slAtrBuffer;
+  pv[4] = opts.minRiskAtr;
+  pv[5] = opts.maxRiskAtr;
+  pv[6] = opts.discountMax;
+  pv[7] = opts.cooldownBars;
+  pv[8] = opts.tapWindowBars;
+  pv[9] = opts.asiaStartUtc;
+  pv[10] = opts.asiaEndUtc;
+  pv[11] = opts.qtUtcOffset;
+  pv[12] = sessMask;
+  pv[13] = gateFlags;
+  pv[14] = opts.smtInverse ? 1 : 0;
+
+  const sigCount = wasmExports.calc_alchemist_entries(
+    inPtr,
+    candles.length,
+    paramsPtr,
+    smtPtr,
+    smtArr ? smtArr.length : 0,
+    htfPtr,
+    htfArr ? htfArr.length : 0
+  );
+  const outLen = wasmExports.get_last_out_len();
+  const outPtr = wasmExports.get_last_out_ptr();
+  if (sigCount === 0 || outLen === 0 || !outPtr) {
+    recordWasmOp(nowMs() - t0);
+    return [];
+  }
+  const v = new Float64Array(wasmExports.memory.buffer, outPtr, outLen);
+  const out = new Array(sigCount);
+  for (let s = 0; s < sigCount; s++) {
+    const b = s * 19;
+    const idx = v[b] | 0;
+    const side = v[b + 2] > 0.5 ? ('sell' as const) : ('buy' as const);
+    const rr = v[b + 6];
+    const poiKind = MSNR_KINDS[v[b + 7] | 0] ?? 'R';
+    const originIdx = v[b + 9] | 0;
+    const confirmIdx = v[b + 10] | 0;
+    const htfOk = v[b + 11] > 0.5;
+    const sessCode = Math.max(0, Math.min(3, v[b + 13] | 0));
+    const spCode = Math.max(0, Math.min(4, v[b + 14] | 0));
+    const qNum = Math.max(1, Math.min(4, v[b + 15] | 0));
+    const qtModelCode = Math.max(0, Math.min(2, v[b + 16] | 0));
+    const hasSmt = v[b + 17] > 0.5;
+    const asiaPlayCode = Math.max(0, Math.min(2, v[b + 18] | 0));
+    const htfRefinedFrom = htfOk ? opts.htfTimeframe : undefined;
+    const poiId =
+      poiKind === 'RBS' || poiKind === 'SBR' || poiKind === 'QM_BULL' || poiKind === 'QM_BEAR'
+        ? `${poiKind}_${originIdx}_${confirmIdx}`
+        : `${poiKind}_${originIdx}`;
+    const poiTag = htfRefinedFrom
+      ? `${htfRefinedFrom}→${opts.timeframe ?? ''} ${shortPoiLabelForKind(poiKind)}`.replace('→ ', ' ')
+      : shortPoiLabelForKind(poiKind);
+    const parts: string[] = [side === 'buy' ? 'BUY' : 'SELL'];
+    if (opts.showSessionTag) parts.push(ALCH_SESSION_LABELS[sessCode]);
+    parts.push(poiTag);
+    if (opts.requireQuarterlyTheory) parts.push(`Q${qNum}`);
+    if (hasSmt) parts.push('SMT');
+    parts.push(`1:${rr.toFixed(1)}R`);
+
+    out[s] = {
+      id: `ALCH_${side === 'buy' ? 'BUY' : 'SELL'}_${idx}_${poiId}`,
+      idx,
+      time: v[b + 1],
+      side,
+      entryPrice: v[b + 3],
+      slPrice: v[b + 4],
+      tpPrice: v[b + 5],
+      rr,
+      poiKind,
+      poiPrice: v[b + 8],
+      htfRefinedFrom,
+      hasInducement: v[b + 12] > 0.5,
+      session: ALCH_SESSIONS[sessCode],
+      sessionPlay: ALCH_SESSION_PLAYS[spCode],
+      asiaPlay: ALCH_ASIA_PLAYS[asiaPlayCode],
+      qtQuarter: `Q${qNum}` as 'Q1' | 'Q2' | 'Q3' | 'Q4',
+      qtModel: ALCH_QT_MODELS[qtModelCode],
+      hasSmt,
+      smtTwinSymbol: hasSmt ? opts.smtTwinSymbol : undefined,
+      badge: parts.join(' · '),
+    };
+  }
+  recordWasmOp(nowMs() - t0);
+  return out;
 }

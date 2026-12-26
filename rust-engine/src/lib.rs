@@ -6,12 +6,18 @@
 use std::alloc::{alloc, dealloc, Layout};
 use std::slice;
 
+mod indicators;
+pub use indicators::{
+    calc_alchemist_entries, calc_inducement_structure, calc_msnr_key_levels,
+    calc_volume_profile_kde, get_last_out_len, get_last_out_ptr,
+};
+
 const STRIDE: usize = 6;
 const MONDAY_EPOCH_OFFSET: f64 = 345_600.0; // 1970-01-05T00:00:00Z (Monday)
 
 #[no_mangle]
 pub extern "C" fn engine_version() -> u32 {
-    101
+    200
 }
 
 #[no_mangle]

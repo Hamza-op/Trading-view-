@@ -1,5 +1,6 @@
 import { Candle } from '../data/types';
 import { calcATR } from './calculations';
+import { wasmCalcInducementStructure } from '../engine/rustDataEngine';
 
 export type InducementMode = 'mechanical' | 'swing';
 export type StructureBreakMode = 'close' | 'wick';
@@ -288,6 +289,15 @@ export function calcInducementStructure(
       provisionalExtreme: null,
     };
   }
+
+  const wasmRes = wasmCalcInducementStructure(candles, {
+    mode,
+    swingLength,
+    minPullbackAtr,
+    bosBreakMode,
+    maxHistory,
+  });
+  if (wasmRes) return wasmRes;
 
   const atr = calcATR(candles, 14);
   const internalSwingLen = Math.max(1, Math.min(4, Math.floor(swingLength / 2) || 1));

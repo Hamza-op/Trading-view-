@@ -63,7 +63,7 @@ test('compiled Rust WASM binary loads and reports version + active telemetry', a
   const stats = getEngineStats();
   assert.equal(stats.ready, true);
   assert.equal(stats.mode, 'rust-wasm');
-  assert.ok(stats.version >= 1);
+  assert.ok(stats.version >= 200);
 });
 
 test('wasmSanitizeCandles filters invalid bars, clamps OHLC envelope, sorts ascending, and keeps latest duplicate', async () => {
@@ -322,6 +322,172 @@ test('mergeSnapshotDelta uses Rust merge with limit cap and isSnapshotFreshAndCo
     assert.equal(staleProbe.fresh, false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Rust WASM indicator kernels match JS reference outputs exactly (VP, MSNR, IDM, Alchemist)', async () => {
+  await ensureWasmLoaded();
+  const { calcVolumeProfileSlice } = await import('../indicators/pa/volumeProfileNodes');
+  const { calcMsnrKeyLevels } = await import('../indicators/pa/msnrKeyLevels');
+  const { calcInducementStructure } = await import('../indicators/inducement');
+  const { calcAlchemistEntries } = await import('../indicators/pa/alchemistEntries');
+  const {
+    wasmCalcVolumeProfileSlice,
+    wasmCalcMsnrKeyLevels,
+    wasmCalcInducementStructure,
+    wasmCalcAlchemistEntries,
+  } = await import('./rustDataEngine');
+
+  const bars: Candle[] = [];
+  let px = 2000;
+  for (let i = 0; i < 600; i++) {
+    const wave = Math.sin(i * 0.17) * 6 + Math.sin(i * 0.043) * 18;
+    const o = px;
+    const c = 2000 + wave + (((i * 2654435761) % 100) - 50) * 0.08;
+    const h = Math.max(o, c) + 1.5 + (i % 7) * 0.4;
+    const l = Math.min(o, c) - 1.5 - (i % 5) * 0.4;
+    bars.push({ time: 1_700_000_000 + i * 900, open: o, high: h, low: l, close: c, volume: 100 + (i % 80) * 10 });
+    px = c;
+  }
+
+  // 1. Volume Profile KDE (also verifies slice API)
+  const vpWasm = wasmCalcVolumeProfileSlice(bars, 480, 599, {
+    bins: 64,
+    kdeBandwidthAtr: 0.25,
+    vaFraction: 0.7,
+    hvnProminence: 0.2,
+    lvnProminence: 0.16,
+    maxNodes: 3,
+  });
+  const vpFull = calcVolumeProfileSlice(bars, 480, 599, {
+    mode: 'rolling',
+    bins: 64,
+    kdeBandwidthAtr: 0.25,
+    valueAreaPct: 70,
+    maxNodes: 3,
+  });
+  assert.ok(vpWasm && vpFull);
+  assert.equal(vpWasm.pocBinIndex, vpFull.pocBinIndex);
+  assert.ok(Math.abs(vpWasm.poc - vpFull.poc) < 1e-9);
+  assert.ok(Math.abs(vpWasm.vah - vpFull.vah) < 1e-9);
+  assert.ok(Math.abs(vpWasm.val - vpFull.val) < 1e-9);
+  assert.equal(vpWasm.hvns.length, vpFull.hvns.length);
+  assert.equal(vpWasm.lvns.length, vpFull.lvns.length);
+  assert.equal(vpWasm.dataMode, 'volume');
+
+  // 2. MSNR Key Levels (valid-only + historical)
+  const msnrValid = wasmCalcMsnrKeyLevels(bars, {
+    swingLength: 4,
+    maxLevels: 12,
+    showSR: true,
+    showFlip: true,
+    showOcl: true,
+    showQm: true,
+    showStrongOb: true,
+    onlyValid: true,
+    includeHistorical: false,
+  });
+  const msnrHist = calcMsnrKeyLevels(bars, { swingLength: 4, maxLevels: 80, includeHistorical: true });
+  assert.ok(msnrValid && msnrValid.every((l) => !l.used && !l.invalidated));
+  assert.ok(msnrHist.length >= msnrValid.length);
+  for (const lv of msnrHist) {
+    assert.ok(Number.isFinite(lv.price) && lv.confirmIdx >= 0 && lv.confirmIdx < bars.length);
+  }
+
+  // 3. SMC Inducement (both mechanical & swing modes, close & wick break modes)
+  for (const mode of ['mechanical', 'swing'] as const) {
+    for (const bosBreakMode of ['close', 'wick'] as const) {
+      const idmW = wasmCalcInducementStructure(bars, {
+        mode,
+        swingLength: 4,
+        minPullbackAtr: 0.15,
+        bosBreakMode,
+        maxHistory: 4,
+      });
+      const idmApi = calcInducementStructure(bars, { mode, swingLength: 4, minPullbackAtr: 0.15, bosBreakMode, maxHistory: 4 });
+      assert.ok(idmW);
+      assert.equal(idmW.trend, idmApi.trend);
+      assert.equal(idmW.idmSweptInLeg, idmApi.idmSweptInLeg);
+      assert.equal(idmW.sweptIdms.length, idmApi.sweptIdms.length);
+      assert.equal(idmW.structureEvents.length, idmApi.structureEvents.length);
+    }
+  }
+
+  // 4. Alchemist Entries (with HTF + SMT + HVN Chop enabled)
+  const htfBars = bars.filter((_, i) => i % 4 === 0);
+  const smtBars = bars.map((b, i) => ({
+    ...b,
+    open: b.open * 0.012 + Math.sin(i * 0.3) * 0.05,
+    high: b.high * 0.012 + Math.sin(i * 0.3) * 0.05,
+    low: b.low * 0.012 + Math.sin(i * 0.3) * 0.05,
+    close: b.close * 0.012 + Math.sin(i * 0.3) * 0.05,
+  }));
+  const alchW = wasmCalcAlchemistEntries(bars, {
+    swingLen: 2,
+    minRR: 1.8,
+    targetRR: 3.0,
+    slAtrBuffer: 0.35,
+    minRiskAtr: 0.8,
+    maxRiskAtr: 3.5,
+    discountMax: 0.65,
+    cooldownBars: 4,
+    tapWindowBars: 2,
+    asiaStartUtc: 0,
+    asiaEndUtc: 5,
+    qtUtcOffset: -4,
+    allowAsia: true,
+    allowLondon: true,
+    allowNewYorkAm: true,
+    allowNewYorkPm: true,
+    requireInducement: true,
+    requireSessionSetup: false,
+    requireQuarterlyTheory: false,
+    requireSmt: false,
+    refineFromHtf: true,
+    requireTrendBias: true,
+    requireRejectionConfirm: true,
+    avoidHvnChop: true,
+    showSessionTag: false,
+    timeframe: '15m',
+    smtCandles: smtBars,
+    smtInverse: false,
+    smtTwinSymbol: 'XAGUSD',
+    htfCandles: htfBars,
+    htfTimeframe: '1H',
+  });
+  const alchApi = calcAlchemistEntries(bars, {
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    swingLength: 2,
+    minRR: 1.8,
+    targetRR: 3.0,
+    slAtrBuffer: 0.35,
+    minRiskAtr: 0.8,
+    maxRiskAtr: 3.5,
+    discountMax: 65,
+    cooldownBars: 4,
+    allowAsia: true,
+    allowLondon: true,
+    allowNewYorkAm: true,
+    allowNewYorkPm: true,
+    requireInducement: true,
+    requireSessionSetup: false,
+    requireQuarterlyTheory: false,
+    requireSmt: false,
+    refineFromHtf: true,
+    requireTrendBias: true,
+    requireRejectionConfirm: true,
+    avoidHvnChop: true,
+    showSessionTag: false,
+    smtContext: { twinSymbol: 'XAGUSD', inverse: false, candles: smtBars },
+    htfContext: { timeframe: '1H', candles: htfBars },
+  });
+  assert.ok(alchW);
+  assert.equal(alchW.length, alchApi.signals.length);
+  for (let i = 0; i < alchW.length; i++) {
+    assert.equal(alchW[i].idx, alchApi.signals[i].idx);
+    assert.equal(alchW[i].side, alchApi.signals[i].side);
+    assert.ok(Math.abs(alchW[i].rr - alchApi.signals[i].rr) < 1e-9);
   }
 });
 

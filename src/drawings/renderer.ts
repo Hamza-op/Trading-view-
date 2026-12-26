@@ -234,25 +234,98 @@ function renderSingleDrawing(
   }
 }
 
-const overlayCalcCache = new WeakMap<Candle[], Map<string, { sig: string; value: unknown }>>();
+const OVERLAY_CALC_LRU_LIMIT = 48;
+const overlayCalcLru = new Map<string, unknown>();
+
+function buildCandleDataSig(candles: Candle[]): string {
+  const len = candles.length;
+  if (len === 0) return '0';
+  const first = candles[0];
+  const mid = candles[len >>> 1];
+  const last = candles[len - 1];
+  return `${len}|${first.time}|${mid.time}:${mid.close}|${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.volume}`;
+}
 
 function memoizeCandleCalc<T>(candles: Candle[], key: string, compute: () => T): T {
-  const len = candles.length;
-  const last = len > 0 ? candles[len - 1] : null;
-  const first = len > 0 ? candles[0] : null;
-  const sig = `${len}|${first ? first.time : 0}|${last ? `${last.time}:${last.high}:${last.low}:${last.close}` : ''}`;
-  let perArray = overlayCalcCache.get(candles);
-  if (!perArray) {
-    perArray = new Map();
-    overlayCalcCache.set(candles, perArray);
-  }
-  const hit = perArray.get(key);
-  if (hit && hit.sig === sig) {
-    return hit.value as T;
+  const cacheKey = `${key}||${buildCandleDataSig(candles)}`;
+  if (overlayCalcLru.has(cacheKey)) {
+    const val = overlayCalcLru.get(cacheKey) as T;
+    // Refresh LRU recency
+    overlayCalcLru.delete(cacheKey);
+    overlayCalcLru.set(cacheKey, val);
+    return val;
   }
   const value = compute();
-  perArray.set(key, { sig, value });
+  overlayCalcLru.set(cacheKey, value);
+  if (overlayCalcLru.size > OVERLAY_CALC_LRU_LIMIT) {
+    const oldest = overlayCalcLru.keys().next().value;
+    if (oldest !== undefined) overlayCalcLru.delete(oldest);
+  }
   return value;
+}
+
+interface IndicatorLayerCacheEntry {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  sig: string;
+}
+
+const indicatorLayerCache = new WeakMap<HTMLCanvasElement, IndicatorLayerCacheEntry>();
+
+function buildViewportTransformSig(mapper: CanvasMapper, clipW: number, clipH: number): string {
+  const c = mapper.candles;
+  if (c.length === 0) return `${clipW}x${clipH}`;
+  const f = c[0];
+  const m = c[c.length >>> 1];
+  const l = c[c.length - 1];
+  const x0 = mapper.timeToX(f.time);
+  const xm = mapper.timeToX(m.time);
+  const x1 = mapper.timeToX(l.time);
+  const pBase = l.close > 0 ? l.close : 1;
+  const pHi = pBase * 1.005;
+  const y0 = mapper.priceToY(pBase);
+  const y1 = mapper.priceToY(pHi);
+  const fmt = (v: number | null | undefined) =>
+    v == null || !Number.isFinite(v) ? 'n' : v.toFixed(2);
+  return `${clipW}x${clipH}|${fmt(x0)}:${fmt(xm)}:${fmt(x1)}|${fmt(y0)}:${fmt(y1)}`;
+}
+
+const indicatorsSigCache = new WeakMap<IndicatorInstance[], string>();
+
+function buildIndicatorsSig(indicators: IndicatorInstance[]): string {
+  if (indicators.length === 0) return '';
+  const hit = indicatorsSigCache.get(indicators);
+  if (hit !== undefined) return hit;
+  let out = '';
+  for (let i = 0; i < indicators.length; i++) {
+    const ind = indicators[i];
+    if (!ind.visible) continue;
+    out += `${ind.id}:${ind.type}:${JSON.stringify(ind.params)}:${JSON.stringify(ind.colors)};`;
+  }
+  indicatorsSigCache.set(indicators, out);
+  return out;
+}
+
+function getOrCreateIndicatorLayer(
+  targetCanvas: HTMLCanvasElement,
+  pixelW: number,
+  pixelH: number
+): IndicatorLayerCacheEntry | null {
+  if (typeof document === 'undefined' || pixelW <= 0 || pixelH <= 0) return null;
+  let entry = indicatorLayerCache.get(targetCanvas);
+  if (!entry) {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    entry = { canvas, ctx, sig: '' };
+    indicatorLayerCache.set(targetCanvas, entry);
+  }
+  if (entry.canvas.width !== pixelW || entry.canvas.height !== pixelH) {
+    entry.canvas.width = pixelW;
+    entry.canvas.height = pixelH;
+    entry.sig = '';
+  }
+  return entry;
 }
 
 interface LabelRect {
@@ -429,7 +502,7 @@ function renderVolumeProfileOverlay(
 
   const profile = memoizeCandleCalc(
     mapper.candles,
-    `vp_hvn:${mode}:${lookbackBars}:${compositeSessions}:${bins}:${kdeBandwidthAtr}:${valueAreaPct}:${maxNodes}`,
+    `${mapper.symbol}:vp_hvn:${mode}:${lookbackBars}:${compositeSessions}:${bins}:${kdeBandwidthAtr}:${valueAreaPct}:${maxNodes}`,
     () =>
       calcVolumeProfile(mapper.candles, {
         mode,
@@ -640,7 +713,7 @@ function renderInducementOverlay(
 
   const result = memoizeCandleCalc(
     mapper.candles,
-    `smc_idm:${mode}:${swingLength}:${minPullbackAtr}:${bosBreakMode}:${maxHistory}`,
+    `${mapper.symbol}:smc_idm:${mode}:${swingLength}:${minPullbackAtr}:${bosBreakMode}:${maxHistory}`,
     () =>
       calcInducementStructure(mapper.candles, {
         mode,
@@ -890,7 +963,7 @@ function renderMsnrKeyLevelsOverlay(
 
   const levels = memoizeCandleCalc(
     mapper.candles,
-    `msnr_kl:${timeframe}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showOcl}:${showQm}:${showStrongOb}`,
+    `${mapper.symbol}:msnr_kl:${timeframe}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showOcl}:${showQm}:${showStrongOb}`,
     () =>
       calcMsnrKeyLevels(mapper.candles, {
         swingLength,
@@ -1250,94 +1323,152 @@ export function renderChartOverlay(params: OverlayRenderParams) {
   ctx.rect(0, 0, clipW, clipH);
   ctx.clip();
 
-  // 1. Session Break vertical guides (midnight UTC)
-  if (showSessionBreaks && mapper.candles.length > 1) {
-    const breakTimes = memoizeCandleCalc(mapper.candles, 'session_breaks', () => {
-      const times: number[] = [];
-      let prevDay = -1;
-      for (const c of mapper.candles) {
-        const day = Math.floor(c.time / 86400);
-        if (prevDay !== -1 && day !== prevDay) {
-          times.push(c.time);
+  const renderStaticOverlayLayer = (targetCtx: CanvasRenderingContext2D) => {
+    // 1. Session Break vertical guides (midnight UTC)
+    if (showSessionBreaks && mapper.candles.length > 1) {
+      const breakTimes = memoizeCandleCalc(mapper.candles, `${mapper.symbol}:session_breaks`, () => {
+        const times: number[] = [];
+        let prevDay = -1;
+        for (const c of mapper.candles) {
+          const day = Math.floor(c.time / 86400);
+          if (prevDay !== -1 && day !== prevDay) {
+            times.push(c.time);
+          }
+          prevDay = day;
         }
-        prevDay = day;
+        return times;
+      });
+      targetCtx.save();
+      targetCtx.strokeStyle = 'rgba(42, 46, 57, 0.9)';
+      targetCtx.lineWidth = 1;
+      targetCtx.setLineDash([4, 4]);
+      for (const t of breakTimes) {
+        const x = mapper.timeToX(t);
+        if (x != null && x >= 0 && x <= clipW) {
+          targetCtx.beginPath();
+          targetCtx.moveTo(x, 0);
+          targetCtx.lineTo(x, clipH);
+          targetCtx.stroke();
+        }
       }
-      return times;
-    });
-    ctx.save();
-    ctx.strokeStyle = 'rgba(42, 46, 57, 0.9)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
-    for (const t of breakTimes) {
-      const x = mapper.timeToX(t);
-      if (x != null && x >= 0 && x <= clipW) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, clipH);
-        ctx.stroke();
-      }
+      targetCtx.restore();
     }
-    ctx.restore();
-  }
 
-  // 2. Overlay Canvas Indicators (Volume Profile -> MSNR Key Levels -> SMC Inducement -> Alchemist Entries)
-  if (!hideIndicators) {
-    const activeCount = indicators.filter(
-      (i) =>
-        i.visible &&
-        (i.type === 'volume_profile_nodes' ||
-          i.type === 'msnr_key_levels' ||
-          i.type === 'smc_inducement' ||
-          i.type === 'alchemist_entries')
-    ).length;
-    const paLayout: PAOverlayLayout = {
-      placer: new OverlayLabelPlacer(),
-      plotRight: Math.max(80, clipW - 4),
-      plotH: clipH,
-      fillScale: activeCount >= 2 ? 0.72 : 1.0,
-      isCompact: clipW < 460,
-    };
+    // 2. Overlay Canvas Indicators (Volume Profile -> MSNR Key Levels -> SMC Inducement -> Alchemist Entries)
+    if (!hideIndicators) {
+      const activeCount = indicators.filter(
+        (i) =>
+          i.visible &&
+          (i.type === 'volume_profile_nodes' ||
+            i.type === 'msnr_key_levels' ||
+            i.type === 'smc_inducement' ||
+            i.type === 'alchemist_entries')
+      ).length;
+      const paLayout: PAOverlayLayout = {
+        placer: new OverlayLabelPlacer(),
+        plotRight: Math.max(80, clipW - 4),
+        plotH: clipH,
+        fillScale: activeCount >= 2 ? 0.72 : 1.0,
+        isCompact: clipW < 460,
+      };
 
-    for (const ind of indicators) {
-      if (ind.visible && ind.type === 'volume_profile_nodes') {
-        renderVolumeProfileOverlay(ctx, mapper, ind, paLayout);
+      for (const ind of indicators) {
+        if (ind.visible && ind.type === 'volume_profile_nodes') {
+          renderVolumeProfileOverlay(targetCtx, mapper, ind, paLayout);
+        }
+      }
+      for (const ind of indicators) {
+        if (ind.visible && ind.type === 'msnr_key_levels') {
+          renderMsnrKeyLevelsOverlay(targetCtx, mapper, ind, timeframe, paLayout);
+        }
+      }
+      for (const ind of indicators) {
+        if (ind.visible && ind.type === 'smc_inducement') {
+          renderInducementOverlay(targetCtx, mapper, ind, paLayout);
+        }
+      }
+      for (const ind of indicators) {
+        if (ind.visible && ind.type === 'alchemist_entries') {
+          renderAlchemistEntriesOverlay(targetCtx, mapper, ind, timeframe, smtContext, htfContext, paLayout);
+        }
       }
     }
-    for (const ind of indicators) {
-      if (ind.visible && ind.type === 'msnr_key_levels') {
-        renderMsnrKeyLevelsOverlay(ctx, mapper, ind, timeframe, paLayout);
-      }
-    }
-    for (const ind of indicators) {
-      if (ind.visible && ind.type === 'smc_inducement') {
-        renderInducementOverlay(ctx, mapper, ind, paLayout);
-      }
-    }
-    for (const ind of indicators) {
-      if (ind.visible && ind.type === 'alchemist_entries') {
-        renderAlchemistEntriesOverlay(ctx, mapper, ind, timeframe, smtContext, htfContext, paLayout);
-      }
-    }
-  }
 
-  // 3. Automated Strategy Trade Connectors
-  if (strategyResult && strategyResult.symbol === mapper.symbol) {
-    ctx.save();
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 3]);
-    for (const conn of strategyResult.connectors) {
-      const x1 = mapper.timeToX(conn.entryTime);
-      const y1 = mapper.priceToY(conn.entryPrice);
-      const x2 = mapper.timeToX(conn.exitTime);
-      const y2 = mapper.priceToY(conn.exitPrice);
-      if (x1 == null || y1 == null || x2 == null || y2 == null) continue;
-      ctx.strokeStyle = conn.profit ? 'rgba(38, 166, 154, 0.78)' : 'rgba(239, 83, 80, 0.78)';
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+    // 3. Automated Strategy Trade Connectors
+    if (strategyResult && strategyResult.symbol === mapper.symbol) {
+      targetCtx.save();
+      targetCtx.lineWidth = 1.5;
+      targetCtx.setLineDash([4, 3]);
+      for (const conn of strategyResult.connectors) {
+        const x1 = mapper.timeToX(conn.entryTime);
+        const y1 = mapper.priceToY(conn.entryPrice);
+        const x2 = mapper.timeToX(conn.exitTime);
+        const y2 = mapper.priceToY(conn.exitPrice);
+        if (x1 == null || y1 == null || x2 == null || y2 == null) continue;
+        targetCtx.strokeStyle = conn.profit ? 'rgba(38, 166, 154, 0.78)' : 'rgba(239, 83, 80, 0.78)';
+        targetCtx.beginPath();
+        targetCtx.moveTo(x1, y1);
+        targetCtx.lineTo(x2, y2);
+        targetCtx.stroke();
+      }
+      targetCtx.restore();
     }
-    ctx.restore();
+  };
+
+  const hasStaticWork =
+    showSessionBreaks ||
+    (!hideIndicators && indicators.some((i) => i.visible)) ||
+    Boolean(strategyResult && strategyResult.symbol === mapper.symbol);
+
+  if (hasStaticWork) {
+    const tfm = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+    const scaleX = tfm && tfm.a > 0 ? tfm.a : mapper.width > 0 ? ctx.canvas.width / mapper.width : 1;
+    const scaleY = tfm && tfm.d > 0 ? tfm.d : mapper.height > 0 ? ctx.canvas.height / mapper.height : 1;
+    const pixelW = Math.max(1, Math.round(clipW * scaleX));
+    const pixelH = Math.max(1, Math.round(clipH * scaleY));
+    const layer = getOrCreateIndicatorLayer(ctx.canvas, pixelW, pixelH);
+
+    if (layer) {
+      const smtSig =
+        smtContext && smtContext.candles.length > 0
+          ? `${smtContext.twinSymbol}:${smtContext.inverse ? 1 : 0}:${smtContext.candles.length}:${smtContext.candles[smtContext.candles.length - 1].time}:${smtContext.candles[smtContext.candles.length - 1].close}`
+          : '';
+      const htfSig =
+        htfContext && htfContext.candles.length > 0
+          ? `${htfContext.timeframe}:${htfContext.candles.length}:${htfContext.candles[htfContext.candles.length - 1].time}:${htfContext.candles[htfContext.candles.length - 1].close}`
+          : '';
+      const stratSig =
+        strategyResult && strategyResult.symbol === mapper.symbol
+          ? `${strategyResult.symbol}:${strategyResult.connectors.length}:${strategyResult.connectors[strategyResult.connectors.length - 1]?.exitTime ?? 0}`
+          : '';
+      const layerSig = [
+        pixelW,
+        pixelH,
+        mapper.symbol,
+        timeframe,
+        showSessionBreaks ? 1 : 0,
+        hideIndicators ? 1 : 0,
+        buildViewportTransformSig(mapper, clipW, clipH),
+        buildCandleDataSig(mapper.candles),
+        buildIndicatorsSig(indicators),
+        smtSig,
+        htfSig,
+        stratSig,
+      ].join('||');
+
+      if (layer.sig !== layerSig) {
+        layer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        layer.ctx.clearRect(0, 0, pixelW, pixelH);
+        layer.ctx.save();
+        layer.ctx.scale(scaleX, scaleY);
+        renderStaticOverlayLayer(layer.ctx);
+        layer.ctx.restore();
+        layer.sig = layerSig;
+      }
+      ctx.drawImage(layer.canvas, 0, 0, clipW, clipH);
+    } else {
+      renderStaticOverlayLayer(ctx);
+    }
   }
 
   // 4. User Drawings sorted by zIndex

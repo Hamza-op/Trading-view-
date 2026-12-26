@@ -2,6 +2,7 @@ import { Candle, SymbolId, Timeframe } from '../../data/types';
 import { calcATR, calcEMA } from '../calculations';
 import { calcMsnrKeyLevels, MsnrKeyLevel, MsnrKeyLevelKind } from './msnrKeyLevels';
 import { calcVolumeProfileAtBar, classifyPriceContext } from './volumeProfileNodes';
+import { wasmCalcAlchemistEntries } from '../../engine/rustDataEngine';
 
 export type AlchemistSession = 'ASIA' | 'LONDON' | 'NY_AM' | 'NY_PM';
 
@@ -386,6 +387,43 @@ export function calcAlchemistEntries(
     }
   }
 
+  const wasmSignals = wasmCalcAlchemistEntries(candles, {
+    swingLen,
+    minRR,
+    targetRR,
+    slAtrBuffer,
+    minRiskAtr,
+    maxRiskAtr,
+    discountMax,
+    cooldownBars,
+    tapWindowBars,
+    asiaStartUtc,
+    asiaEndUtc,
+    qtUtcOffset,
+    allowAsia,
+    allowLondon,
+    allowNewYorkAm,
+    allowNewYorkPm,
+    requireInducement,
+    requireSessionSetup,
+    requireQuarterlyTheory,
+    requireSmt,
+    refineFromHtf,
+    requireTrendBias,
+    requireRejectionConfirm,
+    avoidHvnChop,
+    showSessionTag,
+    timeframe: activeTimeframe,
+    smtCandles: smtContext?.candles ?? null,
+    smtInverse: Boolean(smtContext?.inverse),
+    smtTwinSymbol: smtContext?.twinSymbol,
+    htfCandles: htfContext?.candles ?? null,
+    htfTimeframe: htfContext?.timeframe,
+  });
+  if (wasmSignals) {
+    return { signals: wasmSignals as AlchemistEntrySignal[] };
+  }
+
   let barStepSec = 900;
   if (n >= 2) {
     const diffs: number[] = [];
@@ -751,10 +789,14 @@ export function calcAlchemistEntries(
     const lastSL = swingLows.length > 0 ? swingLows[swingLows.length - 1] : null;
 
     if (lastSH && lastSH.idx < i && c.close > lastSH.price && bullBoIdx < lastSH.confirmIdx) {
-      const originLow =
-        lastSL && lastSL.idx < i
-          ? lastSL.price
-          : Math.min(...candles.slice(Math.max(0, lastSH.idx), i + 1).map((b) => b.low));
+      let originLow = Infinity;
+      if (lastSL && lastSL.idx < i) {
+        originLow = lastSL.price;
+      } else {
+        for (let k = Math.max(0, lastSH.idx); k <= i; k++) {
+          if (candles[k].low < originLow) originLow = candles[k].low;
+        }
+      }
       bullBoIdx = i;
       bullLegLow = originLow;
       bullLegHigh = c.high;
@@ -765,10 +807,14 @@ export function calcAlchemistEntries(
     }
 
     if (lastSL && lastSL.idx < i && c.close < lastSL.price && bearBoIdx < lastSL.confirmIdx) {
-      const originHigh =
-        lastSH && lastSH.idx < i
-          ? lastSH.price
-          : Math.max(...candles.slice(Math.max(0, lastSL.idx), i + 1).map((b) => b.high));
+      let originHigh = -Infinity;
+      if (lastSH && lastSH.idx < i) {
+        originHigh = lastSH.price;
+      } else {
+        for (let k = Math.max(0, lastSL.idx); k <= i; k++) {
+          if (candles[k].high > originHigh) originHigh = candles[k].high;
+        }
+      }
       bearBoIdx = i;
       bearLegHigh = originHigh;
       bearLegLow = c.low;
