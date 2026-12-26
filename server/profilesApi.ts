@@ -102,14 +102,35 @@ export function registerProfilesApi(app: Express, profilesDir = PROFILES_DIR): v
       username: norm,
       updatedAt: validated.updatedAt || Date.now(),
     };
+    const forceOverwrite = req.query.force === '1' || req.query.force === 'true';
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
 
     try {
       ensureProfilesDir(profilesDir);
-      const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(toSave, null, 2), 'utf8');
+      if (!forceOverwrite && fs.existsSync(filePath)) {
+        try {
+          const existingRaw = fs.readFileSync(filePath, 'utf8');
+          const existing = validateProfilePayload(JSON.parse(existingRaw), norm);
+          if (existing && existing.updatedAt > toSave.updatedAt) {
+            res.status(409).json({
+              error: 'A newer version of this profile already exists on the server',
+              serverUpdatedAt: existing.updatedAt,
+            });
+            return;
+          }
+        } catch {
+          // Existing file unreadable/corrupt; allow overwrite
+        }
+      }
+      fs.writeFileSync(tmpPath, JSON.stringify(toSave), 'utf8');
       fs.renameSync(tmpPath, filePath);
       res.json({ ok: true, username: norm, updatedAt: toSave.updatedAt });
     } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup errors
+      }
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to save profile',
       });

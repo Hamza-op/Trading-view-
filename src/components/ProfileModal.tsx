@@ -92,6 +92,14 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    setGhOwner(ghConfig.owner);
+    setGhRepo(ghConfig.repo);
+    setGhBranch(ghConfig.branch);
+    setGhToken(ghConfig.token);
+    setGhAutoSync(ghConfig.autoSync);
+  }, [ghConfig.owner, ghConfig.repo, ghConfig.branch, ghConfig.token, ghConfig.autoSync]);
+
+  useEffect(() => {
     setRefreshingList(true);
     void refreshKnownProfiles().finally(() => setRefreshingList(false));
   }, [refreshKnownProfiles]);
@@ -319,9 +327,13 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                   </div>
                   <div className="text-[11px] text-[#9598A1] mt-0.5">
                     {activeUsername
-                      ? lastSavedAt
-                        ? `Auto-saves all settings, drawings, alerts & trades · ${formatRelativeTime(lastSavedAt)}`
-                        : 'All changes auto-save to this username'
+                      ? syncStatus === 'synced_github' || syncStatus === 'synced_server'
+                        ? lastSavedAt
+                          ? `Auto-saves all settings, drawings, alerts & trades · ${formatRelativeTime(lastSavedAt)}`
+                          : 'Synced — all changes auto-save'
+                        : ghConfig.token
+                        ? `Saved locally · ${lastSavedAt ? formatRelativeTime(lastSavedAt) : 'Sync pending'}`
+                        : `This browser only${lastSavedAt ? ` · ${formatRelativeTime(lastSavedAt)}` : ''} — connect GitHub Sync for cross-device`
                       : 'Enter your username below so every setting, drawing & trade loads automatically'}
                   </div>
                   {syncError && (
@@ -731,25 +743,46 @@ export const ProfileModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={testingGh}
-                onClick={() => void handleSaveGitHubConfig(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3A3A3A] text-[#DBDBDB] font-medium text-xs disabled:opacity-50"
-              >
-                {testingGh && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Test &amp; Save Config</span>
-              </button>
-              <button
-                type="button"
-                disabled={testingGh || !activeUsername}
-                onClick={() => void handleSaveGitHubConfig(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white font-semibold text-xs disabled:opacity-40"
-              >
-                <Cloud className="w-3.5 h-3.5" />
-                <span>Save &amp; Sync @{activeUsername || 'user'}</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div>
+                {ghConfig.token && (
+                  <button
+                    type="button"
+                    disabled={testingGh}
+                    onClick={() => {
+                      setGitHubSyncConfig({ token: '', autoSync: false });
+                      setGhToken('');
+                      setGhAutoSync(false);
+                      setGhTestResult(null);
+                      showToast('GitHub token removed from this browser', 'info');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#F23645]/12 hover:bg-[#F23645]/20 border border-[#F23645]/30 text-[#F23645] font-medium text-xs disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Disconnect Token</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={testingGh}
+                  onClick={() => void handleSaveGitHubConfig(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2E2E2E] hover:bg-[#3A3A3A] text-[#DBDBDB] font-medium text-xs disabled:opacity-50"
+                >
+                  {testingGh && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Test &amp; Save Config</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={testingGh || !activeUsername}
+                  onClick={() => void handleSaveGitHubConfig(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#2962FF] hover:bg-[#1E53E5] text-white font-semibold text-xs disabled:opacity-40"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Save &amp; Sync @{activeUsername || 'user'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

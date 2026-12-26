@@ -209,10 +209,16 @@ export async function loadFreshestProfile(
           best = ghRes.profile;
           bestSource = 'github';
         }
-        // Record remote content signature so we don't immediately re-commit identical data
-        if (best === ghRes.profile) {
-          lastSyncedSignatureCache.set(cacheKey, computeProfileContentSignature(ghRes.profile));
-        }
+    // Record remote content signature if content matches or remote won
+    if (best === ghRes.profile) {
+      lastSyncedSignatureCache.set(cacheKey, computeProfileContentSignature(ghRes.profile));
+    } else if (best) {
+      const ghSig = computeProfileContentSignature(ghRes.profile);
+      const localSig = computeProfileContentSignature(best);
+      if (ghSig === localSig) {
+        lastSyncedSignatureCache.set(cacheKey, ghSig);
+      }
+    }
       }
     } catch (err) {
       githubError = err instanceof Error ? err.message : 'GitHub fetch failed';
@@ -229,79 +235,135 @@ export async function loadFreshestProfile(
 
 /**
  * Persists a profile immediately to browser localStorage + IndexedDB.
+ * Returns whether localStorage accepted the payload (IndexedDB always attempts full write).
  */
-export function saveProfileLocally(profile: UserProfileData): void {
-  saveLocalProfile(profile);
+export function saveProfileLocally(profile: UserProfileData): boolean {
+  const lsOk = saveLocalProfile(profile);
   void persistence.saveProfile(profile.username, profile);
+  return lsOk;
+}
+
+const syncQueues = new Map<string, Promise<unknown>>();
+
+function runSerialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = syncQueues.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  syncQueues.set(key, next);
+  void next.finally(() => {
+    if (syncQueues.get(key) === next) {
+      syncQueues.delete(key);
+    }
+  });
+  return next;
+}
+
+/**
+ * Awaits any in-flight remote sync for a username so switching profiles back-and-forth
+ * never reads stale remote state while an older PUT is still completing.
+ */
+export async function awaitPendingProfileSync(
+  username: string,
+  ghConfig?: GitHubSyncConfig
+): Promise<void> {
+  const norm = normalizeUsername(username);
+  if (!isValidUsername(norm)) return;
+  const cfg = ghConfig ?? loadGitHubSyncConfig();
+  const pending = syncQueues.get(makeProfileCacheKey(cfg, norm));
+  if (pending) {
+    await pending.catch(() => {});
+  }
 }
 
 /**
  * Syncs a profile to the active remote target (GitHub repo if token configured, and/or local Express server).
+ * Serialized per profile so concurrent auto-saves never cause GitHub 409 SHA races.
  * Skips redundant remote writes when content hasn't actually changed (unless `force` is true).
  */
-export async function syncProfileRemotely(
+export function syncProfileRemotely(
   profile: UserProfileData,
-  options?: { ghConfig?: GitHubSyncConfig; force?: boolean }
+  options?: { ghConfig?: GitHubSyncConfig; force?: boolean; keepalive?: boolean }
 ): Promise<{
   status: 'local' | 'synced_github' | 'synced_server' | 'error';
   message?: string;
 }> {
   const norm = normalizeUsername(profile.username);
   if (!isValidUsername(norm)) {
-    return { status: 'local' };
+    return Promise.resolve({ status: 'local' });
   }
   const cfg = options?.ghConfig ?? loadGitHubSyncConfig();
   const cacheKey = makeProfileCacheKey(cfg, norm);
-  const sig = computeProfileContentSignature(profile);
-  const unchanged = !options?.force && lastSyncedSignatureCache.get(cacheKey) === sig;
 
-  let syncedServer = false;
-  if (await checkServerProfilesApi()) {
-    try {
-      const res = await fetch(`/api/profiles/${encodeURIComponent(norm)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(profile),
-      });
-      if (res.ok) syncedServer = true;
-    } catch {
-      // Server offline; continue to GitHub/local
+  return runSerialized(cacheKey, async () => {
+    const sig = computeProfileContentSignature(profile);
+    const unchanged = !options?.force && lastSyncedSignatureCache.get(cacheKey) === sig;
+
+    let syncedServer = false;
+    let serverError: string | undefined;
+    if (await checkServerProfilesApi()) {
+      try {
+        const query = options?.force ? '?force=1' : '';
+        const res = await fetch(`/api/profiles/${encodeURIComponent(norm)}${query}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(profile),
+          keepalive: Boolean(options?.keepalive),
+        });
+        if (res.ok) {
+          syncedServer = true;
+        } else if (res.status === 409) {
+          serverError = 'Newer profile exists on server — refresh to avoid overwriting';
+        }
+      } catch {
+        // Server offline; continue to GitHub/local
+      }
     }
-  }
 
-  const canPushGitHub = Boolean(
-    cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && (cfg.autoSync || options?.force)
-  );
+    const canPushGitHub = Boolean(
+      cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && (cfg.autoSync || options?.force)
+    );
 
-  if (canPushGitHub) {
-    if (unchanged) {
-      return { status: 'synced_github' };
+    if (canPushGitHub) {
+      if (unchanged) {
+        return { status: 'synced_github' as const };
+      }
+      try {
+        const { sha } = await saveGitHubProfile(cfg, profile, githubShaCache.get(cacheKey));
+        if (sha) githubShaCache.set(cacheKey, sha);
+        lastSyncedSignatureCache.set(cacheKey, sig);
+        return { status: 'synced_github' as const };
+      } catch (err) {
+        return {
+          status: 'error' as const,
+          message: err instanceof Error ? err.message : 'GitHub sync failed',
+        };
+      }
     }
-    try {
-      const { sha } = await saveGitHubProfile(cfg, profile, githubShaCache.get(cacheKey));
-      if (sha) githubShaCache.set(cacheKey, sha);
+
+    if (syncedServer) {
       lastSyncedSignatureCache.set(cacheKey, sig);
-      return { status: 'synced_github' };
-    } catch (err) {
-      return {
-        status: 'error',
-        message: err instanceof Error ? err.message : 'GitHub sync failed',
-      };
+      return { status: 'synced_server' as const };
     }
-  }
 
-  if (syncedServer) {
-    lastSyncedSignatureCache.set(cacheKey, sig);
-    return { status: 'synced_server' };
-  }
+    if (serverError) {
+      return { status: 'error' as const, message: serverError };
+    }
 
-  return { status: 'local' };
+    return { status: 'local' as const };
+  });
 }
 
 export async function removeProfileLocally(username: string): Promise<void> {
   const norm = normalizeUsername(username);
   deleteLocalProfile(norm);
   await persistence.deleteProfile(norm);
+  // Also delete from local Express server when available so it doesn't resurrect on refresh
+  if (await checkServerProfilesApi()) {
+    try {
+      await fetch(`/api/profiles/${encodeURIComponent(norm)}`, { method: 'DELETE' });
+    } catch {
+      // Ignore offline server delete errors
+    }
+  }
   const suffix = `:${norm}`;
   for (const k of Array.from(githubShaCache.keys())) {
     if (k.endsWith(suffix)) githubShaCache.delete(k);

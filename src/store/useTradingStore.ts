@@ -107,6 +107,7 @@ import {
   saveGitHubSyncConfig,
 } from '../data/githubSync';
 import {
+  awaitPendingProfileSync,
   listAllAvailableProfiles,
   loadFreshestProfile,
   removeProfileLocally,
@@ -1091,6 +1092,19 @@ let replayOpSeq = 0;
 let replayStepSeq = 0;
 let switchProfileOpSeq = 0;
 let suppressProfileAutoSync = false;
+let profileLocalTimer: ReturnType<typeof setTimeout> | null = null;
+let profileRemoteTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearPendingProfileTimers(): void {
+  if (profileLocalTimer) {
+    clearTimeout(profileLocalTimer);
+    profileLocalTimer = null;
+  }
+  if (profileRemoteTimer) {
+    clearTimeout(profileRemoteTimer);
+    profileRemoteTimer = null;
+  }
+}
 
 function scheduleSaveDrawings(drawings: DrawingObject[], immediate = false): void {
   pendingDrawingsToSave = drawings;
@@ -1362,7 +1376,7 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
     closedTrades: Array.isArray(profile.closedTrades) ? profile.closedTrades : [],
     orderHistory: Array.isArray(profile.orderHistory)
       ? profile.orderHistory.slice(0, MAX_ORDER_HISTORY)
-      : loadSavedOrderHistory(),
+      : [],
     savedRuns: Array.isArray(profile.savedRuns) ? profile.savedRuns : [],
     viewingRunId: null,
     highlightedTradeId: null,
@@ -4470,6 +4484,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
     const mySwitchOp = ++switchProfileOpSeq;
     replayOpSeq++;
+    clearPendingProfileTimers();
     const prevState = get();
     // Flush previous profile before switching so zero edits are lost
     flushPendingDrawingsSave();
@@ -4481,6 +4496,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
     set({ profileSyncStatus: 'saving', profileSyncError: null });
     const ghCfg = get().githubSyncConfig;
+    await awaitPendingProfileSync(norm, ghCfg);
+    if (mySwitchOp !== switchProfileOpSeq) return false;
+
     const loaded = await loadFreshestProfile(norm, ghCfg);
     if (mySwitchOp !== switchProfileOpSeq) return false;
 
@@ -4589,6 +4607,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         positions: [],
         pendingOrders: [],
         closedTrades: [],
+        orderHistory: [],
         savedRuns: [],
         strategies: BUILT_IN_STRATEGIES,
       };
@@ -4606,13 +4625,16 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
     setActiveUsername(norm);
     updateUrlUsername(norm);
-    saveProfileLocally(newProfile);
+    const savedLocally = saveProfileLocally(newProfile);
     saveAlertsToStorage(newProfile.alerts);
 
     const syncRes = await syncProfileRemotely(newProfile, { ghConfig: ghCfg, force: true });
+    if (mySwitchOp !== switchProfileOpSeq) return false;
     set({
       profileSyncStatus: syncRes.status,
-      profileSyncError: syncRes.message ?? null,
+      profileSyncError:
+        syncRes.message ??
+        (!savedLocally ? 'Browser storage is full — export JSON backup' : null),
       profileLastSavedAt: newProfile.updatedAt,
     });
     void get().refreshKnownProfiles();
@@ -4622,6 +4644,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         get().showToast(`Created @${norm} & synced to GitHub`, 'success');
       } else if (syncRes.status === 'error') {
         get().showToast(`Created @${norm} locally (GitHub sync: ${syncRes.message})`, 'warning');
+      } else if (!savedLocally) {
+        get().showToast(`Created @${norm}, but browser storage is full — export JSON`, 'warning');
       } else {
         get().showToast(`Profile @${norm} ready — all changes auto-save`, 'success');
       }
@@ -4643,7 +4667,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     }
 
     const profile = buildUserProfileSnapshot(state, uname);
-    saveProfileLocally(profile);
+    const savedLocally = saveProfileLocally(profile);
     set({ profileSyncStatus: 'saving', profileSyncError: null });
 
     const syncRes = await syncProfileRemotely(profile, {
@@ -4651,9 +4675,13 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       force: options?.force ?? true,
     });
 
+    if (get().activeProfileUsername !== uname) return;
+
     set({
       profileSyncStatus: syncRes.status,
-      profileSyncError: syncRes.message ?? null,
+      profileSyncError:
+        syncRes.message ??
+        (!savedLocally ? 'Browser storage is full — export JSON backup' : null),
       profileLastSavedAt: profile.updatedAt,
     });
     void get().refreshKnownProfiles();
@@ -4664,7 +4692,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       } else if (syncRes.status === 'synced_server') {
         get().showToast(`@${uname} saved to server`, 'success');
       } else if (syncRes.status === 'error') {
-        get().showToast(`Saved locally — GitHub error: ${syncRes.message}`, 'error');
+        get().showToast(`Saved locally — sync error: ${syncRes.message}`, 'error');
+      } else if (!savedLocally) {
+        get().showToast('Browser storage is full — export JSON backup', 'warning');
       } else {
         get().showToast(`@${uname} saved locally`, 'success');
       }
@@ -4760,6 +4790,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         get().showToast('Invalid QuantReplay profile JSON file', 'error');
         return false;
       }
+      clearPendingProfileTimers();
       const targetUsername = get().activeProfileUsername || validated.username;
       const merged: UserProfileData = {
         ...validated,
@@ -4788,6 +4819,10 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   deleteUserProfile: async (username) => {
     const norm = normalizeUsername(username);
     if (!isValidUsername(norm)) return;
+    if (get().activeProfileUsername === norm) {
+      clearPendingProfileTimers();
+      switchProfileOpSeq++;
+    }
     await removeProfileLocally(norm);
     if (get().activeProfileUsername === norm) {
       setActiveUsername(null);
@@ -4801,7 +4836,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       });
     }
     await get().refreshKnownProfiles();
-    get().showToast(`Removed local profile @${norm}`, 'info');
+    get().showToast(`Removed profile @${norm}`, 'info');
   },
 
   addAlert: ({ symbol, price, condition = 'crossing', message = '' }) => {
@@ -5223,8 +5258,6 @@ if (typeof window !== 'undefined') {
   let workspaceIdbTimer: ReturnType<typeof setTimeout> | null = null;
   let workspaceLocalTimer: ReturnType<typeof setTimeout> | null = null;
   let coreLocalTimer: ReturnType<typeof setTimeout> | null = null;
-  let profileLocalTimer: ReturnType<typeof setTimeout> | null = null;
-  let profileRemoteTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearDeferredTimers = () => {
     if (workspaceLocalTimer) {
@@ -5239,14 +5272,7 @@ if (typeof window !== 'undefined') {
       clearTimeout(coreLocalTimer);
       coreLocalTimer = null;
     }
-    if (profileLocalTimer) {
-      clearTimeout(profileLocalTimer);
-      profileLocalTimer = null;
-    }
-    if (profileRemoteTimer) {
-      clearTimeout(profileRemoteTimer);
-      profileRemoteTimer = null;
-    }
+    clearPendingProfileTimers();
   };
 
   const flushAllToBrowserStorage = (state: TradingState) => {
@@ -5347,6 +5373,11 @@ if (typeof window !== 'undefined') {
       prev.orderPanelPrefs !== state.orderPanelPrefs ||
       prev.favoritesBarPos !== state.favoritesBarPos ||
       prev.alerts !== state.alerts ||
+      prev.orderHistory !== state.orderHistory ||
+      prev.blindMode !== state.blindMode ||
+      prev.blindRevealed !== state.blindRevealed ||
+      prev.replaySpeed !== state.replaySpeed ||
+      prev.replayStepSize !== state.replayStepSize ||
       prev.strategies !== state.strategies;
 
     if (coreChanged) {
@@ -5392,9 +5423,14 @@ if (typeof window !== 'undefined') {
         const latest = useTradingStore.getState();
         if (!latest.activeProfileUsername) return;
         const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
-        saveProfileLocally(profile);
+        const savedLocally = saveProfileLocally(profile);
         if (!latest.replayPlaying) {
-          useTradingStore.setState({ profileLastSavedAt: profile.updatedAt });
+          useTradingStore.setState({
+            profileLastSavedAt: profile.updatedAt,
+            ...(savedLocally
+              ? {}
+              : { profileSyncError: 'Browser storage is full — export JSON backup' }),
+          });
         }
       }, state.replayPlaying ? 1500 : 220);
 
@@ -5403,14 +5439,16 @@ if (typeof window !== 'undefined') {
         profileRemoteTimer = setTimeout(() => {
           profileRemoteTimer = null;
           const latest = useTradingStore.getState();
-          if (!latest.activeProfileUsername || latest.replayPlaying) return;
+          const uname = latest.activeProfileUsername;
+          if (!uname || latest.replayPlaying) return;
           const cfg = latest.githubSyncConfig;
           const hasGhWrite = Boolean(cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim() && cfg.autoSync);
           if (hasGhWrite) {
             useTradingStore.setState({ profileSyncStatus: 'saving', profileSyncError: null });
           }
-          const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
+          const profile = buildUserProfileSnapshot(latest, uname);
           void syncProfileRemotely(profile, { ghConfig: cfg, force: false }).then((res) => {
+            if (useTradingStore.getState().activeProfileUsername !== uname) return;
             useTradingStore.setState({
               profileSyncStatus: res.status,
               profileSyncError: res.message ?? null,
@@ -5434,7 +5472,11 @@ if (typeof window !== 'undefined') {
         flushAllToBrowserStorage(state);
         if (state.activeProfileUsername && !suppressProfileAutoSync) {
           const profile = buildUserProfileSnapshot(state, state.activeProfileUsername);
-          void syncProfileRemotely(profile, { ghConfig: state.githubSyncConfig, force: false });
+          void syncProfileRemotely(profile, {
+            ghConfig: state.githubSyncConfig,
+            force: false,
+            keepalive: true,
+          });
         }
       }
     }

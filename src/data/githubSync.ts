@@ -466,7 +466,8 @@ export async function saveGitHubProfile(
     displayName: profile.displayName?.trim() || norm,
     avatarColor: profile.avatarColor || getAvatarColor(norm),
   };
-  const encodedContent = encodeBase64Utf8(JSON.stringify(payload, null, 2));
+  // Compact JSON saves ~35% payload size so large histories stay well under GitHub Contents API limits
+  const encodedContent = encodeBase64Utf8(JSON.stringify(payload));
 
   const putWithSha = async (sha?: string | null): Promise<Response> => {
     const body: Record<string, string> = {
@@ -540,7 +541,8 @@ export async function testGitHubConnection(config: GitHubSyncConfig): Promise<{
       permissions?: { push?: boolean };
     };
     const hasToken = Boolean(config.token.trim());
-    const canWrite = hasToken && Boolean(repoInfo.permissions?.push ?? true);
+    const explicitPush = repoInfo.permissions?.push;
+    const canWrite = hasToken && explicitPush === true;
     if (!hasToken) {
       return {
         ok: true,
@@ -548,16 +550,23 @@ export async function testGitHubConnection(config: GitHubSyncConfig): Promise<{
         message: `Connected to ${repoInfo.full_name ?? `${owner}/${repo}`} (read-only — add token to auto-save).`,
       };
     }
-    if (!canWrite) {
+    if (explicitPush === false) {
       return {
         ok: true,
         canWrite: false,
         message: `Token can read ${repoInfo.full_name}, but lacks Contents Write permission.`,
       };
     }
+    if (explicitPush === undefined) {
+      return {
+        ok: true,
+        canWrite: true,
+        message: `Connected to ${repoInfo.full_name ?? `${owner}/${repo}`}. Click "Save & Sync" to verify Contents: Read & Write permission.`,
+      };
+    }
     return {
       ok: true,
-      canWrite: true,
+      canWrite,
       message: `Connected to ${repoInfo.full_name ?? `${owner}/${repo}`} (Read & Auto-Save ready).`,
     };
   } catch (err) {

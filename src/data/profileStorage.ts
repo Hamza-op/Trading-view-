@@ -246,15 +246,32 @@ export function saveLocalProfile(
       return true;
     }
 
-    // Compact large trade/run history if near localStorage limit while keeping all settings & drawings
+    // Compact large trade/run/order history if near localStorage limit while keeping all settings & drawings
     const compact: UserProfileData = {
       ...normalizedProfile,
-      closedTrades: normalizedProfile.closedTrades.slice(0, 250),
-      savedRuns: normalizedProfile.savedRuns.slice(0, 12),
+      closedTrades: normalizedProfile.closedTrades.slice(0, 200),
+      orderHistory: Array.isArray(normalizedProfile.orderHistory)
+        ? normalizedProfile.orderHistory.slice(0, 150)
+        : [],
+      savedRuns: normalizedProfile.savedRuns.slice(0, 10),
     };
     const compactSerialized = JSON.stringify(compact);
     if (compactSerialized.length <= MAX_PROFILE_LOCAL_CHARS) {
       storage.setItem(getProfileStorageKey(norm), compactSerialized);
+      upsertLocalProfileIndex(summary, storage);
+      return true;
+    }
+
+    // Ultra-compact fallback: preserve settings, indicators, templates, and drawings
+    const minimal: UserProfileData = {
+      ...compact,
+      closedTrades: compact.closedTrades.slice(0, 50),
+      orderHistory: [],
+      savedRuns: compact.savedRuns.slice(0, 3),
+    };
+    const minimalSerialized = JSON.stringify(minimal);
+    if (minimalSerialized.length <= MAX_PROFILE_LOCAL_CHARS) {
+      storage.setItem(getProfileStorageKey(norm), minimalSerialized);
       upsertLocalProfileIndex(summary, storage);
       return true;
     }
