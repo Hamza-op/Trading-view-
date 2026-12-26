@@ -446,3 +446,35 @@ export function computeTimeframeSwitchRange(params: {
     to: total + rightPad,
   };
 }
+
+/**
+ * Lightweight Charts unconditionally resets the horizontal scroll position back to the latest bar
+ * whenever `timeScale.applyOptions({ rightOffset })` is called with a defined `rightOffset` — even
+ * if the value hasn't changed! This helper ensures `rightOffset` is only forwarded when the user
+ * actually changes the Right Margin setting, and flags scrolled-back viewports so their visible
+ * logical range is preserved instead of snapping to current time.
+ */
+export function resolveTimeScaleRightOffsetUpdate(params: {
+  nextRightOffset: number;
+  lastAppliedRightOffset: number;
+  visibleLogicalRange: { from: number; to: number } | null;
+  totalCandles: number;
+}): {
+  shouldApplyRightOffset: boolean;
+  shouldPreserveLogicalRange: boolean;
+} {
+  const { nextRightOffset, lastAppliedRightOffset, visibleLogicalRange, totalCandles } = params;
+  const shouldApplyRightOffset =
+    Number.isFinite(nextRightOffset) && nextRightOffset !== lastAppliedRightOffset;
+  if (!shouldApplyRightOffset) {
+    return { shouldApplyRightOffset: false, shouldPreserveLogicalRange: false };
+  }
+  const shouldPreserveLogicalRange =
+    visibleLogicalRange != null &&
+    Number.isFinite(visibleLogicalRange.from) &&
+    Number.isFinite(visibleLogicalRange.to) &&
+    totalCandles > 0 &&
+    visibleLogicalRange.to < totalCandles - 5;
+  return { shouldApplyRightOffset: true, shouldPreserveLogicalRange };
+}
+

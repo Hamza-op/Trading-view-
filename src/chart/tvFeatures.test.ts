@@ -8,6 +8,7 @@ import {
   computeResponsiveBarCount,
   computeTimeframeSwitchRange,
   mapTimeToXMonotonic,
+  resolveTimeScaleRightOffsetUpdate,
   sanitizeCandlesForChart,
   scalePriceRange,
   timeToLogicalIndex,
@@ -881,5 +882,42 @@ test('isChunkLoadError identifies Vite/GitHub Pages dynamic import failures accu
   assert.equal(isChunkLoadError(new Error('ChunkLoadError: Loading chunk 12 failed')), true);
   assert.equal(isChunkLoadError(new Error('Cannot read properties of undefined')), false);
 });
+
+test('resolveTimeScaleRightOffsetUpdate prevents price-axis / option updates from jumping scrolled-back chart to current time', () => {
+  // Touching the vertical price axis updates pane.autoScale while rightOffset is unchanged (12 -> 12):
+  // MUST NOT pass rightOffset to LWC applyOptions (which would teleport to the latest bar).
+  assert.deepEqual(
+    resolveTimeScaleRightOffsetUpdate({
+      nextRightOffset: 12,
+      lastAppliedRightOffset: 12,
+      visibleLogicalRange: { from: 40, to: 120 },
+      totalCandles: 600,
+    }),
+    { shouldApplyRightOffset: false, shouldPreserveLogicalRange: false }
+  );
+
+  // User changes Right Margin setting while scrolled back in history -> apply option AND preserve range
+  assert.deepEqual(
+    resolveTimeScaleRightOffsetUpdate({
+      nextRightOffset: 20,
+      lastAppliedRightOffset: 12,
+      visibleLogicalRange: { from: 40, to: 120 },
+      totalCandles: 600,
+    }),
+    { shouldApplyRightOffset: true, shouldPreserveLogicalRange: true }
+  );
+
+  // User changes Right Margin setting while viewing latest bars -> apply option and allow live right-margin shift
+  assert.deepEqual(
+    resolveTimeScaleRightOffsetUpdate({
+      nextRightOffset: 20,
+      lastAppliedRightOffset: 12,
+      visibleLogicalRange: { from: 520, to: 612 },
+      totalCandles: 600,
+    }),
+    { shouldApplyRightOffset: true, shouldPreserveLogicalRange: false }
+  );
+});
+
 
 

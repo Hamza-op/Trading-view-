@@ -150,6 +150,7 @@ import {
   findNearestCandleIndexByTime,
   logicalIndexToTime,
   mapTimeToXMonotonic,
+  resolveTimeScaleRightOffsetUpdate,
   sanitizeCandlesForChart,
   scalePriceRange,
   timeToLogicalIndex,
@@ -172,6 +173,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const chartApiRef = useRef<IChartApi | null>(null);
+  const lastAppliedRightOffsetRef = useRef<number>(12);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const strategyOverlaySeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
@@ -1779,6 +1781,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       },
     });
 
+    lastAppliedRightOffsetRef.current = chartSettings.rightOffset ?? 12;
     chartApiRef.current = chart;
 
     const onTimeRangeChange = () => {
@@ -2467,7 +2470,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       const target = e.target as HTMLElement | null;
       if (target?.closest('button, input, select, a, [data-chart-popover="true"]')) return;
 
-      const { rect, plotW, pane0H } = getPaneLayoutMetrics();
+      const { rect, plotW, pane0H } = getPaneLayoutMetrics(true);
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       const isOverMainPriceAxis = x >= plotW - 4 && x <= rect.width + 2 && y >= 0 && y < pane0H;
@@ -3197,6 +3200,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
     const crosshairColor = chartSettings.crosshairColor ?? '#9598A1';
     const scaleLineColor = chartSettings.scaleLineColor ?? '#2E2E2E';
 
+    const nextRightOffset = chartSettings.rightOffset ?? 12;
+    const prevLogicalRange = chart.timeScale().getVisibleLogicalRange();
+    const { shouldApplyRightOffset, shouldPreserveLogicalRange } = resolveTimeScaleRightOffsetUpdate({
+      nextRightOffset,
+      lastAppliedRightOffset: lastAppliedRightOffsetRef.current,
+      visibleLogicalRange: prevLogicalRange,
+      totalCandles: candlesRef.current.length,
+    });
+
     chart.applyOptions({
       layout: {
         background:
@@ -3248,7 +3260,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       },
       timeScale: {
         borderColor: scaleLineColor,
-        rightOffset: chartSettings.rightOffset ?? 12,
+        ...(shouldApplyRightOffset ? { rightOffset: nextRightOffset } : {}),
         tickMarkFormatter: isBlindMasked
           ? (t: Time) => {
               if (typeof t !== 'number') return '';
@@ -3261,6 +3273,19 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
               typeof t === 'number' ? formatTickMarkInTz(t, tickMarkType, chartSettings.timezone) : '',
       },
     });
+    if (shouldApplyRightOffset) {
+      lastAppliedRightOffsetRef.current = nextRightOffset;
+      if (shouldPreserveLogicalRange && prevLogicalRange) {
+        isUpdatingRangeRef.current = true;
+        try {
+          chart.timeScale().setVisibleLogicalRange(prevLogicalRange);
+        } catch {
+          // ignore if out of bounds
+        } finally {
+          scheduleRangeUpdateClear(30);
+        }
+      }
+    }
     if (pane.autoScale) {
       try {
         chart.priceScale('right').setAutoScale(true);
@@ -3268,8 +3293,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
         // ignore if unsupported
       }
     }
-    requestAnimationFrame(() => redrawOverlay());
-  }, [chartSettings, pane.priceScaleMode, pane.autoScale, pane.invertScale, isBlindMasked, redrawOverlay]);
+    requestAnimationFrame(() => redrawOverlayRef.current());
+  }, [chartSettings, pane.priceScaleMode, pane.autoScale, pane.invertScale, isBlindMasked, scheduleRangeUpdateClear]);
 
   // 5. Sync visible time range across split panes when syncTime is enabled
   useEffect(() => {
