@@ -4,6 +4,7 @@ import type {
   UserProfileSummary,
 } from './types';
 import type { StorageLike } from './browserStorage';
+import { sanitizeNotebookPagesForSync } from './notebookTemplates';
 
 export const ACTIVE_PROFILE_STORAGE_KEY = 'quantreplay:active_profile:v1';
 export const PROFILES_INDEX_STORAGE_KEY = 'quantreplay:profiles_index:v1';
@@ -352,6 +353,12 @@ export function validateProfilePayload(
     replayedWindows: Array.isArray(obj.replayedWindows) ? obj.replayedWindows : [],
     checklistItems: Array.isArray(obj.checklistItems) ? obj.checklistItems : [],
     selectedChecklistIds: Array.isArray(obj.selectedChecklistIds) ? obj.selectedChecklistIds : [],
+    ...(Array.isArray(obj.notebookPages)
+      ? { notebookPages: sanitizeNotebookPagesForSync(obj.notebookPages) }
+      : {}),
+    ...(typeof obj.activeNotebookPageId === 'string' || obj.activeNotebookPageId === null
+      ? { activeNotebookPageId: obj.activeNotebookPageId }
+      : {}),
   };
 }
 

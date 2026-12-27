@@ -42,7 +42,21 @@ import {
   ToastTone,
   UserProfileData,
   UserProfileSummary,
+  WorkspaceViewMode,
+  NotebookPage,
+  NotebookBlock,
+  CapturedCandleClip,
+  CandleCaptureRequest,
+  NotebookTemplateId,
 } from '../data/types';
+import {
+  createBlock,
+  createInitialNotebookPages,
+  createPageFromTemplate,
+  nextNotebookId,
+  sanitizeCapturedClip,
+  sanitizeNotebookPagesForSync,
+} from '../data/notebookTemplates';
 import {
   INSTRUMENT_LIST,
   INSTRUMENTS,
@@ -769,6 +783,13 @@ export interface TradingState {
   chartJumpEvent: ChartJumpEvent | null;
   drawingClipboard: DrawingObject[];
 
+  // Studio Notebook (Notion + Whiteboard + Chart Candle Clips)
+  workspaceView: WorkspaceViewMode;
+  splitRatio: number;
+  notebookPages: NotebookPage[];
+  activeNotebookPageId: string | null;
+  candleCaptureRequest: CandleCaptureRequest | null;
+
   // Actions
   hydrateFromIndexedDB: () => Promise<void>;
   refreshServerDatasets: (options?: { selectFirstReal?: boolean }) => Promise<void>;
@@ -990,6 +1011,39 @@ export interface TradingState {
   dismissToast: () => void;
   toggleMaximizePane: (paneId: string) => void;
   triggerResetChart: () => void;
+
+  // Studio Notebook & Exact Candle Capture Actions
+  setWorkspaceView: (mode: WorkspaceViewMode) => void;
+  setSplitRatio: (ratio: number) => void;
+  setActiveNotebookPage: (pageId: string | null) => void;
+  createNotebookPage: (templateId?: NotebookTemplateId, parentId?: string | null) => NotebookPage;
+  updateNotebookPage: (
+    pageId: string,
+    patch: Partial<Pick<NotebookPage, 'title' | 'icon' | 'coverAccent' | 'tags' | 'favorite' | 'parentId' | 'blocks'>>
+  ) => void;
+  duplicateNotebookPage: (pageId: string) => NotebookPage | null;
+  deleteNotebookPage: (pageId: string) => void;
+  importNotebookPages: (pages: NotebookPage[], mode?: 'merge' | 'replace') => number;
+  insertNotebookBlock: (pageId: string, block: NotebookBlock, afterBlockId?: string | null) => void;
+  updateNotebookBlock: (
+    pageId: string,
+    blockId: string,
+    updater: (block: NotebookBlock) => NotebookBlock
+  ) => void;
+  deleteNotebookBlock: (pageId: string, blockId: string) => void;
+  moveNotebookBlock: (pageId: string, fromBlockId: string, toBlockId: string) => void;
+  startCandleCapture: (opts: {
+    targetPageId?: string;
+    targetBlockId?: string | null;
+    targetMode: 'new_block' | 'replace_block' | 'whiteboard';
+  }) => void;
+  cancelCandleCapture: () => void;
+  completeCandleCapture: (clip: CapturedCandleClip, explicitTarget?: {
+    targetPageId?: string;
+    targetBlockId?: string | null;
+    targetMode?: 'new_block' | 'replace_block' | 'whiteboard';
+  }) => void;
+  jumpChartToClip: (symbol: SymbolId, timeframe: Timeframe, timestamp: number) => void;
 }
 
 function getLatestPriceForSymbol(
@@ -1229,6 +1283,8 @@ function buildUserProfileSnapshot(
     orderHistory: state.orderHistory.slice(0, MAX_ORDER_HISTORY),
     savedRuns: state.savedRuns,
     strategies: state.strategies,
+    notebookPages: sanitizeNotebookPagesForSync(state.notebookPages),
+    activeNotebookPageId: state.activeNotebookPageId,
   };
 }
 
@@ -1373,6 +1429,16 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
     viewingRunId: null,
     highlightedTradeId: null,
     strategies: mergedStrategies,
+    ...(Array.isArray(profile.notebookPages) && profile.notebookPages.length > 0
+      ? {
+          notebookPages: sanitizeNotebookPagesForSync(profile.notebookPages),
+          activeNotebookPageId:
+            profile.activeNotebookPageId &&
+            profile.notebookPages.some((p) => p.id === profile.activeNotebookPageId)
+              ? profile.activeNotebookPageId
+              : profile.notebookPages[0].id,
+        }
+      : {}),
   };
 }
 
@@ -1386,6 +1452,10 @@ const INITIAL_LOCAL_WORKSPACE = loadLocalWorkspaceSnapshot();
 const INITIAL_LOCAL_BACKUP = loadLocalCoreBackup();
 const INITIAL_KNOWN_PROFILES = listLocalProfileSummaries();
 const INITIAL_FAVBAR_POS = INITIAL_BOOT_PROFILE?.favoritesBarPos ?? loadLegacyFavBarPos();
+const INITIAL_NOTEBOOK_PAGES =
+  INITIAL_BOOT_PROFILE?.notebookPages && INITIAL_BOOT_PROFILE.notebookPages.length > 0
+    ? sanitizeNotebookPagesForSync(INITIAL_BOOT_PROFILE.notebookPages)
+    : createInitialNotebookPages();
 
 const INITIAL_MERGED_PANES: ChartPaneState[] =
   INITIAL_BOOT_PROFILE?.panes && INITIAL_BOOT_PROFILE.panes.length >= 4
@@ -1600,6 +1670,16 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   chartJumpEvent: null,
   drawingClipboard: [],
 
+  workspaceView: 'chart',
+  splitRatio: 0.5,
+  notebookPages: INITIAL_NOTEBOOK_PAGES,
+  activeNotebookPageId:
+    INITIAL_BOOT_PROFILE?.activeNotebookPageId &&
+    INITIAL_NOTEBOOK_PAGES.some((p) => p.id === INITIAL_BOOT_PROFILE.activeNotebookPageId)
+      ? INITIAL_BOOT_PROFILE.activeNotebookPageId
+      : INITIAL_NOTEBOOK_PAGES[0]?.id ?? null,
+  candleCaptureRequest: null,
+
   getProvenance: (symbol) => {
     const state = get();
     return getSymbolProvenance(symbol, state.customDatasets, state.demoModeEnabled);
@@ -1612,7 +1692,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     // so the chart never waits on a serial IndexedDB -> /api/datasets -> /api/candles waterfall.
     const datasetsTask = get().refreshServerDatasets({ selectFirstReal: true });
     try {
-      const [drawings, templates, session, strategies, prefs, runs, replayedWindows, idbWorkspace] =
+      const [drawings, templates, session, strategies, prefs, runs, replayedWindows, idbWorkspace, idbNotebook] =
         await Promise.all([
           persistence.loadDrawings(),
           persistence.loadTemplates(),
@@ -1622,6 +1702,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           persistence.loadRuns(),
           persistence.loadReplayedWindows(),
           persistence.loadWorkspace(),
+          persistence.loadNotebook(),
         ]);
 
       const customDatasets: Partial<Record<SymbolId, Candle[]>> = {};
@@ -1709,6 +1790,21 @@ export const useTradingStore = create<TradingState>((set, get) => ({
             ? replayedWindows
             : state.replayedWindows,
           strategies: hasBootProfile ? state.strategies : mergedStrategies,
+          ...(idbNotebook &&
+          idbNotebook.length > 0 &&
+          !(hasBootProfile && INITIAL_BOOT_PROFILE?.notebookPages && INITIAL_BOOT_PROFILE.notebookPages.length > 0)
+            ? (() => {
+                const cleanPages = sanitizeNotebookPagesForSync(idbNotebook);
+                return cleanPages.length > 0
+                  ? {
+                      notebookPages: cleanPages,
+                      activeNotebookPageId: cleanPages.some((p) => p.id === state.activeNotebookPageId)
+                        ? state.activeNotebookPageId
+                        : cleanPages[0].id,
+                    }
+                  : {};
+              })()
+            : {}),
           chartSettings:
             !hasBootProfile && prefs?.chartSettings && !preferLocalBackup
               ? { ...state.chartSettings, ...normalizeChartSettings(prefs.chartSettings) }
@@ -5193,6 +5289,302 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set((state) => ({
       resetChartSeq: state.resetChartSeq + 1,
     })),
+
+  // --- STUDIO NOTEBOOK & EXACT CHART CANDLE CAPTURE ---
+  setWorkspaceView: (mode) =>
+    set((state) => ({
+      workspaceView: mode,
+      candleCaptureRequest: mode === 'notebook' ? null : state.candleCaptureRequest,
+    })),
+
+  setSplitRatio: (ratio) =>
+    set({
+      splitRatio: Math.max(0.28, Math.min(0.72, Number.isFinite(ratio) ? ratio : 0.5)),
+    }),
+
+  setActiveNotebookPage: (pageId) => set({ activeNotebookPageId: pageId }),
+
+  createNotebookPage: (templateId = 'blank', parentId = null) => {
+    const page = createPageFromTemplate(templateId, parentId);
+    set((state) => ({
+      notebookPages: [...state.notebookPages, page],
+      activeNotebookPageId: page.id,
+    }));
+    return page;
+  },
+
+  updateNotebookPage: (pageId, patch) =>
+    set((state) => ({
+      notebookPages: state.notebookPages.map((p) =>
+        p.id === pageId ? { ...p, ...patch, updatedAt: Date.now() } : p
+      ),
+    })),
+
+  duplicateNotebookPage: (pageId) => {
+    const state = get();
+    const src = state.notebookPages.find((p) => p.id === pageId);
+    if (!src) return null;
+    const now = Date.now();
+    const cloned: NotebookPage = {
+      ...JSON.parse(JSON.stringify(src)),
+      id: nextNotebookId('page'),
+      title: `${src.title} (Copy)`,
+      favorite: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    set((s) => ({
+      notebookPages: [...s.notebookPages, cloned],
+      activeNotebookPageId: cloned.id,
+    }));
+    return cloned;
+  },
+
+  deleteNotebookPage: (pageId) =>
+    set((state) => {
+      // Collect pageId and all descendant subpages
+      const toDelete = new Set<string>([pageId]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const p of state.notebookPages) {
+          if (p.parentId && toDelete.has(p.parentId) && !toDelete.has(p.id)) {
+            toDelete.add(p.id);
+            grew = true;
+          }
+        }
+      }
+      const remaining = state.notebookPages.filter((p) => !toDelete.has(p.id));
+      const finalPages = remaining.length > 0 ? remaining : [createPageFromTemplate('blank')];
+      const nextActive =
+        state.activeNotebookPageId && !toDelete.has(state.activeNotebookPageId)
+          ? state.activeNotebookPageId
+          : finalPages[0].id;
+      return {
+        notebookPages: finalPages,
+        activeNotebookPageId: nextActive,
+      };
+    }),
+
+  importNotebookPages: (pages, mode = 'merge') => {
+    const sanitized = sanitizeNotebookPagesForSync(pages);
+    if (sanitized.length === 0) return 0;
+    set((state) => {
+      if (mode === 'replace') {
+        return {
+          notebookPages: sanitized,
+          activeNotebookPageId: sanitized[0].id,
+        };
+      }
+      const existingIds = new Set(state.notebookPages.map((p) => p.id));
+      const merged = [
+        ...state.notebookPages,
+        ...sanitized.map((p) => (existingIds.has(p.id) ? { ...p, id: nextNotebookId('page') } : p)),
+      ];
+      const bounded = sanitizeNotebookPagesForSync(merged);
+      return {
+        notebookPages: bounded,
+        activeNotebookPageId: bounded[bounded.length - 1]?.id ?? state.activeNotebookPageId,
+      };
+    });
+    return sanitized.length;
+  },
+
+  insertNotebookBlock: (pageId, block, afterBlockId = null) =>
+    set((state) => ({
+      notebookPages: state.notebookPages.map((p) => {
+        if (p.id !== pageId) return p;
+        const blocks = [...p.blocks];
+        if (afterBlockId) {
+          const idx = blocks.findIndex((b) => b.id === afterBlockId);
+          if (idx >= 0) {
+            blocks.splice(idx + 1, 0, block);
+            return { ...p, blocks, updatedAt: Date.now() };
+          }
+        }
+        blocks.push(block);
+        return { ...p, blocks, updatedAt: Date.now() };
+      }),
+    })),
+
+  updateNotebookBlock: (pageId, blockId, updater) =>
+    set((state) => ({
+      notebookPages: state.notebookPages.map((p) => {
+        if (p.id !== pageId) return p;
+        return {
+          ...p,
+          updatedAt: Date.now(),
+          blocks: p.blocks.map((b) => (b.id === blockId ? updater(b) : b)),
+        };
+      }),
+    })),
+
+  deleteNotebookBlock: (pageId, blockId) =>
+    set((state) => ({
+      notebookPages: state.notebookPages.map((p) => {
+        if (p.id !== pageId) return p;
+        const filtered = p.blocks.filter((b) => b.id !== blockId);
+        return {
+          ...p,
+          updatedAt: Date.now(),
+          blocks: filtered.length > 0 ? filtered : [createBlock('paragraph')],
+        };
+      }),
+    })),
+
+  moveNotebookBlock: (pageId, fromBlockId, toBlockId) =>
+    set((state) => ({
+      notebookPages: state.notebookPages.map((p) => {
+        if (p.id !== pageId || fromBlockId === toBlockId) return p;
+        const fromIdx = p.blocks.findIndex((b) => b.id === fromBlockId);
+        const toIdx = p.blocks.findIndex((b) => b.id === toBlockId);
+        if (fromIdx < 0 || toIdx < 0) return p;
+        const next = [...p.blocks];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        return { ...p, blocks: next, updatedAt: Date.now() };
+      }),
+    })),
+
+  startCandleCapture: ({ targetPageId, targetBlockId = null, targetMode }) => {
+    const state = get();
+    const resolvedPageId =
+      targetPageId || state.activeNotebookPageId || state.notebookPages[0]?.id || '';
+    if (!resolvedPageId) return;
+    set({
+      workspaceView: state.workspaceView === 'notebook' ? 'split' : state.workspaceView,
+      candleCaptureRequest: {
+        active: true,
+        targetPageId: resolvedPageId,
+        targetBlockId,
+        targetMode,
+      },
+    });
+    get().showToast('Drag across the chart to pick exact candles — or click Capture Visible', 'info');
+  },
+
+  cancelCandleCapture: () => set({ candleCaptureRequest: null }),
+
+  completeCandleCapture: (rawClip, explicitTarget) => {
+    const clip = sanitizeCapturedClip(rawClip);
+    if (!clip) {
+      get().showToast('No candles found in selected range', 'warning');
+      set({ candleCaptureRequest: null });
+      return;
+    }
+    const state = get();
+    const req = state.candleCaptureRequest;
+    const targetPageId =
+      explicitTarget?.targetPageId ?? req?.targetPageId ?? state.activeNotebookPageId ?? state.notebookPages[0]?.id;
+    const targetBlockId = explicitTarget?.targetBlockId ?? req?.targetBlockId ?? null;
+    const targetMode = explicitTarget?.targetMode ?? req?.targetMode ?? 'new_block';
+
+    if (!targetPageId) {
+      set({ candleCaptureRequest: null });
+      return;
+    }
+
+    const barCount = clip.trimEnd - clip.trimStart + 1;
+    const spec = INSTRUMENTS[clip.symbol];
+    const ticker = spec?.ticker ?? clip.symbol;
+
+    set((s) => {
+      const nextPages = s.notebookPages.map((p) => {
+        if (p.id !== targetPageId) return p;
+        if (targetMode === 'replace_block' && targetBlockId) {
+          return {
+            ...p,
+            updatedAt: Date.now(),
+            blocks: p.blocks.map((b) =>
+              b.id === targetBlockId && b.type === 'candle_board'
+                ? {
+                    ...b,
+                    candleBoard: {
+                      title: b.candleBoard?.title || `${ticker} ${clip.timeframe} Example`,
+                      caption: b.candleBoard?.caption ?? '',
+                      height: b.candleBoard?.height ?? 420,
+                      clip,
+                      shapes: [],
+                    },
+                  }
+                : b
+            ),
+          };
+        }
+        if (targetMode === 'whiteboard' && targetBlockId) {
+          return {
+            ...p,
+            updatedAt: Date.now(),
+            blocks: p.blocks.map((b) => {
+              if (b.id !== targetBlockId || b.type !== 'whiteboard' || !b.whiteboard) return b;
+              const existingCount = b.whiteboard.candleCards.length;
+              const card = {
+                id: nextNotebookId('wcard'),
+                x: 36 + (existingCount % 3) * 44,
+                y: 36 + (existingCount % 3) * 36,
+                width: 380,
+                height: 240,
+                title: `${ticker} · ${clip.timeframe}`,
+                clip,
+              };
+              return {
+                ...b,
+                whiteboard: {
+                  ...b.whiteboard,
+                  candleCards: [...b.whiteboard.candleCards, card],
+                },
+              };
+            }),
+          };
+        }
+        // Default: insert a new candle_board block
+        const newBlk = createBlock('candle_board', {
+          candleBoard: {
+            title: `${ticker} · ${clip.timeframe} (${barCount} bars)`,
+            caption: '',
+            height: 420,
+            clip,
+            shapes: [],
+          },
+        });
+        const blocks = [...p.blocks];
+        if (targetBlockId) {
+          const idx = blocks.findIndex((b) => b.id === targetBlockId);
+          if (idx >= 0) {
+            blocks.splice(idx + 1, 0, newBlk);
+          } else {
+            blocks.push(newBlk);
+          }
+        } else {
+          blocks.push(newBlk);
+        }
+        return { ...p, blocks, updatedAt: Date.now() };
+      });
+
+      return {
+        notebookPages: nextPages,
+        activeNotebookPageId: targetPageId,
+        candleCaptureRequest: null,
+        workspaceView: s.workspaceView === 'chart' ? 'split' : s.workspaceView,
+      };
+    });
+
+    get().showToast(`Captured ${barCount} exact candles (${ticker} ${clip.timeframe})`, 'success');
+  },
+
+  jumpChartToClip: (symbol, timeframe, timestamp) => {
+    const state = get();
+    const paneId = state.activePaneId;
+    if (state.workspaceView === 'notebook') {
+      set({ workspaceView: 'split' });
+    }
+    state.setPaneSymbol(paneId, symbol);
+    state.setPaneTimeframe(paneId, timeframe);
+    setTimeout(() => {
+      useTradingStore.getState().jumpChartToTimestamp(timestamp, paneId);
+    }, 80);
+    state.showToast(`Jumped chart to ${INSTRUMENTS[symbol]?.ticker ?? symbol} ${timeframe}`, 'info');
+  },
 }));
 
 // --- AUTOMATIC BROWSER PERSISTENCE SUBSCRIBER (LOCALSTORAGE + INDEXEDDB) ---
@@ -5202,6 +5594,7 @@ if (typeof window !== 'undefined') {
   let workspaceIdbTimer: ReturnType<typeof setTimeout> | null = null;
   let workspaceLocalTimer: ReturnType<typeof setTimeout> | null = null;
   let coreLocalTimer: ReturnType<typeof setTimeout> | null = null;
+  let notebookIdbTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearDeferredTimers = () => {
     if (workspaceLocalTimer) {
@@ -5216,6 +5609,10 @@ if (typeof window !== 'undefined') {
       clearTimeout(coreLocalTimer);
       coreLocalTimer = null;
     }
+    if (notebookIdbTimer) {
+      clearTimeout(notebookIdbTimer);
+      notebookIdbTimer = null;
+    }
     clearPendingProfileTimers();
   };
 
@@ -5225,6 +5622,7 @@ if (typeof window !== 'undefined') {
     const snap = extractWorkspaceSnapshot(state);
     saveLocalWorkspaceSnapshot(snap);
     void persistence.saveWorkspace(snap);
+    void persistence.saveNotebook(sanitizeNotebookPagesForSync(state.notebookPages));
 
     const cleaned = stripInlineScreenshotsForPersistence(state.positions, state.closedTrades);
     saveLocalCoreBackup({
@@ -5289,6 +5687,15 @@ if (typeof window !== 'undefined') {
       }
     }
 
+    if (prev.notebookPages !== state.notebookPages) {
+      if (notebookIdbTimer) clearTimeout(notebookIdbTimer);
+      notebookIdbTimer = setTimeout(() => {
+        notebookIdbTimer = null;
+        const latest = useTradingStore.getState();
+        void persistence.saveNotebook(sanitizeNotebookPagesForSync(latest.notebookPages));
+      }, 320);
+    }
+
     const coreChanged =
       prev.activeSessionId !== state.activeSessionId ||
       prev.drawings !== state.drawings ||
@@ -5322,7 +5729,9 @@ if (typeof window !== 'undefined') {
       prev.blindRevealed !== state.blindRevealed ||
       prev.replaySpeed !== state.replaySpeed ||
       prev.replayStepSize !== state.replayStepSize ||
-      prev.strategies !== state.strategies;
+      prev.strategies !== state.strategies ||
+      prev.notebookPages !== state.notebookPages ||
+      prev.activeNotebookPageId !== state.activeNotebookPageId;
 
     if (coreChanged) {
       const delay = state.replayPlaying ? 1200 : 180;

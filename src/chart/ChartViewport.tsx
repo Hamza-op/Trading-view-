@@ -158,14 +158,25 @@ import {
 } from './viewportHelpers';
 import { ChartBottomStrip } from './ChartBottomStrip';
 import { getSessionStatus } from './sessionClock';
+import {
+  CandleCaptureOverlay,
+  buildCandleClipFromRange,
+} from '../components/notebook/CandleCaptureOverlay';
+import type { CapturedCandleClip } from '../data/types';
 
 interface ChartViewportProps {
   pane: ChartPaneState;
   isActive: boolean;
   onRegisterCapture?: (paneId: string, fn: () => string | null) => void;
+  onRegisterCandleExtractor?: (paneId: string, fn: () => CapturedCandleClip | null) => void;
 }
 
-export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, onRegisterCapture }) => {
+export const ChartViewport: React.FC<ChartViewportProps> = ({
+  pane,
+  isActive,
+  onRegisterCapture,
+  onRegisterCandleExtractor,
+}) => {
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1683,6 +1694,40 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
       }
     });
   }, [onRegisterCapture, pane.id]);
+
+  // Register exact OHLC visible-candles extractor for Studio Notebook
+  const candleCaptureRequest = useTradingStore((s) => s.candleCaptureRequest);
+  const completeCandleCapture = useTradingStore((s) => s.completeCandleCapture);
+  const cancelCandleCapture = useTradingStore((s) => s.cancelCandleCapture);
+
+  useEffect(() => {
+    if (!onRegisterCandleExtractor) return;
+    onRegisterCandleExtractor(pane.id, () => {
+      const candles = candlesRef.current;
+      if (!candles || candles.length === 0) return null;
+      const chart = chartApiRef.current;
+      const st = useTradingStore.getState();
+      const vis = chart?.timeScale().getVisibleRange();
+      let fromTime = candles[Math.max(0, candles.length - 60)].time;
+      let toTime = candles[candles.length - 1].time;
+      if (vis && typeof vis.from === 'number' && typeof vis.to === 'number') {
+        fromTime = vis.from;
+        toTime = vis.to;
+      }
+      return buildCandleClipFromRange({
+        allCandles: candles,
+        fromTime,
+        toTime,
+        symbol: pane.symbol,
+        timeframe: pane.timeframe,
+        invertJpyUsd: pane.invertJpyUsd,
+        upColor: st.chartSettings.bullColor,
+        downColor: st.chartSettings.bearColor,
+        drawings: st.drawings,
+        includeDrawings: true,
+      });
+    });
+  }, [onRegisterCandleExtractor, pane.id, pane.symbol, pane.timeframe, pane.invertJpyUsd]);
 
   // 3. Initialize Lightweight Charts v5 instance once with TradingView-identical mouse & touch physics
   useEffect(() => {
@@ -7389,6 +7434,31 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({ pane, isActive, on
           </div>
         );
       })()}
+      {/* Interactive Chart Candle Range Picker for Studio Notebook */}
+      {candleCaptureRequest?.active && isActive && (
+        <CandleCaptureOverlay
+          candles={candlesRef.current}
+          symbol={pane.symbol}
+          timeframe={pane.timeframe}
+          invertJpyUsd={pane.invertJpyUsd}
+          upColor={chartSettings.bullColor}
+          downColor={chartSettings.bearColor}
+          drawings={drawings}
+          getVisibleRange={() => {
+            const r = chartApiRef.current?.timeScale().getVisibleRange();
+            if (r && typeof r.from === 'number' && typeof r.to === 'number') {
+              return { from: r.from, to: r.to };
+            }
+            return null;
+          }}
+          xToTime={(x) => {
+            const mapper = createMapper();
+            return mapper ? mapper.xToTime(x) : null;
+          }}
+          onCapture={(clip) => completeCandleCapture(clip)}
+          onCancel={cancelCandleCapture}
+        />
+      )}
     </div>
   );
 };

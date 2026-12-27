@@ -747,4 +747,18 @@ export interface UserProfileData {
   orderHistory?: OrderHistoryEvent[];
   savedRuns: SavedRun[];
   strategies?: StrategyDefinition[];
+  notebookPages?: import('./notebookTypes').NotebookPage[];
+  activeNotebookPageId?: string | null;
 }
+
+export type {
+  WorkspaceViewMode,
+  NotebookPage,
+  NotebookBlock,
+  NotebookBlockType,
+  CapturedCandleClip,
+  CandleCaptureRequest,
+  CanvasShape,
+  CanvasToolId,
+  NotebookTemplateId,
+} from './notebookTypes';

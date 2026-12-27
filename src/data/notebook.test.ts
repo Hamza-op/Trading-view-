@@ -1,0 +1,293 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MAX_CAPTURED_CANDLES,
+  createBlock,
+  createPageFromTemplate,
+  exportPageToMarkdown,
+  extractPageSearchText,
+  sanitizeCandlesForClip,
+  sanitizeCapturedClip,
+  sanitizeNotebookPagesForSync,
+} from './notebookTemplates';
+import {
+  barPriceToScreen,
+  computeCandleViewport,
+  hitTestCanvasShape,
+  screenToBarPrice,
+  translateCanvasShape,
+} from '../components/notebook/canvasEngine';
+import { buildCandleClipFromRange } from '../components/notebook/CandleCaptureOverlay';
+import { validateProfilePayload } from './profileStorage';
+import { mergeProfileFromSupabase, splitProfileForSupabase } from './profileSyncManager';
+import type { Candle, CanvasShape, CapturedCandleClip, UserProfileData } from './types';
+
+function makeSampleCandles(count: number, startTs = 1700000000): Candle[] {
+  const out: Candle[] = [];
+  let price = 2650;
+  for (let i = 0; i < count; i++) {
+    const open = price;
+    const delta = ((i % 5) - 2) * 2.5 + 0.8;
+    const close = open + delta;
+    const high = Math.max(open, close) + 1.8;
+    const low = Math.min(open, close) - 1.5;
+    out.push({
+      time: startTs + i * 900,
+      open,
+      high,
+      low,
+      close,
+      volume: 100 + i * 5,
+    });
+    price = close;
+  }
+  return out;
+}
+
+test('notebook templates create rich structured pages and support full-text search', () => {
+  const playbook = createPageFromTemplate('setup_playbook');
+  const study = createPageFromTemplate('trade_case_study');
+  const wb = createPageFromTemplate('logic_whiteboard');
+  const review = createPageFromTemplate('weekly_review');
+
+  assert.ok(playbook.blocks.some((b) => b.type === 'candle_board'));
+  assert.ok(playbook.blocks.some((b) => b.type === 'todo'));
+  assert.ok(playbook.blocks.some((b) => b.type === 'table'));
+  assert.ok(study.blocks.some((b) => b.type === 'columns'));
+  assert.ok(wb.blocks.some((b) => b.type === 'whiteboard'));
+  assert.ok(review.blocks.some((b) => b.type === 'toggle'));
+
+  const searchText = extractPageSearchText(playbook);
+  assert.ok(searchText.includes('liquidity sweep'));
+  assert.ok(searchText.includes('killzone'));
+});
+
+test('sanitizeCandlesForClip caps at MAX_CAPTURED_CANDLES and enforces OHLC invariants', () => {
+  const raw: Candle[] = [
+    ...makeSampleCandles(310),
+    // Out-of-envelope candle should be clamped cleanly
+    { time: 1700500000, open: 100, high: 95, low: 105, close: 102, volume: -5 },
+    // NaN candle should be dropped
+    { time: 1700500900, open: Number.NaN, high: 100, low: 90, close: 95, volume: 10 },
+  ];
+  const clean = sanitizeCandlesForClip(raw);
+  assert.equal(clean.length, MAX_CAPTURED_CANDLES);
+  const last = clean[clean.length - 1];
+  assert.equal(last.time, 1700500000);
+  assert.equal(last.high, 102);
+  assert.equal(last.low, 100);
+  assert.equal(last.volume, 0);
+});
+
+test('buildCandleClipFromRange extracts exact bars and intersecting drawings', () => {
+  const candles = makeSampleCandles(40);
+  const fromTime = candles[10].time;
+  const toTime = candles[24].time;
+  const clip = buildCandleClipFromRange({
+    allCandles: candles,
+    fromTime,
+    toTime,
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    upColor: '#089981',
+    downColor: '#F23645',
+    includeDrawings: true,
+    drawings: [
+      {
+        id: 'h1',
+        name: 'BSL Level',
+        createdAt: Date.now(),
+        tool: 'horizontal_line',
+        symbol: 'OANDA:XAUUSD',
+        points: [{ time: candles[12].time, price: candles[12].high }],
+        style: {
+          strokeColor: '#F7A600',
+          fillColor: '#F7A600',
+          fillOpacity: 0.2,
+          lineWidth: 1.5,
+          lineStyle: 'solid',
+          fontSize: 12,
+        },
+        text: 'BSL',
+        visible: true,
+        locked: false,
+        zIndex: 1,
+        visibleTimeframes: ['15m'],
+      },
+    ],
+  });
+
+  assert.ok(clip);
+  assert.equal(clip.candles.length, 15);
+  assert.equal(clip.candles[0].time, fromTime);
+  assert.equal(clip.candles[14].time, toTime);
+  assert.equal(clip.importedLines?.length, 1);
+  assert.equal(clip.importedLines?.[0].label, 'BSL');
+});
+
+test('canvasEngine barPriceToScreen <-> screenToBarPrice round-trips accurately and hit-tests shapes', () => {
+  const candles = makeSampleCandles(30);
+  const clip: CapturedCandleClip = {
+    id: 'clip1',
+    symbol: 'OANDA:XAUUSD',
+    timeframe: '15m',
+    capturedAt: Date.now(),
+    candles,
+    trimStart: 5,
+    trimEnd: 24,
+    replayIndex: null,
+    upColor: '#089981',
+    downColor: '#F23645',
+    showGrid: true,
+    showPriceAxis: true,
+    showTimeAxis: true,
+    spotlightCandles: [],
+  };
+
+  const vp = computeCandleViewport(clip, 760, 400);
+  const orig = { x: 14.25, y: candles[14].high };
+  const screen = barPriceToScreen(orig, vp);
+  const roundTrip = screenToBarPrice(screen.x, screen.y, vp);
+  assert.ok(Math.abs(roundTrip.x - orig.x) < 1e-6);
+  assert.ok(Math.abs(roundTrip.y - orig.y) < 1e-4);
+
+  const zone: CanvasShape = {
+    id: 'z1',
+    kind: 'zone',
+    points: [
+      { x: 10, y: candles[10].high },
+      { x: 16, y: candles[10].low },
+    ],
+    color: '#10B981',
+    strokeWidth: 2,
+    showMidline: true,
+    text: 'FVG',
+  };
+  const project = (pt: { x: number; y: number }) => barPriceToScreen(pt, vp);
+  const midScreen = project({ x: 13, y: (candles[10].high + candles[10].low) / 2 });
+  assert.equal(hitTestCanvasShape([zone], midScreen.x, midScreen.y, project)?.id, 'z1');
+
+  const moved = translateCanvasShape(zone, 2, 1.5);
+  assert.equal(moved.points[0].x, 12);
+  assert.equal(moved.points[0].y, candles[10].high + 1.5);
+});
+
+test('exportPageToMarkdown includes headings, checklist, table, and captured candle clip details', () => {
+  const page = createPageFromTemplate('setup_playbook');
+  const candles = makeSampleCandles(12);
+  const boardBlk = page.blocks.find((b) => b.type === 'candle_board');
+  assert.ok(boardBlk?.candleBoard);
+  boardBlk.candleBoard.clip = sanitizeCapturedClip({
+    id: 'c1',
+    symbol: 'BTCUSD',
+    timeframe: '15m',
+    capturedAt: Date.now(),
+    candles,
+    trimStart: 0,
+    trimEnd: 11,
+    replayIndex: null,
+    upColor: '#089981',
+    downColor: '#F23645',
+    showGrid: true,
+    showPriceAxis: true,
+    showTimeAxis: true,
+    spotlightCandles: [{ id: 's1', index: 4, label: 'Sweep', color: '#F7A600' }],
+  });
+
+  const md = exportPageToMarkdown(page);
+  assert.ok(md.includes('# 🎯 A+ Liquidity Sweep Setup Playbook'));
+  assert.ok(md.includes('- [x] HTF'));
+  assert.ok(md.includes('BTCUSD (15m)'));
+  assert.ok(md.includes('#5 Sweep'));
+});
+
+test('notebookPages round-trip cleanly through profile validation and Supabase split/merge sync', () => {
+  const page = createPageFromTemplate('setup_playbook');
+  page.blocks.push(createBlock('whiteboard'));
+
+  const baseProfile = {
+    version: 2 as const,
+    username: 'hamza_trader',
+    displayName: 'Hamza',
+    avatarColor: '#2962FF',
+    updatedAt: Date.now(),
+    demoModeEnabled: false,
+    layoutMode: '1' as const,
+    panes: [
+      {
+        id: 'pane-1',
+        symbol: 'OANDA:XAUUSD' as const,
+        timeframe: '15m' as const,
+        chartType: 'candles' as const,
+        priceScaleMode: 'normal' as const,
+        autoScale: true,
+      },
+    ],
+    activePaneId: 'pane-1',
+    syncSymbol: true,
+    syncCrosshair: true,
+    syncTime: true,
+    syncDrawings: true,
+    magnetMode: 'off' as const,
+    stayInDrawingMode: false,
+    lockAllDrawings: false,
+    hideDrawings: false,
+    hideIndicators: false,
+    hidePositions: false,
+    showFavoritesBar: false,
+    rightSidebarOpen: true,
+    rightSidebarTab: 'watchlist' as const,
+    bottomDrawerOpen: false,
+    bottomDrawerTab: 'positions' as const,
+    bottomDrawerHeight: 280,
+    orderPanelOpen: false,
+    chartSettings: {} as UserProfileData['chartSettings'],
+    chartTemplates: [],
+    defaultChartTemplateId: null,
+    favoriteTimeframes: ['15m' as const],
+    favoriteChartTypes: ['candles' as const],
+    favoriteTools: [],
+    indicators: [],
+    quickOrderLotsBySymbol: {} as UserProfileData['quickOrderLotsBySymbol'],
+    quickOrderMode: 'lots' as const,
+    orderPanelPrefs: {} as UserProfileData['orderPanelPrefs'],
+    frictions: {} as UserProfileData['frictions'],
+    checklistItems: [],
+    selectedChecklistIds: [],
+    activeSessionId: 'sess-1',
+    drawings: [],
+    drawingTemplates: [],
+    alerts: [],
+    replayActive: false,
+    replayTimestamp: null,
+    replayStartTs: null,
+    replayBarCount: 0,
+    replaySpeed: 2,
+    replayStepSize: 'chart' as const,
+    blindMode: false,
+    blindRevealed: false,
+    replayedWindows: [],
+    startingBalance: 10000,
+    balance: 10000,
+    positions: [],
+    pendingOrders: [],
+    closedTrades: [],
+    savedRuns: [],
+    notebookPages: sanitizeNotebookPagesForSync([page]),
+    activeNotebookPageId: page.id,
+  };
+
+  const validated = validateProfilePayload(baseProfile);
+  assert.ok(validated);
+  assert.equal(validated.notebookPages?.length, 1);
+
+  const { profileRow, stateRow } = splitProfileForSupabase(validated);
+  const merged = mergeProfileFromSupabase({
+    ...profileRow,
+    profile_state: stateRow,
+  });
+  assert.ok(merged);
+  assert.equal(merged.notebookPages?.length, 1);
+  assert.equal(merged.notebookPages?.[0].id, page.id);
+  assert.equal(merged.activeNotebookPageId, page.id);
+});

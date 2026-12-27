@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Layers,
   List,
+  NotebookPen,
   Settings,
   TrendingUp,
 } from 'lucide-react';
@@ -32,6 +33,8 @@ export const RightToolRail: React.FC = () => {
   const setBottomDrawerOpen = useTradingStore((s) => s.setBottomDrawerOpen);
   const setBottomDrawerTab = useTradingStore((s) => s.setBottomDrawerTab);
   const setActiveModal = useTradingStore((s) => s.setActiveModal);
+  const workspaceView = useTradingStore((s) => s.workspaceView);
+  const setWorkspaceView = useTradingStore((s) => s.setWorkspaceView);
 
   const syncedRealCount = Object.values(serverDatasets).filter((d) => (d?.barCount ?? 0) > 0).length;
 
@@ -170,6 +173,16 @@ export const RightToolRail: React.FC = () => {
       >
         <BarChart3 {...iconProps} />
         {savedRunsCount > 0 && <span className="sr-only">{savedRunsCount} saved runs</span>}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setWorkspaceView(workspaceView === 'chart' ? 'split' : 'chart')}
+        title="Studio Notebook & Playbook (Alt+N)"
+        aria-label="Studio Notebook"
+        className={railBtn(workspaceView !== 'chart')}
+      >
+        <NotebookPen {...iconProps} />
       </button>
 
       <div className="w-6 h-px bg-[#2E2E2E] my-1 shrink-0" />

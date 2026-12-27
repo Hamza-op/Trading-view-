@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Cloud,
   CloudOff,
+  Columns2,
   Database,
   EyeOff,
   HelpCircle,
@@ -19,6 +20,7 @@ import {
   Maximize,
   Minimize,
   MoreVertical,
+  NotebookPen,
   PanelRight,
   Redo2,
   Rewind,
@@ -167,6 +169,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const setRightSidebarOpen = useTradingStore((s) => s.setRightSidebarOpen);
   const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
   const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
+  const workspaceView = useTradingStore((s) => s.workspaceView);
+  const setWorkspaceView = useTradingStore((s) => s.setWorkspaceView);
   const activeAlertsCount = useTradingStore((s) => {
     let n = 0;
     for (const a of s.alerts) if (a.active) n++;
@@ -627,7 +631,56 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
       </div>
 
       {/* Right cluster */}
-      <div className="flex items-center h-full shrink-0">
+      <div className="flex items-center h-full shrink-0 gap-1">
+        {/* Obsidian Studio Workspace View Switcher: Chart | Split | Notebook */}
+        <div
+          role="group"
+          aria-label="Workspace view mode"
+          className="inline-flex items-center p-0.5 rounded-lg bg-[#14161B] border border-white/[0.08] mr-0.5"
+        >
+          {(
+            [
+              {
+                id: 'chart',
+                label: 'Chart',
+                title: 'Chart View',
+                icon: <CandlestickChart className="w-3.5 h-3.5" strokeWidth={1.75} />,
+              },
+              {
+                id: 'split',
+                label: 'Split',
+                title: 'Split View — Chart + Studio Notebook (Alt+N)',
+                icon: <Columns2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
+              },
+              {
+                id: 'notebook',
+                label: 'Notebook',
+                title: 'Studio Playbook & Whiteboard (Alt+N)',
+                icon: <NotebookPen className="w-3.5 h-3.5" strokeWidth={1.75} />,
+              },
+            ] as const
+          ).map((item) => {
+            const active = workspaceView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`workspace-mode-${item.id}`}
+                onClick={() => setWorkspaceView(item.id)}
+                title={item.title}
+                className={`inline-flex items-center gap-1 px-1.5 lg:px-2 py-1 rounded-md text-[11.5px] font-medium transition-colors ${
+                  active
+                    ? 'bg-[#2962FF] text-white shadow-[0_1px_6px_rgba(41,98,255,0.45)]'
+                    : 'text-[#9598A1] hover:text-[#F1F5F9] hover:bg-white/[0.05]'
+                }`}
+              >
+                {item.icon}
+                <span className="hidden lg:inline">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="relative hidden sm:flex items-center h-full">
           <button
             type="button"

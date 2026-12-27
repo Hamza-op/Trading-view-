@@ -19,7 +19,7 @@ import {
 } from './types';
 
 const DB_NAME = 'QuantReplayDB';
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 
 export type StoreName =
   | 'datasets'
@@ -32,7 +32,8 @@ export type StoreName =
   | 'screenshots'
   | 'runs'
   | 'replayed_windows'
-  | 'profiles';
+  | 'profiles'
+  | 'notebook';
 
 export interface HistoryChunkRecord {
   key: string;
@@ -88,6 +89,7 @@ function openDB(): Promise<IDBDatabase> {
         'runs',
         'replayed_windows',
         'profiles',
+        'notebook',
       ];
       for (const name of stores) {
         if (!db.objectStoreNames.contains(name)) {
@@ -499,6 +501,10 @@ export const persistence = {
     dbGet<import('./types').UserProfileData>('profiles', username),
   deleteProfile: (username: string) => dbDelete('profiles', username),
   listProfiles: () => dbGetAll<import('./types').UserProfileData>('profiles'),
+
+  saveNotebook: (pages: import('./notebookTypes').NotebookPage[]) =>
+    dbSet('notebook', 'pages_v1', pages),
+  loadNotebook: () => dbGet<import('./notebookTypes').NotebookPage[]>('notebook', 'pages_v1'),
 
   saveHistoryChunk,
   loadHistoryChunk,
