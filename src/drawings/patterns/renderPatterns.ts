@@ -8,7 +8,7 @@ function drawLabeledNodes(
   color: string,
   plotH: number
 ) {
-  ctx.font = '600 11px "JetBrains Mono", monospace';
+  ctx.font = '600 11px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.setLineDash([]);
@@ -201,7 +201,7 @@ export function renderPatternDrawing(
       if (!Number.isFinite(ratio)) return;
       ctx.save();
       ctx.setLineDash([]);
-      ctx.font = '600 10px "JetBrains Mono", monospace';
+      ctx.font = '600 10px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.fillStyle = '#F2F2F2';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';

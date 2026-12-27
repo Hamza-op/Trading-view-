@@ -39,6 +39,98 @@ function drawRoundedRectPath(
   }
 }
 
+const STUDIO_FONT = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+
+interface PillSegment {
+  text: string;
+  color: string;
+  weight?: number;
+  size?: number;
+  gapBefore?: number;
+}
+
+interface PillSpec {
+  segments: PillSegment[];
+  padX?: number;
+  height?: number;
+  accentColor?: string;
+}
+
+function measureStudioPill(ctx: CanvasRenderingContext2D, spec: PillSpec): number {
+  const padX = spec.padX ?? 9;
+  const accentExtra = spec.accentColor ? 3 : 0;
+  let total = padX * 2 + accentExtra;
+  for (let i = 0; i < spec.segments.length; i++) {
+    const seg = spec.segments[i];
+    if (i > 0) total += seg.gapBefore ?? 6;
+    ctx.font = `${seg.weight ?? 600} ${seg.size ?? 10.5}px ${STUDIO_FONT}`;
+    total += ctx.measureText(seg.text).width;
+  }
+  return Math.ceil(total);
+}
+
+function drawStudioPill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  bgColor: string,
+  borderColor: string,
+  spec: PillSpec
+) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  const rw = Math.round(w);
+  const rh = Math.round(h);
+  const radius = 5.5;
+
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = bgColor;
+  drawRoundedRectPath(ctx, rx, ry, rw, rh, radius);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Crisp left accent bar clipped neatly inside pill radius
+  if (spec.accentColor) {
+    ctx.save();
+    drawRoundedRectPath(ctx, rx, ry, rw, rh, radius);
+    ctx.clip();
+    ctx.fillStyle = spec.accentColor;
+    ctx.fillRect(rx, ry, 2.5, rh);
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1;
+  drawRoundedRectPath(ctx, rx + 0.5, ry + 0.5, rw - 1, rh - 1, radius);
+  ctx.stroke();
+
+  const padX = spec.padX ?? 9;
+  const accentExtra = spec.accentColor ? 3 : 0;
+  let cursorX = rx + padX + accentExtra;
+  const centerY = ry + rh / 2 + 0.5;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < spec.segments.length; i++) {
+    const seg = spec.segments[i];
+    if (i > 0) cursorX += seg.gapBefore ?? 6;
+    ctx.font = `${seg.weight ?? 600} ${seg.size ?? 10.5}px ${STUDIO_FONT}`;
+    ctx.fillStyle = seg.color;
+    ctx.fillText(seg.text, cursorX, centerY);
+    cursorX += ctx.measureText(seg.text).width;
+  }
+  ctx.restore();
+}
+
 export function renderForecastingDrawing(
   ctx: CanvasRenderingContext2D,
   drawing: DrawingObject,
@@ -81,49 +173,99 @@ export function renderForecastingDrawing(
     // Exact timestamp-locked width (no 48px distortion on HTF / zoom-out!)
     const x1 = p0.x;
     const x2 = p1 ? Math.max(p0.x + 6, p1.x) : p0.x + 120;
-    const boxW = x2 - x1;
+    const rx1 = Math.round(x1);
+    const rx2 = Math.round(x2);
+    const boxW = Math.max(6, rx2 - rx1);
+    const midX = (rx1 + rx2) / 2;
     const yEntry = p0.y;
     const rawYStop = mapper.priceToY(stopPrice);
     const rawYTarget = mapper.priceToY(targetPrice);
     const yStop = rawYStop != null && Number.isFinite(rawYStop) ? rawYStop : yEntry + (isLong ? 45 : -45);
     const yTarget = rawYTarget != null && Number.isFinite(rawYTarget) ? rawYTarget : yEntry + (isLong ? -90 : 90);
+    const ryEntry = Math.round(yEntry);
+    const ryStop = Math.round(yStop);
+    const ryTarget = Math.round(yTarget);
 
-    // Respect user fill/border opacity with crisp institutional defaults
-    const zoneFillA = style.showFill === false ? 0 : Math.max(0.08, Math.min(0.45, fillAlpha || 0.18));
+    // Respect user fill/border opacity with subtle directional Obsidian Studio gradients
+    const zoneFillA = style.showFill === false ? 0 : Math.max(0.08, Math.min(0.45, fillAlpha || 0.2));
     const zoneStrokeA = style.showBorder === false ? 0 : Math.min(0.95, (isActive ? 0.85 : 0.62) * strokeAlpha);
+    const gradStartA = Math.max(0.04, zoneFillA * 0.45);
+    const gradEndA = Math.min(0.55, zoneFillA * (isActive ? 1.35 : 1.0));
 
-    // Target (Profit) Zone
-    const targetTop = Math.min(yEntry, yTarget);
-    const targetH = Math.abs(yTarget - yEntry);
-    if (zoneFillA > 0) {
-      ctx.fillStyle = `rgba(8, 153, 129, ${zoneFillA.toFixed(3)})`;
-      ctx.fillRect(x1, targetTop, boxW, targetH);
+    // Target (Profit) Zone — subtle directional emerald gradient
+    const targetTop = Math.min(ryEntry, ryTarget);
+    const targetH = Math.abs(ryTarget - ryEntry);
+    if (targetH > 0) {
+      if (zoneFillA > 0) {
+        const tpGrad = ctx.createLinearGradient(0, ryEntry, 0, ryTarget);
+        tpGrad.addColorStop(0, `rgba(8, 153, 129, ${gradStartA.toFixed(3)})`);
+        tpGrad.addColorStop(1, `rgba(8, 153, 129, ${gradEndA.toFixed(3)})`);
+        ctx.fillStyle = tpGrad;
+        ctx.fillRect(rx1, targetTop, boxW, targetH);
+      }
+
+      if (zoneStrokeA > 0) {
+        ctx.strokeStyle = `rgba(8, 153, 129, ${(zoneStrokeA * 0.62).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(rx1 + 0.5, targetTop);
+        ctx.lineTo(rx1 + 0.5, targetTop + targetH);
+        ctx.moveTo(rx2 - 0.5, targetTop);
+        ctx.lineTo(rx2 - 0.5, targetTop + targetH);
+        ctx.stroke();
+      }
     }
+
+    // Crisp Target cap line
     if (zoneStrokeA > 0) {
-      ctx.strokeStyle = `rgba(8, 153, 129, ${zoneStrokeA.toFixed(3)})`;
-      ctx.lineWidth = isActive ? 1.15 : 0.95;
-      ctx.strokeRect(x1, targetTop, boxW, targetH);
+      ctx.strokeStyle = isActive ? '#10B981' : `rgba(8, 153, 129, ${Math.min(0.95, zoneStrokeA + 0.2).toFixed(3)})`;
+      ctx.lineWidth = isActive ? 1.75 : 1.25;
+      ctx.beginPath();
+      ctx.moveTo(rx1, ryTarget + 0.5);
+      ctx.lineTo(rx2, ryTarget + 0.5);
+      ctx.stroke();
     }
 
-    // Stop (Risk) Zone
-    const stopTop = Math.min(yEntry, yStop);
-    const stopH = Math.abs(yStop - yEntry);
-    if (zoneFillA > 0) {
-      ctx.fillStyle = `rgba(242, 54, 69, ${zoneFillA.toFixed(3)})`;
-      ctx.fillRect(x1, stopTop, boxW, stopH);
+    // Stop (Risk) Zone — subtle directional crimson gradient
+    const stopTop = Math.min(ryEntry, ryStop);
+    const stopH = Math.abs(ryStop - ryEntry);
+    if (stopH > 0) {
+      if (zoneFillA > 0) {
+        const slGrad = ctx.createLinearGradient(0, ryEntry, 0, ryStop);
+        slGrad.addColorStop(0, `rgba(242, 54, 69, ${gradStartA.toFixed(3)})`);
+        slGrad.addColorStop(1, `rgba(242, 54, 69, ${gradEndA.toFixed(3)})`);
+        ctx.fillStyle = slGrad;
+        ctx.fillRect(rx1, stopTop, boxW, stopH);
+      }
+
+      if (zoneStrokeA > 0) {
+        ctx.strokeStyle = `rgba(242, 54, 69, ${(zoneStrokeA * 0.62).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(rx1 + 0.5, stopTop);
+        ctx.lineTo(rx1 + 0.5, stopTop + stopH);
+        ctx.moveTo(rx2 - 0.5, stopTop);
+        ctx.lineTo(rx2 - 0.5, stopTop + stopH);
+        ctx.stroke();
+      }
     }
+
+    // Crisp Stop cap line
     if (zoneStrokeA > 0) {
-      ctx.strokeStyle = `rgba(242, 54, 69, ${zoneStrokeA.toFixed(3)})`;
-      ctx.lineWidth = isActive ? 1.15 : 0.95;
-      ctx.strokeRect(x1, stopTop, boxW, stopH);
+      ctx.strokeStyle = isActive ? '#F87171' : `rgba(242, 54, 69, ${Math.min(0.95, zoneStrokeA + 0.2).toFixed(3)})`;
+      ctx.lineWidth = isActive ? 1.75 : 1.25;
+      ctx.beginPath();
+      ctx.moveTo(rx1, ryStop + 0.5);
+      ctx.lineTo(rx2, ryStop + 0.5);
+      ctx.stroke();
     }
 
-    // Entry midline
-    ctx.strokeStyle = isActive ? '#E2E4EA' : 'rgba(226, 228, 234, 0.72)';
-    ctx.lineWidth = isActive ? 1.4 : 1.1;
+    // Crisp Entry midline
+    ctx.strokeStyle = isActive ? 'rgba(241, 245, 249, 0.92)' : 'rgba(203, 213, 225, 0.72)';
+    ctx.lineWidth = isActive ? 1.35 : 1.15;
     ctx.beginPath();
-    ctx.moveTo(x1, yEntry);
-    ctx.lineTo(x2, yEntry);
+    ctx.moveTo(rx1, ryEntry + 0.5);
+    ctx.lineTo(rx2, ryEntry + 0.5);
     ctx.stroke();
 
     // Evaluate live / historical outcome within [t0, t1] (zero lookahead: strictly uses visible mapper.candles)
@@ -161,7 +303,7 @@ export function renderForecastingDrawing(
     const stopPct = (riskDist / absEntry) * 100;
     const targetPct = (rewardDist / absEntry) * 100;
 
-    // TradingView-style Qty & Risk/Reward USD calculation
+    // Qty & Risk/Reward USD calculation
     const spec = INSTRUMENTS[mapper.symbol] ?? { minLot: 0.01, lotStep: 0.01 };
     const riskUsd = accountSize * (riskPercent / 100);
     const usdPerUnit = getUsdPerPriceUnitPerLot(mapper.symbol, entryPrice);
@@ -173,106 +315,287 @@ export function renderForecastingDrawing(
         : 0;
     const rewardUsd = Number.isFinite(riskUsd * rr) ? riskUsd * rr : 0;
 
-    const totalH = Math.abs(yTarget - yStop);
-    const visibleLeft = Math.max(0, x1);
-    const visibleRight = Math.min(plotW, x2);
-    const visibleCenterX = visibleRight > visibleLeft ? (visibleLeft + visibleRight) / 2 : x1 + boxW / 2;
+    const totalH = Math.abs(ryTarget - ryStop);
+    const visibleLeft = Math.max(0, rx1);
+    const visibleRight = Math.min(plotW, rx2);
+    const visibleCenterX = visibleRight > visibleLeft ? (visibleLeft + visibleRight) / 2 : midX;
+    const sepColor = 'rgba(148, 163, 184, 0.42)';
+    const dirLabel = isLong ? 'LONG' : 'SHORT';
+    const dirColor = isLong ? '#34D399' : '#F87171';
+    const outcomeBorderColor =
+      outcome === 'TARGET'
+        ? 'rgba(16, 185, 129, 0.65)'
+        : outcome === 'STOP'
+        ? 'rgba(248, 113, 113, 0.65)'
+        : isActive
+        ? 'rgba(255, 255, 255, 0.22)'
+        : 'rgba(255, 255, 255, 0.14)';
 
     if (!isActive) {
-      // Resting state (clean TradingView look): single compact pill on entry line, hidden if box is tiny
-      if (boxW >= 44 && totalH >= 18 && visibleRight > 8 && visibleLeft < plotW - 8) {
-        const outcomeTag = outcome === 'TARGET' ? ' · WIN' : outcome === 'STOP' ? ' · LOSS' : '';
-        const compactText =
-          boxW >= 115
-            ? `${isLong ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(2)}${outcomeTag}`
-            : `${rr.toFixed(2)}R`;
-        ctx.font = `600 10px ${UI_FONT}`;
-        const pillW = ctx.measureText(compactText).width + 12;
-        const pillH = 16;
-        if (pillW <= boxW + 24) {
-          const pillX = Math.max(4, Math.min(plotW - pillW - 4, visibleCenterX - pillW / 2));
-          const pillY = Math.max(4, Math.min(plotH - pillH - 4, yEntry - pillH / 2));
-          ctx.fillStyle = 'rgba(20, 22, 27, 0.84)';
-          drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 3);
-          ctx.fill();
-          ctx.strokeStyle =
-            outcome === 'TARGET'
-              ? 'rgba(8, 153, 129, 0.7)'
-              : outcome === 'STOP'
-              ? 'rgba(242, 54, 69, 0.7)'
-              : 'rgba(255, 255, 255, 0.16)';
-          ctx.lineWidth = 0.85;
-          ctx.stroke();
-          ctx.fillStyle = '#E2E4EA';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(compactText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+      // Resting state: clean single Obsidian Studio pill on/beside entry line; hidden on tiny zoomed-out boxes
+      if (boxW >= 40 && totalH >= 18 && visibleRight > 8 && visibleLeft < plotW - 8) {
+        const restSegments: PillSegment[] = [
+          { text: dirLabel, color: dirColor, weight: 700, size: 9.5 },
+          { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 4 },
+          { text: `${rr.toFixed(2)}R`, color: '#F8FAFC', weight: 700, size: 10.5, gapBefore: 4 },
+        ];
+        if (outcome === 'TARGET') {
+          restSegments.push(
+            { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 4 },
+            { text: 'WIN', color: '#34D399', weight: 700, size: 9.5, gapBefore: 4 }
+          );
+        } else if (outcome === 'STOP') {
+          restSegments.push(
+            { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 4 },
+            { text: 'LOSS', color: '#F87171', weight: 700, size: 9.5, gapBefore: 4 }
+          );
+        }
+        const restSpec: PillSpec = { padX: 8, segments: restSegments };
+        const restW = measureStudioPill(ctx, restSpec);
+        const restH = 20;
+        const restY = Math.max(6, Math.min(plotH - restH - 6, Math.round(ryEntry - restH / 2)));
+
+        if (boxW >= restW + 10) {
+          const restX = Math.max(6, Math.min(plotW - restW - 6, Math.round(visibleCenterX - restW / 2)));
+          drawStudioPill(ctx, restX, restY, restW, restH, 'rgba(20, 22, 27, 0.90)', outcomeBorderColor, restSpec);
+        } else {
+          // Compact resting box: dock cleanly outside right (or left) with hairline
+          const rightX = rx2 + 8;
+          const leftX = rx1 - 8 - restW;
+          const dockR = rightX + restW <= plotW - 8;
+          const dockL = !dockR && leftX >= 8;
+          if (dockR || dockL) {
+            const restX = dockR ? rightX : leftX;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(dockR ? rx2 : rx1, ryEntry + 0.5);
+            ctx.lineTo(dockR ? restX : restX + restW, ryEntry + 0.5);
+            ctx.stroke();
+            ctx.restore();
+            drawStudioPill(ctx, restX, restY, restW, restH, 'rgba(20, 22, 27, 0.90)', outcomeBorderColor, restSpec);
+          }
         }
       }
     } else {
-      // Active (selected/hovered) state: full TradingView Target / Center / Stop pills with ZERO vertical overlap!
-      ctx.font = `600 10px ${UI_FONT}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
+      // Active (selected / hovered) state: 3 Obsidian Studio pills with GUARANTEED zero handle-over-text collision!
+      const pillH = 22;
+      const compactPlot = plotW < 440;
+      // Vertical gap strictly exceeds handle radius (~6.5px when active) so handles never touch pills
+      const vGap = 11;
+      const hClear = 12;
 
-      const pillH = 17;
-      const centerH = 19;
-      const outcomeSuffix =
-        outcome === 'TARGET' ? ' · Target Hit' : outcome === 'STOP' ? ' · Stop Hit' : '';
-      const rrText = `${isLong ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(2)} · Qty ${lots.toFixed(2)} (${riskPercent}%)${outcomeSuffix}`;
-      const tpText = `Target: ${formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd)} (+${targetPips.toFixed(1)}p · +${targetPct.toFixed(2)}%) · +$${rewardUsd.toFixed(0)}`;
-      const slText = `Stop: ${formatPrice(stopPrice, mapper.symbol, mapper.invertJpyUsd)} (-${stopPips.toFixed(1)}p · -${stopPct.toFixed(2)}%) · -$${riskUsd.toFixed(0)}`;
+      // --- 1. Target Pill ---
+      const tpSpec: PillSpec = {
+        accentColor: '#10B981',
+        padX: 8,
+        segments: compactPlot
+          ? [
+              { text: 'TP', color: '#34D399', weight: 700, size: 9.5 },
+              { text: formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd), color: '#F8FAFC', weight: 600, size: 10.5, gapBefore: 5 },
+              { text: `+${targetPct.toFixed(2)}%`, color: '#94A3B8', weight: 500, size: 10, gapBefore: 6 },
+              { text: `+$${rewardUsd.toFixed(0)}`, color: '#34D399', weight: 700, size: 10.5, gapBefore: 6 },
+            ]
+          : [
+              { text: 'TP', color: '#34D399', weight: 700, size: 9.5 },
+              { text: formatPrice(targetPrice, mapper.symbol, mapper.invertJpyUsd), color: '#F8FAFC', weight: 600, size: 10.5, gapBefore: 5 },
+              { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+              { text: `+${targetPips.toFixed(1)}p (+${targetPct.toFixed(2)}%)`, color: '#94A3B8', weight: 500, size: 10, gapBefore: 5 },
+              { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+              { text: `+$${rewardUsd.toFixed(0)}`, color: '#34D399', weight: 700, size: 10.5, gapBefore: 5 },
+            ],
+      };
+      const tpW = measureStudioPill(ctx, tpSpec);
+      const tpX = Math.max(8, Math.min(plotW - tpW - 8, Math.round(visibleCenterX - tpW / 2)));
+      const tpAbove = ryTarget <= ryEntry;
+      let tpY = tpAbove ? ryTarget - vGap - pillH : ryTarget + vGap;
+      if (tpAbove && tpY < 6) {
+        tpY = Math.min(plotH - pillH - 6, ryTarget + vGap);
+      } else if (!tpAbove && tpY + pillH > plotH - 6) {
+        tpY = Math.max(6, ryTarget - vGap - pillH);
+      }
 
-      const rrW = ctx.measureText(rrText).width + 14;
-      const tpW = ctx.measureText(tpText).width + 12;
-      const slW = ctx.measureText(slText).width + 12;
+      // --- 2. Stop Pill ---
+      const slSpec: PillSpec = {
+        accentColor: '#F23645',
+        padX: 8,
+        segments: compactPlot
+          ? [
+              { text: 'SL', color: '#F87171', weight: 700, size: 9.5 },
+              { text: formatPrice(stopPrice, mapper.symbol, mapper.invertJpyUsd), color: '#F8FAFC', weight: 600, size: 10.5, gapBefore: 5 },
+              { text: `-${stopPct.toFixed(2)}%`, color: '#94A3B8', weight: 500, size: 10, gapBefore: 6 },
+              { text: `-$${riskUsd.toFixed(0)}`, color: '#F87171', weight: 700, size: 10.5, gapBefore: 6 },
+            ]
+          : [
+              { text: 'SL', color: '#F87171', weight: 700, size: 9.5 },
+              { text: formatPrice(stopPrice, mapper.symbol, mapper.invertJpyUsd), color: '#F8FAFC', weight: 600, size: 10.5, gapBefore: 5 },
+              { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+              { text: `-${stopPips.toFixed(1)}p (-${stopPct.toFixed(2)}%)`, color: '#94A3B8', weight: 500, size: 10, gapBefore: 5 },
+              { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+              { text: `-$${riskUsd.toFixed(0)}`, color: '#F87171', weight: 700, size: 10.5, gapBefore: 5 },
+            ],
+      };
+      const slW = measureStudioPill(ctx, slSpec);
+      const slX = Math.max(8, Math.min(plotW - slW - 8, Math.round(visibleCenterX - slW / 2)));
+      const slAbove = ryStop < ryEntry;
+      let slY = slAbove ? ryStop - vGap - pillH : ryStop + vGap;
+      if (slAbove && slY < 6) {
+        slY = Math.min(plotH - pillH - 6, ryStop + vGap);
+      } else if (!slAbove && slY + pillH > plotH - 6) {
+        slY = Math.max(6, ryStop - vGap - pillH);
+      }
 
-      // Center pill anchored to entry line, leaving room above & below so Target & Stop pills never collide
-      const rrY = Math.max(pillH + 8, Math.min(plotH - pillH - centerH - 8, yEntry - centerH / 2));
-      const rrX = Math.max(4, Math.min(plotW - rrW - 4, visibleCenterX - rrW / 2));
+      // --- 3. Center / Docked R:R + Qty + Outcome Pill (zero collision with entry handles 0 & 1!) ---
+      const rrFullSegments: PillSegment[] = [
+        { text: dirLabel, color: dirColor, weight: 700, size: 9.5 },
+        { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+        { text: 'R:R', color: '#94A3B8', weight: 500, size: 10, gapBefore: 5 },
+        { text: rr.toFixed(2), color: '#F8FAFC', weight: 700, size: 10.5, gapBefore: 3 },
+        { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+        { text: `Qty ${lots.toFixed(2)} (${riskPercent}%)`, color: '#CBD5E1', weight: 500, size: 10, gapBefore: 5 },
+      ];
+      if (outcome === 'TARGET') {
+        rrFullSegments.push(
+          { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+          { text: 'WIN', color: '#34D399', weight: 700, size: 9.5, gapBefore: 5 }
+        );
+      } else if (outcome === 'STOP') {
+        rrFullSegments.push(
+          { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 5 },
+          { text: 'LOSS', color: '#F87171', weight: 700, size: 9.5, gapBefore: 5 }
+        );
+      }
+      const rrFullSpec: PillSpec = { padX: 9, segments: rrFullSegments };
+      const rrCompactSpec: PillSpec = {
+        padX: 8,
+        segments: [
+          { text: dirLabel, color: dirColor, weight: 700, size: 9.5 },
+          { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 4 },
+          { text: `${rr.toFixed(2)}R`, color: '#F8FAFC', weight: 700, size: 10.5, gapBefore: 4 },
+          { text: '·', color: sepColor, weight: 600, size: 10, gapBefore: 4 },
+          { text: `${lots.toFixed(2)}`, color: '#94A3B8', weight: 500, size: 10, gapBefore: 4 },
+        ],
+      };
+      const rrFullW = measureStudioPill(ctx, rrFullSpec);
+      const rrCompactW = measureStudioPill(ctx, rrCompactSpec);
 
-      const targetIsUpper = yTarget < yEntry;
-      const rawTpY = targetIsUpper ? yTarget - pillH - 3 : yTarget + 3;
-      const tpY = targetIsUpper
-        ? Math.max(4, Math.min(rrY - pillH - 3, rawTpY))
-        : Math.min(plotH - pillH - 4, Math.max(rrY + centerH + 3, rawTpY));
-      const tpX = Math.max(4, Math.min(plotW - tpW - 4, visibleLeft));
+      let chosenSpec = rrFullSpec;
+      let rrW = rrFullW;
+      let rrX = Math.round(visibleCenterX - rrFullW / 2);
+      let dockSide: 'inside' | 'right' | 'left' = 'inside';
+      const dockGap = 13;
 
-      const stopIsUpper = yStop < yEntry;
-      const rawSlY = stopIsUpper ? yStop - pillH - 3 : yStop + 3;
-      const slY = stopIsUpper
-        ? Math.max(4, Math.min(rrY - pillH - 3, rawSlY))
-        : Math.min(plotH - pillH - 4, Math.max(rrY + centerH + 3, rawSlY));
-      const slX = Math.max(4, Math.min(plotW - slW - 4, visibleLeft));
+      if (boxW >= rrFullW + hClear * 2) {
+        chosenSpec = rrFullSpec;
+        rrW = rrFullW;
+        rrX = Math.max(8, Math.min(plotW - rrW - 8, Math.round(visibleCenterX - rrW / 2)));
+        dockSide = 'inside';
+      } else if (boxW >= rrCompactW + hClear * 2) {
+        chosenSpec = rrCompactSpec;
+        rrW = rrCompactW;
+        rrX = Math.max(8, Math.min(plotW - rrW - 8, Math.round(visibleCenterX - rrW / 2)));
+        dockSide = 'inside';
+      } else {
+        const rightFullX = rx2 + dockGap;
+        const leftFullX = rx1 - dockGap - rrFullW;
+        const rightCompactX = rx2 + dockGap;
+        const leftCompactX = rx1 - dockGap - rrCompactW;
 
-      // Draw Target pill
-      ctx.fillStyle = '#089981';
-      drawRoundedRectPath(ctx, tpX, tpY, tpW, pillH, 3);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(tpText, tpX + 6, tpY + pillH / 2 + 0.5);
+        if (rightFullX + rrFullW <= plotW - 8) {
+          chosenSpec = rrFullSpec;
+          rrW = rrFullW;
+          rrX = rightFullX;
+          dockSide = 'right';
+        } else if (leftFullX >= 8) {
+          chosenSpec = rrFullSpec;
+          rrW = rrFullW;
+          rrX = leftFullX;
+          dockSide = 'left';
+        } else if (rightCompactX + rrCompactW <= plotW - 8) {
+          chosenSpec = rrCompactSpec;
+          rrW = rrCompactW;
+          rrX = rightCompactX;
+          dockSide = 'right';
+        } else if (leftCompactX >= 8) {
+          chosenSpec = rrCompactSpec;
+          rrW = rrCompactW;
+          rrX = leftCompactX;
+          dockSide = 'left';
+        } else {
+          chosenSpec = rrCompactSpec;
+          rrW = rrCompactW;
+          rrX = Math.max(8, Math.min(plotW - rrW - 8, Math.round(visibleCenterX - rrW / 2)));
+          dockSide = 'inside';
+        }
+      }
 
-      // Draw Center R:R + Qty pill
-      ctx.fillStyle = 'rgba(20, 22, 27, 0.96)';
-      drawRoundedRectPath(ctx, rrX, rrY, rrW, centerH, 3);
-      ctx.fill();
-      ctx.strokeStyle =
-        outcome === 'TARGET'
-          ? '#089981'
-          : outcome === 'STOP'
-          ? '#F23645'
-          : 'rgba(255, 255, 255, 0.24)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#F4F5F7';
-      ctx.fillText(rrText, rrX + 7, rrY + centerH / 2 + 0.5);
+      const rrY = Math.max(6, Math.min(plotH - pillH - 6, Math.round(ryEntry - pillH / 2)));
 
-      // Draw Stop pill
-      ctx.fillStyle = '#F23645';
-      drawRoundedRectPath(ctx, slX, slY, slW, pillH, 3);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(slText, slX + 6, slY + pillH / 2 + 0.5);
+      // Prevent vertical overlap if box height is extremely compressed
+      const horizOverlap = (ax: number, aw: number, bx: number, bw: number) =>
+        ax < bx + bw + 4 && ax + aw + 4 > bx;
+      if (horizOverlap(tpX, tpW, rrX, rrW) && Math.abs(tpY - rrY) < pillH + 4) {
+        tpY = tpAbove
+          ? Math.max(6, rrY - pillH - 4)
+          : Math.min(plotH - pillH - 6, rrY + pillH + 4);
+      }
+      if (horizOverlap(slX, slW, rrX, rrW) && Math.abs(slY - rrY) < pillH + 4) {
+        slY = slAbove
+          ? Math.max(6, rrY - pillH - 4)
+          : Math.min(plotH - pillH - 6, rrY + pillH + 4);
+      }
+
+      // Subtle connector hairline when R:R pill is docked outside narrow boxes
+      if (dockSide === 'right' || dockSide === 'left') {
+        const linkY = ryEntry + 0.5;
+        const startX = dockSide === 'right' ? rx2 + 6.5 : rx1 - 6.5;
+        const endX = dockSide === 'right' ? rrX : rrX + rrW;
+        if ((dockSide === 'right' && endX > startX) || (dockSide === 'left' && startX > endX)) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(startX, linkY);
+          ctx.lineTo(endX, linkY);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Render all 3 Obsidian Studio pills
+      drawStudioPill(
+        ctx,
+        tpX,
+        tpY,
+        tpW,
+        pillH,
+        'rgba(12, 24, 22, 0.94)',
+        'rgba(16, 185, 129, 0.65)',
+        tpSpec
+      );
+
+      drawStudioPill(
+        ctx,
+        slX,
+        slY,
+        slW,
+        pillH,
+        'rgba(28, 15, 19, 0.94)',
+        'rgba(248, 113, 113, 0.65)',
+        slSpec
+      );
+
+      drawStudioPill(
+        ctx,
+        rrX,
+        rrY,
+        rrW,
+        pillH,
+        'rgba(20, 22, 27, 0.96)',
+        outcomeBorderColor,
+        chosenSpec
+      );
     }
   } else if (tool === 'anchored_vwap' && drawing.points[0]) {
     const anchorTime = drawing.points[0].time;
@@ -304,7 +627,7 @@ export function renderForecastingDrawing(
       ctx.beginPath();
       ctx.arc(p0.x, p0.y, 4, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = `600 10px ${UI_FONT}`;
+      ctx.font = `600 10px ${STUDIO_FONT}`;
       ctx.textAlign = 'left';
       ctx.fillText('AVWAP', p0.x + 6, p0.y - 6);
     }
@@ -361,7 +684,7 @@ export function renderForecastingDrawing(
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.fillStyle = color;
-        ctx.font = `600 10px ${UI_FONT}`;
+        ctx.font = `600 10px ${STUDIO_FONT}`;
         const lbl = `${tag} ${formatPrice(price, mapper.symbol, mapper.invertJpyUsd)}`;
         const lblW = ctx.measureText(lbl).width;
         const lx = style.extendRight
@@ -446,7 +769,7 @@ export function renderForecastingDrawing(
     const line2 =
       tool === 'price_range' || tool === 'date_range' ? '' : `${barCount} bars · ${formatElapsed(dt)}`;
 
-    ctx.font = `600 10.5px ${UI_FONT}`;
+    ctx.font = `600 10.5px ${STUDIO_FONT}`;
     const tw = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 18;
     const bh = line2 ? 34 : 21;
     const bx = Math.min(plotW - tw - 8, Math.max(8, x1 + w / 2 - tw / 2));
@@ -639,7 +962,7 @@ export function renderForecastingDrawing(
 
     ctx.save();
     ctx.setLineDash([]);
-    ctx.font = `600 10px ${UI_FONT}`;
+    ctx.font = `600 10px ${STUDIO_FONT}`;
     const tw = ctx.measureText(label).width + 12;
     const bh = 18;
     const bx = Math.max(4, Math.min(plotW - tw - 4, p1.x + 8 > plotW - tw - 4 ? p1.x - tw - 8 : p1.x + 8));
@@ -812,7 +1135,7 @@ export function renderForecastingDrawing(
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.fillStyle = color;
-        ctx.font = `600 10px ${UI_FONT}`;
+        ctx.font = `600 10px ${STUDIO_FONT}`;
         const lbl = `${tag} ${formatPrice(price, mapper.symbol, mapper.invertJpyUsd)}`;
         const lblW = ctx.measureText(lbl).width;
         ctx.textAlign = 'left';
@@ -831,7 +1154,7 @@ export function renderForecastingDrawing(
     ctx.beginPath();
     ctx.arc(p0.x, p0.y, 4, 0, Math.PI * 2);
     ctx.fill();
-    ctx.font = `600 10px ${UI_FONT}`;
+    ctx.font = `600 10px ${STUDIO_FONT}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillText('AVP', p0.x + 6, p0.y - 6);

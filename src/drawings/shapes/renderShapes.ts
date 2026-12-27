@@ -105,7 +105,7 @@ function drawCenteredShapeText(
   if (normalizedAngle < -Math.PI / 2) normalizedAngle += Math.PI;
   if (Math.abs(normalizedAngle) > 0.001) ctx.rotate(normalizedAngle);
   ctx.setLineDash([]);
-  ctx.font = `${italic}${weight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+  ctx.font = `${italic}${weight} ${fontSize}px 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = style.textColor || style.strokeColor;
@@ -192,7 +192,7 @@ export function renderShapeDrawing(
       const weight = style.bold ? '700' : '600';
       const italic = style.italic ? 'italic ' : '';
       ctx.fillStyle = style.textColor || style.strokeColor;
-      ctx.font = `${italic}${weight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+      ctx.font = `${italic}${weight} ${fontSize}px 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`;
 
       const alignH = style.textAlignH ?? 'left';
       const alignV = style.textAlignV ?? 'top';

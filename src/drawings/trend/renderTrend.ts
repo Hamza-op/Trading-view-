@@ -103,7 +103,7 @@ function drawInlineTextOnLine(
   if (normalizedAngle < -Math.PI / 2) normalizedAngle += Math.PI;
   ctx.rotate(normalizedAngle);
   ctx.setLineDash([]);
-  ctx.font = `${italic}${weight} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `${italic}${weight} ${fontSize}px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = style.textColor || style.strokeColor;
@@ -172,7 +172,7 @@ export function renderTrendDrawing(
       ctx.save();
       ctx.setLineDash([]);
       const fontSize = style.fontSize || 11;
-      ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `600 ${fontSize}px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
       ctx.fillStyle = style.textColor || style.strokeColor;
       ctx.textBaseline = 'top';
       const lines = drawing.text.split('\n');
@@ -225,7 +225,7 @@ export function renderTrendDrawing(
     const mx = (p0.x + p1.x) / 2;
     const my = (p0.y + p1.y) / 2 - 16;
     ctx.setLineDash([]);
-    ctx.font = '500 10.5px "JetBrains Mono", monospace';
+    ctx.font = '500 10.5px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const tw = ctx.measureText(label).width + 14;
     const bx = Math.max(6, Math.min(plotW - tw - 6, mx - tw / 2));
     const by = Math.max(6, Math.min(plotH - 26, my - 10));
@@ -254,7 +254,7 @@ export function renderTrendDrawing(
     ctx.arc(p0.x, p0.y, 28, rad < 0 ? rad : 0, rad < 0 ? 0 : rad);
     ctx.stroke();
     ctx.fillStyle = '#F2F2F2';
-    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.font = '600 11px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const lblText = `${deg.toFixed(1)}°`;
@@ -486,7 +486,7 @@ export function renderTrendDrawing(
     const rText = `R = ${Number.isFinite(pearsonR) ? pearsonR.toFixed(2) : '0.00'}`;
     ctx.save();
     ctx.setLineDash([]);
-    ctx.font = '600 10px "JetBrains Mono", monospace';
+    ctx.font = '600 10px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const tw = ctx.measureText(rText).width + 12;
     const bx = Math.max(4, Math.min(plotW - tw - 4, m0.x + 6));
     const by = Math.max(4, Math.min(plotH - 20, Math.min(u0.y, l0.y) - 22));

@@ -166,7 +166,7 @@ function renderSingleDrawing(
       const lineHeight = fontSize * 1.25;
       const weight = drawing.style.bold ? '700' : '500';
       const italic = drawing.style.italic ? 'italic ' : '';
-      ctx.font = `${italic}${weight} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `${italic}${weight} ${fontSize}px 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`;
       const lines = (drawing.text || 'Note').split('\n');
       const tw = lines.reduce((m, ln) => Math.max(m, ctx.measureText(ln).width), 0);
       const th = lines.length * lineHeight;
@@ -194,27 +194,49 @@ function renderSingleDrawing(
       ? anchorEntries.filter((e) => rectVisibleAnchors!.has(e.index))
       : anchorEntries;
 
+    const isPositionTool = drawing.tool === 'long_position' || drawing.tool === 'short_position';
+
     for (const entry of visibleEntries) {
       const a = entry.point;
       const i = entry.index;
       const isHotAnchor = isHovered && hoveredAnchorIndex === i;
       const isRectEdgeMid = drawing.tool === 'rectangle' && i >= 4 && i <= 7;
-      const radius = isHotAnchor ? 6 : isSelected ? 4.8 : 4;
+      const radius = isHotAnchor ? 5.5 : isSelected ? 4.2 : 3.5;
+
+      // Semantic ring colors for Long/Short Position handles (Stop=crimson, Target=emerald, Entry=studio blue)
+      const semanticColor = isPositionTool
+        ? i === 3
+          ? '#10B981'
+          : i === 2
+          ? '#F23645'
+          : '#2962FF'
+        : '#2962FF';
+      const ringColor = drawing.locked
+        ? '#9598A1'
+        : isSelected || isHotAnchor
+        ? semanticColor
+        : '#9598A1';
 
       if (isHotAnchor) {
-        ctx.fillStyle = 'rgba(41, 98, 255, 0.28)';
+        ctx.fillStyle =
+          semanticColor === '#10B981'
+            ? 'rgba(16, 185, 129, 0.28)'
+            : semanticColor === '#F23645'
+            ? 'rgba(242, 54, 69, 0.28)'
+            : 'rgba(41, 98, 255, 0.28)';
         ctx.beginPath();
-        ctx.arc(a.x, a.y, 10, 0, Math.PI * 2);
+        ctx.arc(a.x, a.y, 9.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      ctx.fillStyle = '#0F0F0F';
-      ctx.strokeStyle = drawing.locked ? '#9598A1' : isSelected || isHotAnchor ? '#2962FF' : '#9598A1';
-      ctx.lineWidth = isSelected || isHotAnchor ? 2 : 1.5;
+      // Subtle dark outer halo for sharp contrast over bright candles/lines
+      ctx.fillStyle = '#111318';
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = isSelected || isHotAnchor ? 1.8 : 1.4;
 
       if (isRectEdgeMid) {
         // TradingView-style rounded-square edge-midpoint resize handles
-        const half = isHotAnchor ? 5 : 4.2;
+        const half = isHotAnchor ? 4.8 : 4;
         ctx.beginPath();
         if (typeof ctx.roundRect === 'function') {
           ctx.roundRect(a.x - half, a.y - half, half * 2, half * 2, 2);
@@ -362,7 +384,7 @@ class OverlayLabelPlacer {
     borderAlpha = 0.22,
     textAlpha = 0.88
   ): boolean {
-    ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    ctx.font = '600 8.5px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const textW = ctx.measureText(text).width;
     const padX = 4;
     const boxW = textW + padX * 2;
@@ -397,7 +419,7 @@ class OverlayLabelPlacer {
     borderAlpha = 0.22,
     textAlpha = 0.9
   ): boolean {
-    ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    ctx.font = '600 8.5px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const textW = ctx.measureText(text).width;
     const padX = 4;
     const boxW = textW + padX * 2;
@@ -457,7 +479,7 @@ class OverlayLabelPlacer {
       ctx.stroke();
     }
     ctx.fillStyle = hexToRgba(color, textAlpha);
-    ctx.font = '600 8.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    ctx.font = '600 8.5px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, r.x1 + 4, r.y1 + h / 2 + 0.5);
@@ -1220,7 +1242,7 @@ function renderAlchemistEntriesOverlay(
           ctx.stroke();
           ctx.setLineDash([]);
           const slLabel = `SL ${formatPrice(sig.slPrice, mapper.symbol)}`;
-          ctx.font = '600 8px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+          ctx.font = '600 8px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
           const slW = ctx.measureText(slLabel).width;
           const slX = Math.min(plotRight - slW - 4, tickEndX + 3);
           if (placer.reserveRect(slX, ySl, slW + 2, 10, plotH)) {
@@ -1242,7 +1264,7 @@ function renderAlchemistEntriesOverlay(
           ctx.stroke();
           ctx.setLineDash([]);
           const tpLabel = `TP ${formatPrice(sig.tpPrice, mapper.symbol)}`;
-          ctx.font = '600 8px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+          ctx.font = '600 8px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
           const tpW = ctx.measureText(tpLabel).width;
           const tpX = Math.min(plotRight - tpW - 4, tickEndX + 3);
           if (placer.reserveRect(tpX, yTp, tpW + 2, 10, plotH)) {
@@ -1259,7 +1281,7 @@ function renderAlchemistEntriesOverlay(
   // Subtle muted status pill if strict SMT mode cannot find twin data
   if (result.statusNote) {
     const noteText = `Alchemist: ${result.statusNote}`;
-    ctx.font = '500 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    ctx.font = '500 9.5px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const tw = ctx.measureText(noteText).width;
     const bx = 8;
     const bh = 18;
@@ -1538,7 +1560,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     ctx.fill();
 
     if (magnetSnap.kind) {
-      ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+      ctx.font = '700 9px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.fillStyle = '#2962FF';
       ctx.textAlign = 'left';
       ctx.fillText(magnetSnap.kind, magnetSnap.x + 9, magnetSnap.y - 5);
@@ -1596,7 +1618,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     ctx.fillStyle = '#2962FF';
     ctx.fillRect(badgeX, 10, badgeW, 20);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+    ctx.font = '600 10px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Click to Replay Here', badgeX + badgeW / 2, 20.5);
@@ -1626,11 +1648,17 @@ export function renderChartOverlay(params: OverlayRenderParams) {
       const y = mapper.priceToY(price);
       if (y == null || !Number.isFinite(y) || y < 8 || y > clipH - 8) return;
       const lbl = formatPrice(price, mapper.symbol, mapper.invertJpyUsd);
-      const tagH = 18;
+      const tagH = 19;
       ctx.fillStyle = color;
-      ctx.fillRect(clipW + 1, y - tagH / 2, axisW - 2, tagH);
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(clipW + 1, Math.round(y - tagH / 2), axisW - 3, tagH, 3);
+      } else {
+        ctx.rect(clipW + 1, Math.round(y - tagH / 2), axisW - 3, tagH);
+      }
+      ctx.fill();
       ctx.fillStyle = getContrastText(color);
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+      ctx.font = '600 10px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(lbl, clipW + 6, y + 0.5);
@@ -1652,7 +1680,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
         d.points[0]
       ) {
         drawAxisPriceTag(d.positionMeta.targetPrice, '#089981');
-        drawAxisPriceTag(d.points[0].price, '#4A4A4A');
+        drawAxisPriceTag(d.points[0].price, '#2A2E39');
         drawAxisPriceTag(d.positionMeta.stopPrice, '#F23645');
       }
     }

@@ -36,7 +36,7 @@ export function renderAnnotationDrawing(
   const weight = style.bold ? '700' : '500';
   const italic = style.italic ? 'italic ' : '';
   const lineHeight = fontSize * 1.25;
-  ctx.font = `${italic}${weight} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `${italic}${weight} ${fontSize}px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   ctx.setLineDash([]);
 
   const label = drawing.text || 'Note';
@@ -51,7 +51,7 @@ export function renderAnnotationDrawing(
     }
   } else if (tool === 'price_label' && drawing.points[0]) {
     const pxLabel = formatPrice(drawing.points[0].price, mapper.symbol, mapper.invertJpyUsd);
-    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.font = '600 11px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const tw = ctx.measureText(pxLabel).width + 16;
     const flipLeft = p0.x + 8 + tw > plotW - 4;
     ctx.fillStyle = style.strokeColor;
@@ -185,7 +185,7 @@ export function renderAnnotationDrawing(
     // Compact label pill if text is set
     if (drawing.text && drawing.text.trim()) {
       const txt = drawing.text.trim();
-      ctx.font = `600 ${Math.max(10, fontSize - 1)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `600 ${Math.max(10, fontSize - 1)}px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
       const tw = ctx.measureText(txt).width + 12;
       const bx = Math.max(4, Math.min(plotW - tw - 4, p0.x - tw / 2));
       const by = Math.max(4, p0.y - 50);

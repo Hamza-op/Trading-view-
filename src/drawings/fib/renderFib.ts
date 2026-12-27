@@ -20,7 +20,7 @@ export function renderFibDrawing(
   const fibFontSize = Math.max(10, style.fontSize || 13);
   const fibWeight = style.bold ? '700' : '600';
   const fibItalic = style.italic ? 'italic ' : '';
-  const fibFont = `${fibItalic}${fibWeight} ${fibFontSize}px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, "JetBrains Mono", sans-serif`;
+  const fibFont = `${fibItalic}${fibWeight} ${fibFontSize}px 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`;
   const strokeAlpha = style.showBorder === false ? 0 : (style.strokeOpacity ?? 1);
   const fillAlpha = style.showFill === false ? 0 : style.fillOpacity;
 
