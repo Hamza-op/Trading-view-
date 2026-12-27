@@ -1,5 +1,5 @@
 import { OrderSide, SymbolId } from '../data/types';
-import { INSTRUMENTS, pipsToPrice, priceToPips } from '../data/instruments';
+import { INSTRUMENTS, getBaseSymbolKey, pipsToPrice, priceToPips } from '../data/instruments';
 
 export type ExnessBracketUnit = 'price' | 'pips' | 'usd' | 'pct';
 
@@ -134,8 +134,9 @@ export function computeOrderMarginUsd(
   // For USD-base pairs (USDJPY, USDCAD, USDCHF), notional USD is lots * contractSize directly;
   // for GBP-quoted pairs/indices (EURGBP, UK100) approximate GBP->USD (~1.27);
   // for XXX/USD pairs, Metals, Commodities, ETFs, US Indices, and Crypto: lots * contractSize * entryPrice.
-  const isUsdBase = symbol === 'USDJPY' || symbol === 'USDCAD' || symbol === 'USDCHF';
-  const quoteToUsd = symbol === 'EURGBP' || symbol === 'UK100' ? 1.27 : 1;
+  const base = getBaseSymbolKey(symbol);
+  const isUsdBase = base === 'USDJPY' || base === 'USDCAD' || base === 'USDCHF';
+  const quoteToUsd = base === 'EURGBP' || base === 'UK100' ? 1.27 : 1;
   const notionalUsd = isUsdBase
     ? safeLots * spec.contractSize
     : safeLots * spec.contractSize * entryPrice * quoteToUsd;
@@ -144,18 +145,21 @@ export function computeOrderMarginUsd(
 
 export function formatOrderVolumeUnits(symbol: SymbolId, lots: number): string {
   const spec = INSTRUMENTS[symbol];
+  const base = getBaseSymbolKey(symbol);
   const units = lots * spec.contractSize;
-  if (symbol === 'OANDA:XAUUSD' || symbol === 'XAGUSD') {
+  if (base === 'XAUUSD' || base === 'XAGUSD') {
     return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} oz`;
   }
-  if (symbol === 'USOIL') return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} bbl`;
-  if (symbol === 'BTCUSD') return `${units.toLocaleString(undefined, { maximumFractionDigits: 4 })} BTC`;
-  if (symbol === 'EURUSD' || symbol === 'EURGBP') return `${Math.round(units).toLocaleString()} EUR`;
-  if (symbol === 'NZDUSD') return `${Math.round(units).toLocaleString()} NZD`;
-  if (symbol === 'USDJPY' || symbol === 'USDCAD' || symbol === 'USDCHF') {
+  if (base === 'USOIL') return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} bbl`;
+  if (base === 'BTCUSD') return `${units.toLocaleString(undefined, { maximumFractionDigits: 4 })} BTC`;
+  if (base === 'EURUSD' || base === 'EURGBP') return `${Math.round(units).toLocaleString()} EUR`;
+  if (base === 'GBPUSD') return `${Math.round(units).toLocaleString()} GBP`;
+  if (base === 'AUDUSD') return `${Math.round(units).toLocaleString()} AUD`;
+  if (base === 'NZDUSD') return `${Math.round(units).toLocaleString()} NZD`;
+  if (base === 'USDJPY' || base === 'USDCAD' || base === 'USDCHF') {
     return `${Math.round(units).toLocaleString()} USD`;
   }
-  if (symbol === 'SPY' || symbol === 'VOO' || symbol === 'DIA' || symbol === 'AGG') {
+  if (base === 'SPY' || base === 'VOO' || base === 'DIA' || base === 'AGG') {
     return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} shares`;
   }
   return `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} contracts`;

@@ -30,6 +30,7 @@ import {
   formatPrice,
   getDisplayTicker,
   getQuoteCurrency,
+  isUsdJpySymbol,
   pipsToPrice,
 } from '../data/instruments';
 import { getImportedChartCandles } from '../data/realDatasetHelpers';
@@ -188,6 +189,7 @@ export const RightSidebar: React.FC = () => {
   const [foldersCollapsed, setFoldersCollapsed] = useState<Record<string, boolean>>({});
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({});
   const [watchlistFilter, setWatchlistFilter] = useState('');
+  const [watchlistBrokerFilter, setWatchlistBrokerFilter] = useState<'All' | 'OANDA' | 'SAXO'>('All');
   const [alertPriceInput, setAlertPriceInput] = useState<string>('');
   const [alertCond, setAlertCond] = useState<AlertCondition>('crossing');
   const [alertMsg, setAlertMsg] = useState<string>('');
@@ -280,16 +282,18 @@ export const RightSidebar: React.FC = () => {
         section: cls,
         rows: watchlistRows.filter((r) => {
           if (r.inst.assetClass !== cls) return false;
+          if (watchlistBrokerFilter !== 'All' && r.inst.exchange !== watchlistBrokerFilter) return false;
           if (!q) return true;
           return (
             r.inst.ticker.toLowerCase().includes(q) ||
             r.inst.displayName.toLowerCase().includes(q) ||
-            r.inst.id.toLowerCase().includes(q)
+            r.inst.id.toLowerCase().includes(q) ||
+            r.inst.exchange.toLowerCase().includes(q)
           );
         }),
       }))
       .filter((g) => g.rows.length > 0);
-  }, [watchlistRows, watchlistFilter]);
+  }, [watchlistRows, watchlistFilter, watchlistBrokerFilter]);
 
   const symbolBadgeStats = useMemo(() => {
     const posCount: Record<string, number> = {};
@@ -326,7 +330,7 @@ export const RightSidebar: React.FC = () => {
 
   if (!open || !activePane || !activeSpec) return null;
 
-  const activeInverted = Boolean(activePane.invertJpyUsd) && activePane.symbol === 'USDJPY';
+  const activeInverted = Boolean(activePane.invertJpyUsd) && isUsdJpySymbol(activePane.symbol);
   const activePrevPrice =
     activeRow.price != null ? activeRow.price - activeRow.change : null;
   const displayActiveChange =
@@ -443,16 +447,37 @@ export const RightSidebar: React.FC = () => {
               </div>
             ) : (
               <>
-                {/* Quick Filter */}
-                <div className="px-2.5 pb-1.5 shrink-0">
+                {/* Quick Filter + Broker Filter */}
+                <div className="px-2.5 pb-1.5 space-y-1.5 shrink-0">
                   <input
                     type="text"
                     value={watchlistFilter}
                     onChange={(e) => setWatchlistFilter(e.target.value)}
-                    placeholder="Filter symbols..."
+                    placeholder="Filter symbols or broker (e.g. SAXO)..."
                     aria-label="Filter watchlist symbols"
                     className="w-full h-7 bg-[#161616] border border-[#2E2E2E] focus:border-[#2962FF] rounded px-2 text-[11.5px] text-[#DBDBDB] placeholder:text-[#9598A1] focus:outline-none"
                   />
+                  <div className="flex items-center gap-1" role="group" aria-label="Filter watchlist by broker">
+                    {(['All', 'OANDA', 'SAXO'] as const).map((brk) => {
+                      const active = watchlistBrokerFilter === brk;
+                      return (
+                        <button
+                          key={brk}
+                          type="button"
+                          onClick={() => setWatchlistBrokerFilter(brk)}
+                          className={`px-2 py-0.5 rounded text-[10.5px] font-medium transition-colors ${
+                            active
+                              ? brk === 'SAXO'
+                                ? 'bg-[#0EA5E9]/20 text-[#38BDF8] border border-[#0EA5E9]/40'
+                                : 'bg-[#2962FF]/20 text-[#93C5FD] border border-[#2962FF]/40'
+                              : 'bg-[#161616] text-[#9598A1] hover:text-[#DBDBDB] border border-white/[0.06]'
+                          }`}
+                        >
+                          {brk}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* 4-Column Header */}
@@ -518,11 +543,20 @@ export const RightSidebar: React.FC = () => {
                                     : 'hover:bg-[#2E2E2E]/70 text-[#DBDBDB]'
                                 }`}
                               >
-                                <div className="flex items-center gap-1.5 min-w-0">
+                                <div className="flex items-center gap-1 min-w-0">
                                   <SymbolBadge symbol={inst.id} size="xs" />
-                                  <span className="text-[12.5px] font-medium truncate">
+                                  <span className="text-[12px] font-medium truncate">
                                     {inst.ticker.replace('/', '')}
                                   </span>
+                                  {inst.exchange === 'SAXO' ? (
+                                    <span className="px-1 py-px rounded bg-[#0EA5E9]/18 text-[#38BDF8] text-[8.5px] font-semibold uppercase tracking-wide shrink-0 leading-none">
+                                      SAXO
+                                    </span>
+                                  ) : watchlistBrokerFilter === 'All' && inst.exchange === 'OANDA' ? (
+                                    <span className="px-1 py-px rounded bg-white/[0.06] text-[#8E93A2] text-[8.5px] font-medium uppercase tracking-wide shrink-0 leading-none">
+                                      OAN
+                                    </span>
+                                  ) : null}
                                   {(symbolBadgeStats.posCount[inst.id] ?? 0) > 0 && (
                                     <span
                                       title={`${symbolBadgeStats.posCount[inst.id]} open position(s)`}
@@ -617,7 +651,11 @@ export const RightSidebar: React.FC = () => {
                     <>
                       <div className="flex items-baseline gap-1.5 flex-wrap">
                         <span className="text-[28px] font-semibold tabular-nums text-[#F2F2F2] leading-none">
-                          {formatPrice(activeRow.price, activePane.symbol, activePane.invertJpyUsd)}
+                          {formatPrice(
+                            activeInverted && activeRow.price > 0 ? 1 / activeRow.price : activeRow.price,
+                            activePane.symbol,
+                            activePane.invertJpyUsd
+                          )}
                         </span>
                         <span className="text-[12px] text-[#9598A1]">
                           {getQuoteCurrency(activePane.symbol, activePane.invertJpyUsd)}
@@ -651,8 +689,10 @@ export const RightSidebar: React.FC = () => {
                           Number.isFinite(lt.ask) &&
                           lt.ask >= lt.bid;
                         const hs = pipsToPrice(frictions[activePane.symbol].spreadPips / 2, activePane.symbol);
-                        const bPx = hasBbo ? lt!.bid! : activeRow.price - hs;
-                        const aPx = hasBbo ? lt!.ask! : activeRow.price + hs;
+                        const rawBid = hasBbo ? lt!.bid! : activeRow.price - hs;
+                        const rawAsk = hasBbo ? lt!.ask! : activeRow.price + hs;
+                        const bPx = activeInverted && rawAsk > 0 ? 1 / rawAsk : rawBid;
+                        const aPx = activeInverted && rawBid > 0 ? 1 / rawBid : rawAsk;
                         const qLots = quickOrderLotsBySymbol[activePane.symbol] ?? 0.1;
                         return (
                           <div className="grid grid-cols-2 gap-1.5 mt-2.5">
@@ -711,8 +751,17 @@ export const RightSidebar: React.FC = () => {
                       <div className="flex items-center justify-between py-1.5">
                         <span className="text-[#9598A1]">Day&apos;s range</span>
                         <span className="tabular-nums text-[#DBDBDB]">
-                          {formatPrice(activeRow.dayLow, activePane.symbol, activePane.invertJpyUsd)} —{' '}
-                          {formatPrice(activeRow.dayHigh, activePane.symbol, activePane.invertJpyUsd)}
+                          {formatPrice(
+                            activeInverted && activeRow.dayHigh > 0 ? 1 / activeRow.dayHigh : activeRow.dayLow,
+                            activePane.symbol,
+                            activePane.invertJpyUsd
+                          )}{' '}
+                          —{' '}
+                          {formatPrice(
+                            activeInverted && activeRow.dayLow > 0 ? 1 / activeRow.dayLow : activeRow.dayHigh,
+                            activePane.symbol,
+                            activePane.invertJpyUsd
+                          )}
                         </span>
                       </div>
                     )}

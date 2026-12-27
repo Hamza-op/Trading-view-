@@ -299,9 +299,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         out.push({
           id: `sym-${inst.id}`,
           group: 'Symbols',
-          label: `${inst.ticker} — ${inst.displayName}`,
-          badge: inst.assetClass,
-          keywords: `${inst.id} ${inst.ticker} ${inst.displayName} ${inst.assetClass}`,
+          label: `${inst.ticker} (${inst.exchange}) — ${inst.displayName}`,
+          badge: `${inst.exchange} · ${inst.assetClass}`,
+          keywords: `${inst.id} ${inst.ticker} ${inst.exchange} ${inst.displayName} ${inst.assetClass}`,
           icon: <Search className="w-4 h-4 text-[#2962FF]" />,
           run: () => setPaneSymbol(activePane.id, inst.id),
         });

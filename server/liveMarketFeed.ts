@@ -19,8 +19,8 @@ import {
 } from './feedPricing.ts';
 import {
   fetchTvScannerQuotes,
+  hasTvScannerMapping,
   TV_SCANNER_NON_CRYPTO_SYMBOLS,
-  TV_SCANNER_TICKERS,
 } from '../src/data/tvScanner.ts';
 import { fetchYahooChartBars } from '../scripts/data/sources/yahoo.ts';
 import {
@@ -132,6 +132,22 @@ const DUKASCOPY_SYMBOL_MAP: Partial<Record<SymbolId, { instrument: string; decim
   UK100: { instrument: 'GBR.IDX/GBP', decimals: 2 },
   SPY: { instrument: 'SPY.US/USD', decimals: 2 },
   DIA: { instrument: 'DIA.US/USD', decimals: 2 },
+  'SAXO:XAUUSD': { instrument: 'XAU/USD', decimals: 2 },
+  'SAXO:XAGUSD': { instrument: 'XAG/USD', decimals: 3 },
+  'SAXO:USOIL': { instrument: 'LIGHT.CMD/USD', decimals: 2 },
+  'SAXO:EURUSD': { instrument: 'EUR/USD', decimals: 5 },
+  'SAXO:GBPUSD': { instrument: 'GBP/USD', decimals: 5 },
+  'SAXO:USDJPY': { instrument: 'USD/JPY', decimals: 3 },
+  'SAXO:AUDUSD': { instrument: 'AUD/USD', decimals: 5 },
+  'SAXO:NZDUSD': { instrument: 'NZD/USD', decimals: 5 },
+  'SAXO:USDCAD': { instrument: 'USD/CAD', decimals: 5 },
+  'SAXO:USDCHF': { instrument: 'USD/CHF', decimals: 5 },
+  'SAXO:EURGBP': { instrument: 'EUR/GBP', decimals: 5 },
+  'SAXO:US500': { instrument: 'USA500.IDX/USD', decimals: 2 },
+  'SAXO:US30': { instrument: 'USA30.IDX/USD', decimals: 2 },
+  'SAXO:NAS100': { instrument: 'USATECH.IDX/USD', decimals: 2 },
+  'SAXO:DE40': { instrument: 'DEU.IDX/EUR', decimals: 2 },
+  'SAXO:UK100': { instrument: 'GBR.IDX/GBP', decimals: 2 },
 };
 
 const DUKASCOPY_HEADERS = {
@@ -151,6 +167,16 @@ const SWISSQUOTE_SPOT_MAP: Partial<Record<SymbolId, { path: string; decimals: nu
   USDCAD: { path: 'USD/CAD', decimals: 5 },
   USDCHF: { path: 'USD/CHF', decimals: 5 },
   EURGBP: { path: 'EUR/GBP', decimals: 5 },
+  'SAXO:XAUUSD': { path: 'XAU/USD', decimals: 2 },
+  'SAXO:XAGUSD': { path: 'XAG/USD', decimals: 3 },
+  'SAXO:EURUSD': { path: 'EUR/USD', decimals: 5 },
+  'SAXO:GBPUSD': { path: 'GBP/USD', decimals: 5 },
+  'SAXO:USDJPY': { path: 'USD/JPY', decimals: 3 },
+  'SAXO:AUDUSD': { path: 'AUD/USD', decimals: 5 },
+  'SAXO:NZDUSD': { path: 'NZD/USD', decimals: 5 },
+  'SAXO:USDCAD': { path: 'USD/CAD', decimals: 5 },
+  'SAXO:USDCHF': { path: 'USD/CHF', decimals: 5 },
+  'SAXO:EURGBP': { path: 'EUR/GBP', decimals: 5 },
 };
 
 const BINANCE_INTERVAL_MAP: Record<Timeframe, string> = {
@@ -902,7 +928,8 @@ export async function fetchLiveCandlesForSymbol(
         cacheable = rawRes.cacheable;
 
         // Live Dukascopy HTF feeds (5m..1D) omit the currently forming candle; stitch it from 1m/1H sub-bars
-        if (!isHistorical && symbol !== 'BTCUSD' && !isYahooSource && !getOandaConfig()) {
+        const usesNativeOanda = Boolean(getOandaConfig() && OANDA_SYMBOL_MAP[symbol]);
+        if (!isHistorical && symbol !== 'BTCUSD' && !isYahooSource && !usesNativeOanda) {
           if (tf !== '1m' && tf !== '3m') {
             const latest1m = (await fetchRawSpotCandles(symbol, '1m', 4)).bars;
             if (latest1m.length > 0) {
@@ -929,7 +956,7 @@ export async function fetchLiveCandlesForSymbol(
         }
 
         // Reconcile the live/latest candle with TradingView scanner OHLC when supported
-        if (!isHistorical && symbol !== 'BTCUSD' && !getOandaConfig() && TV_SCANNER_TICKERS[symbol] && bars.length > 0) {
+        if (!isHistorical && symbol !== 'BTCUSD' && !usesNativeOanda && hasTvScannerMapping(symbol) && bars.length > 0) {
           const tvMap = await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500);
           const tvQ = tvMap.get(symbol);
           if (tvQ) {
@@ -1490,9 +1517,13 @@ export class LiveMarketFeedManager {
       // Prefers native OANDA v20 when OANDA_API_KEY is set; otherwise reconciles Dukascopy history with live TradingView OANDA scanner.
       const nonCrypto: SymbolId[] = ALL_SYMBOLS.filter((s) => s !== 'BTCUSD');
       const useOandaV20 = Boolean(getOandaConfig());
-      const tvQuotes = !useOandaV20
-        ? await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500)
-        : new Map();
+      const tvPollSymbols = useOandaV20
+        ? TV_SCANNER_NON_CRYPTO_SYMBOLS.filter((s) => !OANDA_SYMBOL_MAP[s])
+        : TV_SCANNER_NON_CRYPTO_SYMBOLS;
+      const tvQuotes =
+        tvPollSymbols.length > 0
+          ? await fetchTvScannerQuotes(tvPollSymbols, 2500)
+          : new Map();
 
       for (const sym of nonCrypto) {
         if (this.closed) break;

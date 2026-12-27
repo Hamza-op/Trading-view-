@@ -23,6 +23,22 @@ const BROWSER_DUKASCOPY_SYMBOLS: Partial<Record<SymbolId, DukaSymbolConfig>> = {
   UK100: { instrument: 'GBR.IDX/GBP', decimals: 2 },
   SPY: { instrument: 'SPY.US/USD', decimals: 2 },
   DIA: { instrument: 'DIA.US/USD', decimals: 2 },
+  'SAXO:XAUUSD': { instrument: 'XAU/USD', decimals: 2 },
+  'SAXO:XAGUSD': { instrument: 'XAG/USD', decimals: 3 },
+  'SAXO:USOIL': { instrument: 'LIGHT.CMD/USD', decimals: 2 },
+  'SAXO:EURUSD': { instrument: 'EUR/USD', decimals: 5 },
+  'SAXO:GBPUSD': { instrument: 'GBP/USD', decimals: 5 },
+  'SAXO:USDJPY': { instrument: 'USD/JPY', decimals: 3 },
+  'SAXO:AUDUSD': { instrument: 'AUD/USD', decimals: 5 },
+  'SAXO:NZDUSD': { instrument: 'NZD/USD', decimals: 5 },
+  'SAXO:USDCAD': { instrument: 'USD/CAD', decimals: 5 },
+  'SAXO:USDCHF': { instrument: 'USD/CHF', decimals: 5 },
+  'SAXO:EURGBP': { instrument: 'EUR/GBP', decimals: 5 },
+  'SAXO:US500': { instrument: 'USA500.IDX/USD', decimals: 2 },
+  'SAXO:US30': { instrument: 'USA30.IDX/USD', decimals: 2 },
+  'SAXO:NAS100': { instrument: 'USATECH.IDX/USD', decimals: 2 },
+  'SAXO:DE40': { instrument: 'DEU.IDX/EUR', decimals: 2 },
+  'SAXO:UK100': { instrument: 'GBR.IDX/GBP', decimals: 2 },
 };
 
 export const BROWSER_DUKASCOPY_SYMBOL_IDS: SymbolId[] = Object.keys(
@@ -370,7 +386,7 @@ export async function fetchBrowserDukascopyMidCandles(
   }
 
   const cacheBucket = isHistorical ? Math.floor(options!.cursorSec! / 60) : 'live';
-  const cacheKey = `${symbol}:${tf}:${cacheBucket}:${fetchLimit}`;
+  const cacheKey = `${cfg.instrument}:${cfg.decimals}:${tf}:${cacheBucket}:${fetchLimit}`;
   const ttlMs = options?.maxAgeMs ?? (isHistorical ? 120_000 : 8_000);
   const hit = browserDukaCache.get(cacheKey);
   if (hit && Date.now() - hit.fetchedAt < ttlMs) {

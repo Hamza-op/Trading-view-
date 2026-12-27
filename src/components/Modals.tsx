@@ -47,6 +47,24 @@ const HANDLED_MODALS = new Set([
   'go_to_date',
 ]);
 
+type BrokerFilter = 'All' | 'OANDA' | 'SAXO' | 'BINANCE' | 'Other';
+
+const BROKER_FILTERS: ReadonlyArray<{ id: BrokerFilter; label: string }> = [
+  { id: 'All', label: 'All Brokers' },
+  { id: 'OANDA', label: 'OANDA' },
+  { id: 'SAXO', label: 'SAXO' },
+  { id: 'BINANCE', label: 'Binance' },
+  { id: 'Other', label: 'Indices & ETFs' },
+];
+
+function matchesBrokerFilter(exchange: string, brokerFilter: BrokerFilter): boolean {
+  if (brokerFilter === 'All') return true;
+  if (brokerFilter === 'Other') {
+    return exchange !== 'OANDA' && exchange !== 'SAXO' && exchange !== 'BINANCE';
+  }
+  return exchange === brokerFilter;
+}
+
 const ASSET_CLASS_FILTERS: ReadonlyArray<{ id: 'All' | AssetClass; label: string }> = [
   { id: 'All', label: 'All' },
   { id: 'Metals', label: 'Metals' },
@@ -115,6 +133,7 @@ export const Modals: React.FC = () => {
 const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'All' | AssetClass>('All');
+  const [brokerFilter, setBrokerFilter] = useState<BrokerFilter>('All');
   const [activeIdx, setActiveIdx] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
   const activePaneId = useTradingStore((s) => s.activePaneId);
@@ -131,6 +150,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
   const filtered = INSTRUMENT_LIST.filter((inst) => {
     if (filter !== 'All' && inst.assetClass !== filter) return false;
+    if (!matchesBrokerFilter(inst.exchange, brokerFilter)) return false;
     if (!query.trim()) return true;
     const q = query.toLowerCase();
     return (
@@ -144,7 +164,7 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
   useEffect(() => {
     setActiveIdx(0);
-  }, [query, filter]);
+  }, [query, filter, brokerFilter]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector(`[data-sym-idx="${activeIdx}"]`);
@@ -183,12 +203,12 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         </div>
       ) : (
         <>
-          <div className="px-4 py-3 bg-[#14161B] border-b border-white/[0.07] space-y-2.5 shrink-0">
+          <div className="px-4 py-3 bg-[#14161B] border-b border-white/[0.07] space-y-2 shrink-0">
             <StudioSearchInput
               autoFocus
               value={query}
               onChange={setQuery}
-              placeholder="Search ticker, market, or exchange (e.g. XAUUSD, BTC, US500)..."
+              placeholder="Search ticker, market, or broker (e.g. XAUUSD, SAXO, OANDA, BTC)..."
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -202,12 +222,20 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 }
               }}
             />
-            <StudioFilterPills
-              options={ASSET_CLASS_FILTERS}
-              value={filter}
-              onChange={setFilter}
-              ariaLabel="Filter markets by asset class"
-            />
+            <div className="flex flex-col gap-1.5">
+              <StudioFilterPills
+                options={BROKER_FILTERS}
+                value={brokerFilter}
+                onChange={setBrokerFilter}
+                ariaLabel="Filter markets by broker"
+              />
+              <StudioFilterPills
+                options={ASSET_CLASS_FILTERS}
+                value={filter}
+                onChange={setFilter}
+                ariaLabel="Filter markets by asset class"
+              />
+            </div>
           </div>
 
           <div
@@ -263,7 +291,13 @@ const SymbolSearchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           <span className="text-[13px] font-semibold text-[#F4F5F7] tracking-[-0.01em] truncate">
                             {inst.ticker.replace('/', '')}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-medium text-[#8E93A2] uppercase tracking-wide shrink-0 leading-none">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide shrink-0 leading-none ${
+                              inst.exchange === 'SAXO'
+                                ? 'bg-[#0EA5E9]/15 text-[#38BDF8] border border-[#0EA5E9]/30'
+                                : 'bg-white/[0.05] text-[#8E93A2]'
+                            }`}
+                          >
                             {inst.exchange}
                           </span>
                           {hasCsv ? (

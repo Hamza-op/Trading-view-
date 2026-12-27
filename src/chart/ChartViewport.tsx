@@ -62,6 +62,7 @@ import {
   getDisplayTicker,
   getEffectiveDecimals,
   invertCandles,
+  isUsdJpySymbol,
   pipsToPrice,
   priceToPips,
   splitTradingViewPrice,
@@ -517,7 +518,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   const spec = INSTRUMENTS[pane.symbol];
   const decimals = getEffectiveDecimals(pane.symbol, pane.invertJpyUsd);
   const displayTicker = getDisplayTicker(pane.symbol, pane.invertJpyUsd);
-  const isInvertedJpy = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
+  const isInvertedJpy = isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd;
   const toMarketPrice = useCallback(
     (px: number) => (isInvertedJpy && px > 0 ? 1 / px : px),
     [isInvertedJpy]
@@ -1187,7 +1188,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       );
     }
 
-    if (pane.symbol === 'USDJPY' && pane.invertJpyUsd) {
+    if (isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd) {
       return invertCandles(base);
     }
     return base;
@@ -1528,7 +1529,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       htfPoiCandlesRef.current = null;
       return;
     }
-    const shouldInvert = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
+    const shouldInvert = isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd;
     const asOfParam = replayActive ? useTradingStore.getState().replayTimestamp : null;
 
     if (provenance !== 'real') {
@@ -3687,7 +3688,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     // Bid/Ask lines (reuse existing IPriceLine instances via applyOptions to avoid remove/create churn every tick)
     if (chartSettings.showBidAsk && baseLastCandle) {
       const halfSpread = pipsToPrice(frictions[pane.symbol].spreadPips / 2, pane.symbol);
-      const effectiveHalf = pane.symbol === 'USDJPY' && pane.invertJpyUsd ? halfSpread * 0.00004 : halfSpread;
+      const effectiveHalf = isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd ? halfSpread * 0.00004 : halfSpread;
       const useLiveSpread =
         !replayActive &&
         !pane.invertJpyUsd &&
@@ -4134,7 +4135,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     }
 
     const marketDecimals =
-      pane.symbol === 'USDJPY' && pane.invertJpyUsd ? 6 : INSTRUMENTS[pane.symbol].decimals;
+      isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd ? 6 : INSTRUMENTS[pane.symbol].decimals;
     const marketPriceFormat = {
       type: 'price' as const,
       precision: marketDecimals,
@@ -4142,7 +4143,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     };
     const minTime = displayCandles[0].time;
     const maxTime = displayCandles[displayCandles.length - 1].time;
-    const invertValue = pane.symbol === 'USDJPY' && pane.invertJpyUsd;
+    const invertValue = isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd;
 
     for (const ov of activeStrategyResult.overlays) {
       const formatted: Array<LineData<Time> | WhitespaceData<Time>> = [];
@@ -5970,7 +5971,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   void overlayVersion; // subscribe to pan/zoom coordinate updates when positions exist
 
   const halfSpreadPx = pipsToPrice(frictions[pane.symbol].spreadPips / 2, pane.symbol);
-  const effHalfSpread = pane.symbol === 'USDJPY' && pane.invertJpyUsd ? halfSpreadPx * 0.00004 : halfSpreadPx;
+  const effHalfSpread = isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd ? halfSpreadPx * 0.00004 : halfSpreadPx;
   const hasRealLiveSpread =
     !replayActive &&
     !pane.invertJpyUsd &&
@@ -6202,8 +6203,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
                   </span>
                   <span className={legendDotCls}>·</span>
                   <span className={`${legendPrimaryCls} text-[13px]`}>{pane.timeframe}</span>
-                  <span className={`${legendDotCls} hidden sm:inline`}>·</span>
-                  <span className={`${legendMutedCls} text-[13px] hidden sm:inline`}>{spec.exchange}</span>
+                  <span className={`${legendDotCls} ${spec.exchange === 'SAXO' ? '' : 'hidden sm:inline'}`}>·</span>
+                  {spec.exchange === 'SAXO' ? (
+                    <span className="px-1.5 py-px rounded bg-[#0EA5E9]/18 text-[#38BDF8] border border-[#0EA5E9]/35 text-[10.5px] font-semibold uppercase tracking-wide leading-tight">
+                      SAXO
+                    </span>
+                  ) : (
+                    <span className={`${legendMutedCls} text-[13px] hidden sm:inline`}>{spec.exchange}</span>
+                  )}
                 </>
               )
             )}
@@ -6212,7 +6219,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
                 <ProvenanceBadge symbol={pane.symbol} compact />
               </div>
             )}
-            {pane.symbol === 'USDJPY' && pane.invertJpyUsd && !isBlindMasked && (
+            {isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd && !isBlindMasked && (
               <span className="text-[11px] text-[#2962FF]">Inverted</span>
             )}
             {replayActive && (

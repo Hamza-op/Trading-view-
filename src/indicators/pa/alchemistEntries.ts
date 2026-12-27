@@ -115,6 +115,46 @@ export function getSmtTwinConfig(symbol: SymbolId): SmtPairConfig | null {
       return { twin: 'DIA', inverse: false };
     case 'DIA':
       return { twin: 'SPY', inverse: false };
+    case 'SAXO:XAUUSD':
+      return { twin: 'SAXO:XAGUSD', inverse: false };
+    case 'SAXO:XAGUSD':
+      return { twin: 'SAXO:XAUUSD', inverse: false };
+    case 'SAXO:USDCAD':
+      return { twin: 'SAXO:USDCHF', inverse: false };
+    case 'SAXO:USDCHF':
+      return { twin: 'SAXO:USDCAD', inverse: false };
+    case 'SAXO:EURUSD':
+      return {
+        twin: 'SAXO:GBPUSD',
+        inverse: false,
+        fallbackTwin: 'SAXO:USDCHF',
+        fallbackInverse: true,
+      };
+    case 'SAXO:GBPUSD':
+      return {
+        twin: 'SAXO:EURUSD',
+        inverse: false,
+        fallbackTwin: 'SAXO:USDCHF',
+        fallbackInverse: true,
+      };
+    case 'SAXO:AUDUSD':
+      return { twin: 'SAXO:NZDUSD', inverse: false };
+    case 'SAXO:NZDUSD':
+      return { twin: 'SAXO:AUDUSD', inverse: false };
+    case 'SAXO:EURGBP':
+      return { twin: 'SAXO:EURUSD', inverse: false };
+    case 'SAXO:USDJPY':
+      return { twin: 'SAXO:USDCHF', inverse: false };
+    case 'SAXO:NAS100':
+      return { twin: 'SAXO:US500', inverse: false };
+    case 'SAXO:US500':
+      return { twin: 'SAXO:US30', inverse: false };
+    case 'SAXO:US30':
+      return { twin: 'SAXO:NAS100', inverse: false };
+    case 'SAXO:DE40':
+      return { twin: 'SAXO:UK100', inverse: false };
+    case 'SAXO:UK100':
+      return { twin: 'SAXO:DE40', inverse: false };
     default:
       return null;
   }

@@ -17,7 +17,23 @@ export type SymbolId =
   | 'NZDUSD'
   | 'USDCAD'
   | 'USDCHF'
-  | 'EURGBP';
+  | 'EURGBP'
+  | 'SAXO:XAUUSD'
+  | 'SAXO:XAGUSD'
+  | 'SAXO:USOIL'
+  | 'SAXO:EURUSD'
+  | 'SAXO:GBPUSD'
+  | 'SAXO:USDJPY'
+  | 'SAXO:AUDUSD'
+  | 'SAXO:NZDUSD'
+  | 'SAXO:USDCAD'
+  | 'SAXO:USDCHF'
+  | 'SAXO:EURGBP'
+  | 'SAXO:US500'
+  | 'SAXO:US30'
+  | 'SAXO:NAS100'
+  | 'SAXO:DE40'
+  | 'SAXO:UK100';
 
 export type AssetClass = 'Metals' | 'Commodities' | 'Crypto' | 'Indices' | 'ETFs' | 'Forex';
 

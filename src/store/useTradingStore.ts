@@ -64,6 +64,7 @@ import {
   TIMEFRAME_SECONDS,
   calculatePositionSize,
   getTradingSession,
+  isUsdJpySymbol,
 } from '../data/instruments';
 import {
   getDatasetTimeBounds,
@@ -2310,7 +2311,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set((state) => {
       const panes = state.panes.map((p) => {
         if (state.syncSymbol || p.id === paneId) {
-          return { ...p, symbol, invertJpyUsd: symbol === 'USDJPY' ? p.invertJpyUsd : false };
+          return { ...p, symbol, invertJpyUsd: isUsdJpySymbol(symbol) ? p.invertJpyUsd : false };
         }
         return p;
       });
@@ -2387,7 +2388,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   togglePaneInvertJpyUsd: (paneId) =>
     set((state) => ({
       panes: state.panes.map((p) =>
-        p.id === paneId && p.symbol === 'USDJPY' ? { ...p, invertJpyUsd: !p.invertJpyUsd } : p
+        p.id === paneId && isUsdJpySymbol(p.symbol) ? { ...p, invertJpyUsd: !p.invertJpyUsd } : p
       ),
     })),
 

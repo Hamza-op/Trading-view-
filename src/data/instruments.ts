@@ -400,13 +400,352 @@ export const INSTRUMENTS: Record<SymbolId, InstrumentSpec> = {
     sessionProfile: 'fx',
     basePrice: 0.84,
   },
+  'SAXO:XAUUSD': {
+    id: 'SAXO:XAUUSD',
+    ticker: 'XAU/USD',
+    displayName: 'Gold Spot / US Dollar (Saxo)',
+    description: 'SAXO:XAUUSD · Saxo Bank Spot Gold · 1 lot = 100 oz · $1.00 = 10 pips',
+    assetClass: 'Metals',
+    exchange: 'SAXO',
+    decimals: 2,
+    tickSize: 0.01,
+    pipSize: 0.1,
+    pointValuePerLot: 100,
+    contractSize: 100,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 2.0,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.5,
+    sessionProfile: 'fx',
+    basePrice: 3654.19,
+  },
+  'SAXO:XAGUSD': {
+    id: 'SAXO:XAGUSD',
+    ticker: 'XAG/USD',
+    displayName: 'Silver Spot / US Dollar (Saxo)',
+    description: 'SAXO:XAGUSD · Saxo Bank Spot Silver · 1 lot = 5,000 oz · $0.01 = 1 pip',
+    assetClass: 'Metals',
+    exchange: 'SAXO',
+    decimals: 3,
+    tickSize: 0.001,
+    pipSize: 0.01,
+    pointValuePerLot: 5000,
+    contractSize: 5000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 2.8,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.5,
+    sessionProfile: 'fx',
+    basePrice: 32.5,
+  },
+  'SAXO:USOIL': {
+    id: 'SAXO:USOIL',
+    ticker: 'USOIL',
+    displayName: 'WTI Crude Oil CFD (Saxo)',
+    description: 'SAXO:USOIL · Saxo Bank WTI Crude CFD · 1 lot = 1,000 barrels · $0.01 = 1 pip',
+    assetClass: 'Commodities',
+    exchange: 'SAXO',
+    decimals: 2,
+    tickSize: 0.01,
+    pipSize: 0.01,
+    pointValuePerLot: 1000,
+    contractSize: 1000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 3.0,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.5,
+    sessionProfile: 'fx',
+    basePrice: 70.0,
+  },
+  'SAXO:EURUSD': {
+    id: 'SAXO:EURUSD',
+    ticker: 'EUR/USD',
+    displayName: 'Euro / US Dollar (Saxo)',
+    description: 'SAXO:EURUSD · Saxo Bank FX Spot · 1 standard lot = 100,000 EUR · 0.0001 = 1 pip',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 5,
+    tickSize: 0.00001,
+    pipSize: 0.0001,
+    pointValuePerLot: 100000,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 0.7,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 1.09378,
+  },
+  'SAXO:GBPUSD': {
+    id: 'SAXO:GBPUSD',
+    ticker: 'GBP/USD',
+    displayName: 'British Pound / US Dollar (Saxo)',
+    description: 'SAXO:GBPUSD · Saxo Bank FX Spot · 1 standard lot = 100,000 GBP · 0.0001 = 1 pip',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 5,
+    tickSize: 0.00001,
+    pipSize: 0.0001,
+    pointValuePerLot: 100000,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 0.9,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 1.275,
+  },
+  'SAXO:USDJPY': {
+    id: 'SAXO:USDJPY',
+    ticker: 'USD/JPY',
+    displayName: 'US Dollar / Japanese Yen (Saxo)',
+    description: 'SAXO:USDJPY · Saxo Bank FX Spot · 3 decimals · 0.01 = 1 pip · Invertible to JPY/USD',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 3,
+    tickSize: 0.001,
+    pipSize: 0.01,
+    pointValuePerLot: 655,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 0.9,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 159.555,
+    supportsInvert: true,
+    invertedTicker: 'JPY/USD',
+    invertedName: 'Japanese Yen / US Dollar (Saxo Inverted)',
+    invertedDecimals: 6,
+  },
+  'SAXO:AUDUSD': {
+    id: 'SAXO:AUDUSD',
+    ticker: 'AUD/USD',
+    displayName: 'Australian Dollar / US Dollar (Saxo)',
+    description: 'SAXO:AUDUSD · Saxo Bank FX Spot · 1 standard lot = 100,000 AUD · 0.0001 = 1 pip',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 5,
+    tickSize: 0.00001,
+    pipSize: 0.0001,
+    pointValuePerLot: 100000,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 0.9,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 0.65,
+  },
+  'SAXO:NZDUSD': {
+    id: 'SAXO:NZDUSD',
+    ticker: 'NZD/USD',
+    displayName: 'New Zealand Dollar / US Dollar (Saxo)',
+    description: 'SAXO:NZDUSD · Saxo Bank FX Spot · 1 standard lot = 100,000 NZD · 0.0001 = 1 pip',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 5,
+    tickSize: 0.00001,
+    pipSize: 0.0001,
+    pointValuePerLot: 100000,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 1.1,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 0.59,
+  },
+  'SAXO:USDCAD': {
+    id: 'SAXO:USDCAD',
+    ticker: 'USD/CAD',
+    displayName: 'US Dollar / Canadian Dollar (Saxo)',
+    description: 'SAXO:USDCAD · Saxo Bank FX Spot · 1 standard lot = 100,000 USD · 0.0001 = 1 pip',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 5,
+    tickSize: 0.00001,
+    pipSize: 0.0001,
+    pointValuePerLot: 72500,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 1.1,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 1.38,
+  },
+  'SAXO:USDCHF': {
+    id: 'SAXO:USDCHF',
+    ticker: 'USD/CHF',
+    displayName: 'US Dollar / Swiss Franc (Saxo)',
+    description: 'SAXO:USDCHF · Saxo Bank FX Spot · 1 standard lot = 100,000 USD · 0.0001 = 1 pip',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 5,
+    tickSize: 0.00001,
+    pipSize: 0.0001,
+    pointValuePerLot: 113600,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 1.1,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 0.88,
+  },
+  'SAXO:EURGBP': {
+    id: 'SAXO:EURGBP',
+    ticker: 'EUR/GBP',
+    displayName: 'Euro / British Pound (Saxo)',
+    description: 'SAXO:EURGBP · Saxo Bank FX Spot · 1 standard lot = 100,000 EUR · 0.0001 = 1 pip',
+    assetClass: 'Forex',
+    exchange: 'SAXO',
+    decimals: 5,
+    tickSize: 0.00001,
+    pipSize: 0.0001,
+    pointValuePerLot: 127000,
+    contractSize: 100000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 0.9,
+    defaultCommissionPerLot: 3.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'fx',
+    basePrice: 0.84,
+  },
+  'SAXO:US500': {
+    id: 'SAXO:US500',
+    ticker: 'US500',
+    displayName: 'US 500 Index CFD (Saxo)',
+    description: 'SAXO:US500 · Saxo Bank S&P 500 CFD · NY Session · $50/pt per standard lot',
+    assetClass: 'Indices',
+    exchange: 'SAXO',
+    decimals: 2,
+    tickSize: 0.1,
+    pipSize: 1.0,
+    pointValuePerLot: 50,
+    contractSize: 50,
+    minLot: 0.01,
+    lotStep: 0.01,
+    defaultSpreadPips: 0.5,
+    defaultCommissionPerLot: 2.5,
+    defaultSlippagePips: 0.2,
+    sessionProfile: 'ny_index',
+    basePrice: 6000.0,
+  },
+  'SAXO:US30': {
+    id: 'SAXO:US30',
+    ticker: 'US30',
+    displayName: 'US Wall Street 30 Index CFD (Saxo)',
+    description: 'SAXO:US30 · Saxo Bank Dow Jones 30 CFD · NY Session · $5/pt per standard lot',
+    assetClass: 'Indices',
+    exchange: 'SAXO',
+    decimals: 2,
+    tickSize: 1.0,
+    pipSize: 1.0,
+    pointValuePerLot: 5,
+    contractSize: 5,
+    minLot: 0.05,
+    lotStep: 0.05,
+    defaultSpreadPips: 1.8,
+    defaultCommissionPerLot: 2.5,
+    defaultSlippagePips: 0.5,
+    sessionProfile: 'ny_index',
+    basePrice: 44000.0,
+  },
+  'SAXO:NAS100': {
+    id: 'SAXO:NAS100',
+    ticker: 'NAS100',
+    displayName: 'US Tech 100 Index CFD (Saxo)',
+    description: 'SAXO:NAS100 · Saxo Bank Nasdaq 100 CFD · NY Session · $20/pt per standard lot',
+    assetClass: 'Indices',
+    exchange: 'SAXO',
+    decimals: 2,
+    tickSize: 0.25,
+    pipSize: 1.0,
+    pointValuePerLot: 20,
+    contractSize: 20,
+    minLot: 0.05,
+    lotStep: 0.05,
+    defaultSpreadPips: 1.2,
+    defaultCommissionPerLot: 2.5,
+    defaultSlippagePips: 0.5,
+    sessionProfile: 'ny_index',
+    basePrice: 26704.85,
+  },
+  'SAXO:DE40': {
+    id: 'SAXO:DE40',
+    ticker: 'DE40',
+    displayName: 'Germany 40 Index CFD (Saxo)',
+    description: 'SAXO:DE40 · Saxo Bank DAX 40 CFD · Frankfurt & London Session · €/$10/pt',
+    assetClass: 'Indices',
+    exchange: 'SAXO',
+    decimals: 2,
+    tickSize: 0.5,
+    pipSize: 1.0,
+    pointValuePerLot: 10,
+    contractSize: 10,
+    minLot: 0.1,
+    lotStep: 0.1,
+    defaultSpreadPips: 1.0,
+    defaultCommissionPerLot: 2.0,
+    defaultSlippagePips: 0.5,
+    sessionProfile: 'eu_index',
+    basePrice: 25489.9,
+  },
+  'SAXO:UK100': {
+    id: 'SAXO:UK100',
+    ticker: 'UK100',
+    displayName: 'UK 100 Index CFD (Saxo)',
+    description: 'SAXO:UK100 · Saxo Bank FTSE 100 CFD · London Session · £10/pt (~$12.70/pt)',
+    assetClass: 'Indices',
+    exchange: 'SAXO',
+    decimals: 2,
+    tickSize: 0.5,
+    pipSize: 1.0,
+    pointValuePerLot: 12.7,
+    contractSize: 10,
+    minLot: 0.1,
+    lotStep: 0.1,
+    defaultSpreadPips: 1.0,
+    defaultCommissionPerLot: 2.0,
+    defaultSlippagePips: 0.4,
+    sessionProfile: 'eu_index',
+    basePrice: 8500.0,
+  },
 };
 
 export const INSTRUMENT_LIST: InstrumentSpec[] = Object.values(INSTRUMENTS);
 
+/**
+ * Strips broker namespace prefixes (`OANDA:`, `SAXO:`) and normalizes aliases (`DE40` -> `DE30`, `NAS100` -> `USTEC`)
+ * so quote currency, margin, volume units, and JPY inversion work consistently across brokers.
+ */
+export function getBaseSymbolKey(symbol: SymbolId): string {
+  const raw = symbol.includes(':') ? symbol.split(':')[1] : symbol;
+  if (raw === 'DE40') return 'DE30';
+  if (raw === 'NAS100') return 'USTEC';
+  return raw;
+}
+
+export function isUsdJpySymbol(symbol: SymbolId): boolean {
+  return getBaseSymbolKey(symbol) === 'USDJPY';
+}
+
 export function getEffectiveDecimals(symbol: SymbolId, invertJpyUsd = false): number {
   const spec = INSTRUMENTS[symbol];
-  if (symbol === 'USDJPY' && invertJpyUsd && spec.invertedDecimals) {
+  if (isUsdJpySymbol(symbol) && invertJpyUsd && spec.invertedDecimals) {
     return spec.invertedDecimals;
   }
   return spec.decimals;
@@ -414,7 +753,7 @@ export function getEffectiveDecimals(symbol: SymbolId, invertJpyUsd = false): nu
 
 export function getDisplayTicker(symbol: SymbolId, invertJpyUsd = false): string {
   const spec = INSTRUMENTS[symbol];
-  if (symbol === 'USDJPY' && invertJpyUsd && spec.invertedTicker) {
+  if (isUsdJpySymbol(symbol) && invertJpyUsd && spec.invertedTicker) {
     return spec.invertedTicker;
   }
   return spec.ticker;
@@ -495,7 +834,8 @@ export function invertCandles(candles: Candle[]): Candle[] {
  */
 export function getUsdPerPriceUnitPerLot(symbol: SymbolId, currentPrice: number): number {
   const spec = INSTRUMENTS[symbol];
-  if (symbol === 'USDJPY' || symbol === 'USDCAD' || symbol === 'USDCHF') {
+  const base = getBaseSymbolKey(symbol);
+  if (base === 'USDJPY' || base === 'USDCAD' || base === 'USDCHF') {
     const px = Number.isFinite(currentPrice) && currentPrice > 0 ? currentPrice : spec.basePrice;
     return spec.contractSize / Math.max(0.01, px);
   }
@@ -503,11 +843,12 @@ export function getUsdPerPriceUnitPerLot(symbol: SymbolId, currentPrice: number)
 }
 
 export function getQuoteCurrency(symbol: SymbolId, invertJpyUsd = false): string {
-  if (symbol === 'USDJPY') return invertJpyUsd ? 'USD' : 'JPY';
-  if (symbol === 'DE30') return 'EUR';
-  if (symbol === 'USDCAD') return 'CAD';
-  if (symbol === 'USDCHF') return 'CHF';
-  if (symbol === 'EURGBP' || symbol === 'UK100') return 'GBP';
+  const base = getBaseSymbolKey(symbol);
+  if (base === 'USDJPY') return invertJpyUsd ? 'USD' : 'JPY';
+  if (base === 'DE30') return 'EUR';
+  if (base === 'USDCAD') return 'CAD';
+  if (base === 'USDCHF') return 'CHF';
+  if (base === 'EURGBP' || base === 'UK100') return 'GBP';
   return 'USD';
 }
 

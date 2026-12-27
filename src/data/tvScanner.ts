@@ -23,15 +23,62 @@ export const TV_SCANNER_TICKERS: Partial<Record<SymbolId, string>> = {
   DIA: 'AMEX:DIA',
   AGG: 'AMEX:AGG',
   BTCUSD: 'BINANCE:BTCUSDT',
+  'SAXO:XAUUSD': 'SAXO:XAUUSD',
+  'SAXO:XAGUSD': 'SAXO:XAGUSD',
+  'SAXO:EURUSD': 'SAXO:EURUSD',
+  'SAXO:GBPUSD': 'SAXO:GBPUSD',
+  'SAXO:USDJPY': 'SAXO:USDJPY',
+  'SAXO:AUDUSD': 'SAXO:AUDUSD',
+  'SAXO:NZDUSD': 'SAXO:NZDUSD',
+  'SAXO:USDCAD': 'SAXO:USDCAD',
+  'SAXO:USDCHF': 'SAXO:USDCHF',
+  'SAXO:EURGBP': 'SAXO:EURGBP',
 };
 
-export const TV_SCANNER_NON_CRYPTO_SYMBOLS: SymbolId[] = (
-  Object.keys(TV_SCANNER_TICKERS) as SymbolId[]
+/**
+ * Ordered candidate TradingView scanner tickers for Saxo CFD instruments whose public
+ * scanner ticker naming may vary (or be absent, in which case Dukascopy MID live bars take over).
+ */
+export const TV_SCANNER_CANDIDATE_TICKERS: Partial<Record<SymbolId, readonly string[]>> = {
+  'SAXO:USOIL': ['SAXO:USOIL', 'SAXO:WTIUSD'],
+  'SAXO:US500': ['SAXO:US500.I', 'SAXO:US500'],
+  'SAXO:US30': ['SAXO:US30.I', 'SAXO:US30'],
+  'SAXO:NAS100': ['SAXO:USNAS100.I', 'SAXO:NAS100'],
+  'SAXO:DE40': ['SAXO:DE40.I', 'SAXO:GER40', 'SAXO:DE40'],
+  'SAXO:UK100': ['SAXO:UK100.I', 'SAXO:UK100'],
+};
+
+export function getTvScannerTickersForSymbol(symbol: SymbolId): string[] {
+  const primary = TV_SCANNER_TICKERS[symbol];
+  const candidates = TV_SCANNER_CANDIDATE_TICKERS[symbol];
+  if (primary && candidates) return [primary, ...candidates];
+  if (primary) return [primary];
+  if (candidates) return [...candidates];
+  return [];
+}
+
+export function hasTvScannerMapping(symbol: SymbolId): boolean {
+  return Boolean(TV_SCANNER_TICKERS[symbol] || TV_SCANNER_CANDIDATE_TICKERS[symbol]?.length);
+}
+
+export const TV_SCANNER_NON_CRYPTO_SYMBOLS: SymbolId[] = Array.from(
+  new Set<SymbolId>([
+    ...(Object.keys(TV_SCANNER_TICKERS) as SymbolId[]),
+    ...(Object.keys(TV_SCANNER_CANDIDATE_TICKERS) as SymbolId[]),
+  ])
 ).filter((s) => s !== 'BTCUSD');
 
 const TICKER_TO_SYMBOL = new Map<string, SymbolId>();
 for (const [sym, tvTicker] of Object.entries(TV_SCANNER_TICKERS)) {
   if (tvTicker) TICKER_TO_SYMBOL.set(tvTicker, sym as SymbolId);
+}
+for (const [sym, tickers] of Object.entries(TV_SCANNER_CANDIDATE_TICKERS)) {
+  if (!tickers) continue;
+  for (const tvTicker of tickers) {
+    if (tvTicker && !TICKER_TO_SYMBOL.has(tvTicker)) {
+      TICKER_TO_SYMBOL.set(tvTicker, sym as SymbolId);
+    }
+  }
 }
 
 const SCANNER_COLUMNS = [
@@ -153,17 +200,19 @@ export function parseTvScannerResponse(
       };
     }
 
-    out.set(symbol, {
-      symbol,
-      tvTicker,
-      price,
-      bid,
-      ask,
-      prevClose: computedPrev,
-      candle1m: primary1m,
-      tfCandles,
-      updatedAt: nowMs,
-    });
+    if (!out.has(symbol)) {
+      out.set(symbol, {
+        symbol,
+        tvTicker,
+        price,
+        bid,
+        ask,
+        prevClose: computedPrev,
+        candle1m: primary1m,
+        tfCandles,
+        updatedAt: nowMs,
+      });
+    }
   }
 
   return out;
@@ -176,7 +225,7 @@ let inFlightSymbols: Set<SymbolId> | null = null;
 let inFlightToken: object | null = null;
 
 /**
- * Fetches live TradingView `OANDA:*` candle & BBO quote snapshots from the public CORS-enabled
+ * Fetches live TradingView `OANDA:*` / `SAXO:*` candle & BBO quote snapshots from the public CORS-enabled
  * `scanner.tradingview.com/global/scan` endpoint (2.5s coalesced per-symbol cache).
  */
 export async function fetchTvScannerQuotes(
@@ -184,12 +233,12 @@ export async function fetchTvScannerQuotes(
   maxAgeMs = 2500
 ): Promise<Map<SymbolId, TvScannerSymbolQuote>> {
   const now = Date.now();
-  const validSymbols = symbols.filter((s) => Boolean(TV_SCANNER_TICKERS[s]));
+  const validSymbols = symbols.filter((s) => hasTvScannerMapping(s));
   if (validSymbols.length === 0) return cachedMap;
 
   const allFresh = validSymbols.every((s) => {
     const t = cachedAtBySymbol.get(s);
-    return t !== undefined && now - t < maxAgeMs && cachedMap.has(s);
+    return t !== undefined && now - t < maxAgeMs;
   });
   if (allFresh) {
     return cachedMap;
@@ -204,9 +253,9 @@ export async function fetchTvScannerQuotes(
     validSymbols.length < TV_SCANNER_NON_CRYPTO_SYMBOLS.length
       ? Array.from(new Set([...validSymbols, ...TV_SCANNER_NON_CRYPTO_SYMBOLS]))
       : validSymbols;
-  const tickers = fetchSymbols
-    .map((s) => TV_SCANNER_TICKERS[s])
-    .filter((t): t is string => Boolean(t));
+  const tickers = Array.from(
+    new Set(fetchSymbols.flatMap((s) => getTvScannerTickersForSymbol(s)))
+  );
   if (tickers.length === 0) return cachedMap;
 
   const scanSet = new Set<SymbolId>(fetchSymbols);
@@ -233,9 +282,12 @@ export async function fetchTvScannerQuotes(
         const merged = new Map(cachedMap);
         for (const [sym, q] of parsed.entries()) {
           merged.set(sym, q);
-          cachedAtBySymbol.set(sym, fetchedAt);
         }
         cachedMap = merged;
+      }
+      // Stamp every scanned symbol so unexposed candidate CFD tickers do not bypass the 2.5s cooldown.
+      for (const sym of fetchSymbols) {
+        cachedAtBySymbol.set(sym, fetchedAt);
       }
       return cachedMap;
     } catch {

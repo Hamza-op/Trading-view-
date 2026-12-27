@@ -703,3 +703,160 @@ test('db.unpackCandles guards corrupt or misaligned ArrayBuffers safely', async 
   assert.deepEqual(unpackCandles(new ArrayBuffer(7)), []); // Not 8-byte aligned
   assert.deepEqual(unpackCandles(new ArrayBuffer(13)), []);
 });
+
+test('parseTvScannerResponse parses OANDA and SAXO quotes simultaneously with candidate CFD resolution and zero collision', async () => {
+  const { parseTvScannerResponse } = await import('./tvScanner');
+  const t1m = 1795991100; // 22:25:00 UTC
+  const t5m = 1795991100;
+  const t15m = 1795990500;
+  const t30m = 1795989600;
+  const t60m = 1795989600;
+  const t240m = Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000);
+  const t1d = Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000);
+
+  const mkRow = (px: number, bid: number, ask: number, prevDelta: number) => [
+    px - 0.1, px + 0.2, px - 0.3, px, 15, t1m,
+    px - 0.2, px + 0.3, px - 0.4, px, t5m,
+    px - 0.3, px + 0.4, px - 0.5, px, t15m,
+    px - 0.4, px + 0.5, px - 0.6, px, t30m,
+    px - 0.5, px + 0.6, px - 0.7, px, t60m,
+    px - 0.6, px + 0.7, px - 0.8, px, t240m,
+    px - prevDelta, px + 1.0, px - 1.0, px, prevDelta, t1d, bid, ask,
+  ];
+
+  const map = parseTvScannerResponse({
+    data: [
+      { s: 'OANDA:XAUUSD', d: mkRow(3654.2, 3654.05, 3654.35, 12.2) },
+      { s: 'SAXO:XAUUSD', d: mkRow(3654.55, 3654.45, 3654.65, 12.55) },
+      { s: 'SAXO:GBPUSD', d: mkRow(1.2764, 1.27635, 1.27645, 0.0024) },
+      { s: 'SAXO:US500.I', d: mkRow(6012.5, 6012.25, 6012.75, 22.5) },
+    ],
+  });
+
+  const oandaGold = map.get('OANDA:XAUUSD');
+  const saxoGold = map.get('SAXO:XAUUSD');
+  const saxoGbp = map.get('SAXO:GBPUSD');
+  const saxoSp = map.get('SAXO:US500');
+
+  assert.ok(oandaGold && saxoGold && saxoGbp && saxoSp);
+  // Distinct broker prices & spreads must remain completely isolated
+  assert.equal(oandaGold.price, 3654.2);
+  assert.equal(saxoGold.price, 3654.55);
+  assert.equal(saxoGold.bid, 3654.45);
+  assert.equal(saxoGold.ask, 3654.65);
+  assert.equal(saxoGbp.price, 1.2764);
+  assert.equal(saxoSp.price, 6012.5);
+  assert.equal(saxoSp.tvTicker, 'SAXO:US500.I');
+  // NY-17:00 rollover maps Sun 22:00 UTC to Monday 00:00 UTC daily bucket for Saxo FX/Metals/CFDs
+  const expectedDay = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
+  assert.equal(saxoGold.tfCandles['1D']?.time, expectedDay);
+  assert.equal(saxoGbp.tfCandles['1D']?.time, expectedDay);
+});
+
+test('SAXO charts maintain zero-lookahead replay stitching, NY-17:00 rollovers, and accurate replay order pricing', async () => {
+  const { aggregateCandlesByTimeframe, getUtcBucketStart } = await import('./replayHelpers');
+  const { aggregateCandlesNoLookAhead } = await import('./realDatasetHelpers');
+  const { getDefaultFriction, createMarketPosition, processBarForBroker } = await import('../backtest/broker');
+  const { stitchHistoricalPartialCandle } = await import('../../server/feedPricing');
+
+  // 1. NY-17:00 rollover parity for SAXO:XAUUSD, SAXO:GBPUSD, SAXO:USDJPY, SAXO:NAS100
+  const sunNov29_2300 = Math.floor(Date.UTC(2026, 10, 29, 23, 0, 0) / 1000);
+  const expected4h = Math.floor(Date.UTC(2026, 10, 29, 22, 0, 0) / 1000);
+  const expected1d = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
+  for (const sym of ['SAXO:XAUUSD', 'SAXO:GBPUSD', 'SAXO:USDJPY', 'SAXO:NAS100'] as const) {
+    assert.equal(getUtcBucketStart(sunNov29_2300, '4H', sym), expected4h);
+    assert.equal(getUtcBucketStart(sunNov29_2300, '1D', sym), expected1d);
+  }
+
+  // 2. Zero-lookahead replay stitching on SAXO:GBPUSD mid-15m candle
+  const tStart = Math.floor(Date.UTC(2026, 10, 30, 13, 0, 0) / 1000);
+  const oneMinBars: Candle[] = [
+    { time: tStart, open: 1.2700, high: 1.2708, low: 1.2695, close: 1.2705, volume: 10 },
+    { time: tStart + 60, open: 1.2705, high: 1.2715, low: 1.2702, close: 1.2712, volume: 12 },
+    { time: tStart + 120, open: 1.2712, high: 1.2720, low: 1.2710, close: 1.2718, volume: 14 },
+    // Future bar AFTER replay asOf (must NEVER leak into forming 15m candle)
+    { time: tStart + 180, open: 1.2718, high: 1.2899, low: 1.2501, close: 1.2850, volume: 99 },
+  ];
+  const asOf = tStart + 120;
+  const replay15m = aggregateCandlesNoLookAhead(oneMinBars, '15m', asOf, 'SAXO:GBPUSD');
+  assert.equal(replay15m.length, 1);
+  assert.equal(replay15m[0].time, tStart);
+  assert.equal(replay15m[0].open, 1.2700);
+  assert.equal(replay15m[0].high, 1.2720);
+  assert.equal(replay15m[0].low, 1.2695);
+  assert.equal(replay15m[0].close, 1.2718);
+  assert.equal(replay15m[0].volume, 36);
+
+  // Server stitchHistoricalPartialCandle matches identically
+  const stitched = stitchHistoricalPartialCandle([], oneMinBars, tStart, asOf, 100, tStart);
+  assert.equal(stitched.length, 1);
+  assert.equal(stitched[0].high, 1.2720);
+  assert.equal(stitched[0].low, 1.2695);
+  assert.equal(stitched[0].close, 1.2718);
+
+  // Full aggregation sanity across 1H
+  const h1 = aggregateCandlesByTimeframe(oneMinBars.slice(0, 3), '1H', 'SAXO:GBPUSD');
+  assert.equal(h1.length, 1);
+  assert.equal(h1[0].close, 1.2718);
+
+  // 3. Replay market order fill + TP execution pricing on SAXO:XAUUSD and SAXO:GBPUSD
+  const goldFriction = getDefaultFriction('SAXO:XAUUSD');
+  const goldPos = createMarketPosition({
+    symbol: 'SAXO:XAUUSD',
+    side: 'buy',
+    lots: 0.5,
+    midPrice: 3650.0,
+    time: tStart,
+    stopLoss: 3640.0,
+    takeProfit: 3660.0,
+    timeframe: '15m',
+    friction: goldFriction,
+    notes: 'Saxo replay check',
+  });
+  // Buy entry = mid + halfSpread (2.0 pips = $0.20 -> +$0.10) + slippage (0.5 pips = $0.05) = 3650.15
+  assert.ok(Math.abs(goldPos.entryPrice - 3650.15) < 1e-6);
+
+  const stepRes = processBarForBroker({
+    bar: { time: tStart + 60, open: 3651, high: 3662, low: 3649, close: 3661, volume: 20 },
+    symbol: 'SAXO:XAUUSD',
+    positions: [goldPos],
+    pendingOrders: [],
+    friction: goldFriction,
+  });
+  assert.equal(stepRes.newlyClosed.length, 1);
+  assert.equal(stepRes.newlyClosed[0].exitReason, 'tp');
+  assert.equal(stepRes.newlyClosed[0].exitPrice, 3660.0);
+  // Gross = (3660 - 3650.15) * 100 * 0.5 = $492.50, commission = 3.5 * 0.5 = $1.75 => net pnlUsd = $490.75
+  assert.ok(Math.abs(stepRes.newlyClosed[0].commissionUsd - 1.75) < 1e-6);
+  assert.ok(Math.abs(stepRes.newlyClosed[0].pnlUsd - 490.75) < 1e-6);
+
+  // Verify SAXO:GBPUSD sell fill + TP execution pricing as well
+  const gbpFriction = getDefaultFriction('SAXO:GBPUSD');
+  const gbpPos = createMarketPosition({
+    symbol: 'SAXO:GBPUSD',
+    side: 'sell',
+    lots: 1.0,
+    midPrice: 1.2750,
+    time: tStart,
+    stopLoss: 1.2780,
+    takeProfit: 1.2700,
+    timeframe: '15m',
+    friction: gbpFriction,
+  });
+  // Sell entry = round5(1.2750 - 0.000045 - 0.00002) = 1.27493
+  assert.equal(gbpPos.entryPrice, 1.27493);
+  const gbpStep = processBarForBroker({
+    bar: { time: tStart + 60, open: 1.2745, high: 1.2752, low: 1.2695, close: 1.2702, volume: 20 },
+    symbol: 'SAXO:GBPUSD',
+    positions: [gbpPos],
+    pendingOrders: [],
+    friction: gbpFriction,
+  });
+  assert.equal(gbpStep.newlyClosed.length, 1);
+  assert.equal(gbpStep.newlyClosed[0].exitReason, 'tp');
+  assert.equal(gbpStep.newlyClosed[0].exitPrice, 1.2700);
+  // Gross = (1.27493 - 1.2700) * 100,000 * 1.0 = $493.00, commission = $3.50 => net = $489.50
+  assert.ok(Math.abs(gbpStep.newlyClosed[0].commissionUsd - 3.5) < 1e-6);
+  assert.ok(Math.abs(gbpStep.newlyClosed[0].pnlUsd - 489.5) < 0.01);
+});
+

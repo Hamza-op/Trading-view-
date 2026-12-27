@@ -43,6 +43,22 @@ export const STATIC_SYMBOL_SLUG: Record<SymbolId, string> = {
   VOO: 'voo',
   DIA: 'dia',
   AGG: 'agg',
+  'SAXO:XAUUSD': 'xauusd',
+  'SAXO:XAGUSD': 'xagusd',
+  'SAXO:USOIL': 'usoil',
+  'SAXO:EURUSD': 'eurusd',
+  'SAXO:GBPUSD': 'gbpusd',
+  'SAXO:USDJPY': 'usdjpy',
+  'SAXO:AUDUSD': 'audusd',
+  'SAXO:NZDUSD': 'nzdusd',
+  'SAXO:USDCAD': 'usdcad',
+  'SAXO:USDCHF': 'usdchf',
+  'SAXO:EURGBP': 'eurgbp',
+  'SAXO:US500': 'us500',
+  'SAXO:US30': 'us30',
+  'SAXO:NAS100': 'ustec',
+  'SAXO:DE40': 'de30',
+  'SAXO:UK100': 'uk100',
 };
 
 // Order 1D before 4H/1W/1M so Dukascopy's 1HOUR cache is populated once and reused by 4H/1W/1M
@@ -271,8 +287,11 @@ async function hydrateSnapshotFromLivePages(outDir: string, baseUrl: string): Pr
     }
 
     const tasks: Array<{ slug: string; tf: Timeframe }> = [];
+    const seenSlugs = new Set<string>();
     for (const sym of ALL_SYMBOLS) {
       const slug = STATIC_SYMBOL_SLUG[sym];
+      if (seenSlugs.has(slug)) continue;
+      seenSlugs.add(slug);
       fs.mkdirSync(path.join(outDir, slug), { recursive: true });
       for (const { tf } of EXPORT_TIMEFRAMES) {
         tasks.push({ slug, tf });
@@ -344,7 +363,7 @@ async function exportAll(): Promise<void> {
       effectiveMode = 'full';
     }
   } else if (requestedMode === 'quotes-only' && !cacheProbe.hasAllFiles) {
-    effectiveMode = 'full';
+    effectiveMode = 'incremental';
   } else {
     effectiveMode = requestedMode;
   }
@@ -404,16 +423,31 @@ async function exportAll(): Promise<void> {
   const nowSec = Math.floor(Date.now() / 1000);
   const datasets: SnapshotManifest['datasets'] = [];
   const latestQuotes: Partial<Record<SymbolId, { price: number; prevClose: number; time: number }>> = {};
-  const tvQuotes = !process.env.OANDA_API_KEY
-    ? await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 0)
-    : new Map();
+  const tvQuotes = await fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 0);
   let totalBars = 0;
   let totalBytes = 0;
   let incrementalHits = 0;
 
-  const exportSymbol = async (symbol: SymbolId) => {
-    const cfg = SYMBOL_SOURCES[symbol];
-    const slug = STATIC_SYMBOL_SLUG[symbol];
+  interface SlugExportSummary {
+    minTs: number | null;
+    maxTs: number | null;
+    symBars: number;
+    dailyBars: LiveCandleBar[];
+    last1mBar: LiveCandleBar | null;
+  }
+
+  // Group symbols sharing an underlying static archive slug (e.g. OANDA:XAUUSD + SAXO:XAUUSD -> xauusd)
+  // so we export 21 unique static directories instead of 35 while emitting all 35 manifest & live quote entries.
+  const symbolsBySlug = new Map<string, SymbolId[]>();
+  for (const sym of ALL_SYMBOLS) {
+    const slug = STATIC_SYMBOL_SLUG[sym];
+    const list = symbolsBySlug.get(slug) ?? [];
+    list.push(sym);
+    symbolsBySlug.set(slug, list);
+  }
+
+  const exportSlug = async (primarySymbol: SymbolId): Promise<SlugExportSummary> => {
+    const slug = STATIC_SYMBOL_SLUG[primarySymbol];
     const symDir = path.join(OUT_DIR, slug);
     fs.mkdirSync(symDir, { recursive: true });
 
@@ -424,7 +458,7 @@ async function exportAll(): Promise<void> {
     let last1mBar: LiveCandleBar | null = null;
 
     for (const { tf, btcLimit, otherLimit, deltaLimit, minCachedBars } of EXPORT_TIMEFRAMES) {
-      const fullLimit = symbol === 'BTCUSD' ? btcLimit : otherLimit;
+      const fullLimit = primarySymbol === 'BTCUSD' ? btcLimit : otherLimit;
       const outFile = path.join(symDir, `${tf}.json`);
       const cachedBars = effectiveMode === 'incremental' ? readCachedBars(outFile) : [];
       const useDelta = effectiveMode === 'incremental' && cachedBars.length >= minCachedBars;
@@ -432,7 +466,7 @@ async function exportAll(): Promise<void> {
       if (useDelta) incrementalHits++;
 
       try {
-        const fetched = await fetchLiveCandlesForSymbol(symbol, tf, fetchLimit);
+        const fetched = await fetchLiveCandlesForSymbol(primarySymbol, tf, fetchLimit);
         const bars = useDelta
           ? mergeSnapshotDelta(cachedBars, fetched, fullLimit)
           : fetched.length > 0
@@ -453,7 +487,7 @@ async function exportAll(): Promise<void> {
         fs.writeFileSync(outFile, payload, 'utf8');
         totalBytes += Buffer.byteLength(payload, 'utf8');
       } catch (err) {
-        console.warn(`[export-static] Warning: failed ${symbol} ${tf}:`, err instanceof Error ? err.message : err);
+        console.warn(`[export-static] Warning: failed ${primarySymbol} ${tf}:`, err instanceof Error ? err.message : err);
         if (cachedBars.length > 0) {
           symBars += cachedBars.length;
           totalBars += cachedBars.length;
@@ -465,7 +499,43 @@ async function exportAll(): Promise<void> {
       }
     }
 
-    // Compute accurate Watchlist latest quote + previous completed UTC day close
+    console.log(
+      `[export-static] ${primarySymbol.padEnd(13)} ${String(symBars).padStart(6)} bars | ${
+        minTs ? new Date(minTs * 1000).toISOString().slice(0, 10) : 'n/a'
+      } -> ${maxTs ? new Date(maxTs * 1000).toISOString().slice(0, 16) : 'n/a'}`
+    );
+
+    return { minTs, maxTs, symBars, dailyBars, last1mBar };
+  };
+
+  // Run distinct upstream providers concurrently AND run multiple unique Dukascopy slugs concurrently
+  // (bounded by DUKASCOPY_SYMBOL_WORKERS + adaptive slot throttle in liveMarketFeed.ts).
+  const slugSummaries = new Map<string, SlugExportSummary>();
+  const uniquePrimarySymbols = Array.from(symbolsBySlug.values()).map((syms) => syms[0]);
+  const binanceSyms = uniquePrimarySymbols.filter((s) => SYMBOL_SOURCES[s].source === 'binance');
+  const yahooSyms = uniquePrimarySymbols.filter((s) => SYMBOL_SOURCES[s].source === 'yahoo');
+  const dukaSyms = uniquePrimarySymbols.filter((s) => SYMBOL_SOURCES[s].source === 'dukascopy');
+  const dukaWorkers = Math.max(1, Math.min(4, Number(process.env.DUKASCOPY_SYMBOL_WORKERS) || 3));
+
+  await Promise.all([
+    runWithConcurrency(binanceSyms, 2, async (sym) => {
+      slugSummaries.set(STATIC_SYMBOL_SLUG[sym], await exportSlug(sym));
+    }),
+    runWithConcurrency(yahooSyms, 2, async (sym) => {
+      slugSummaries.set(STATIC_SYMBOL_SLUG[sym], await exportSlug(sym));
+    }),
+    runWithConcurrency(dukaSyms, dukaWorkers, async (sym) => {
+      slugSummaries.set(STATIC_SYMBOL_SLUG[sym], await exportSlug(sym));
+    }),
+  ]);
+
+  for (const symbol of ALL_SYMBOLS) {
+    const cfg = SYMBOL_SOURCES[symbol];
+    const summary = slugSummaries.get(STATIC_SYMBOL_SLUG[symbol]);
+    const dailyBars = summary?.dailyBars ?? [];
+    const last1mBar = summary?.last1mBar ?? null;
+
+    // Compute accurate Watchlist latest quote + previous completed UTC day close (per broker via TV scanner)
     const tvQ = tvQuotes.get(symbol);
     if (tvQ) {
       latestQuotes[symbol] = {
@@ -490,51 +560,20 @@ async function exportAll(): Promise<void> {
       };
     }
 
-    console.log(
-      `[export-static] ${symbol.padEnd(13)} ${String(symBars).padStart(6)} bars | ${
-        minTs ? new Date(minTs * 1000).toISOString().slice(0, 10) : 'n/a'
-      } -> ${maxTs ? new Date(maxTs * 1000).toISOString().slice(0, 16) : 'n/a'}`
-    );
-
-    return {
+    datasets.push({
       symbol: cfg.symbol,
       source: cfg.source,
       sourceSymbol: cfg.sourceSymbol,
       priceType: cfg.priceType,
       note: `${cfg.note} · Static GitHub Pages Snapshot`,
-      minTs: minTs ?? nowSec - 365 * 86400,
-      maxTs: maxTs ?? nowSec,
-      barCount: Math.max(symBars, 1),
+      minTs: summary?.minTs ?? nowSec - 365 * 86400,
+      maxTs: summary?.maxTs ?? nowSec,
+      barCount: Math.max(summary?.symBars ?? 0, 1),
       issueCount: 0,
       issueCounts: {},
       syncedAt: nowSec,
       isReal: true as const,
-    };
-  };
-
-  // Run distinct upstream providers concurrently AND run multiple Dukascopy symbols concurrently
-  // (bounded by DUKASCOPY_SYMBOL_WORKERS + adaptive slot throttle in liveMarketFeed.ts).
-  const resultsBySymbol = new Map<SymbolId, SnapshotManifest['datasets'][number]>();
-  const binanceSyms = ALL_SYMBOLS.filter((s) => SYMBOL_SOURCES[s].source === 'binance');
-  const yahooSyms = ALL_SYMBOLS.filter((s) => SYMBOL_SOURCES[s].source === 'yahoo');
-  const dukaSyms = ALL_SYMBOLS.filter((s) => SYMBOL_SOURCES[s].source === 'dukascopy');
-  const dukaWorkers = Math.max(1, Math.min(4, Number(process.env.DUKASCOPY_SYMBOL_WORKERS) || 3));
-
-  await Promise.all([
-    runWithConcurrency(binanceSyms, 2, async (sym) => {
-      resultsBySymbol.set(sym, await exportSymbol(sym));
-    }),
-    runWithConcurrency(yahooSyms, 2, async (sym) => {
-      resultsBySymbol.set(sym, await exportSymbol(sym));
-    }),
-    runWithConcurrency(dukaSyms, dukaWorkers, async (sym) => {
-      resultsBySymbol.set(sym, await exportSymbol(sym));
-    }),
-  ]);
-
-  for (const sym of ALL_SYMBOLS) {
-    const entry = resultsBySymbol.get(sym);
-    if (entry) datasets.push(entry);
+    });
   }
 
   const catalog = ALL_SYMBOLS.map((sym) => {

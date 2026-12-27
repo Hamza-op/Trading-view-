@@ -370,7 +370,18 @@ export const DataManagerModal: React.FC = () => {
                     <React.Fragment key={inst.id}>
                       <tr className="hover:bg-[#2E2E2E]/30 transition-colors">
                         <td className="py-2.5 px-3">
-                          <div className="font-semibold text-[#F2F2F2]">{inst.ticker}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-[#F2F2F2]">{inst.ticker}</span>
+                            <span
+                              className={`px-1 py-px rounded text-[9.5px] font-semibold uppercase tracking-wide ${
+                                inst.exchange === 'SAXO'
+                                  ? 'bg-[#0EA5E9]/15 text-[#38BDF8] border border-[#0EA5E9]/30'
+                                  : 'bg-white/[0.06] text-[#9598A1]'
+                              }`}
+                            >
+                              {inst.exchange}
+                            </span>
+                          </div>
                           <div className="text-[10px] text-[#9598A1] font-mono">{inst.id}</div>
                         </td>
                         <td className="py-2.5 px-2">

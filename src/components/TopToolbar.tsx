@@ -27,7 +27,7 @@ import {
   User,
 } from 'lucide-react';
 import { ChartType, LayoutMode, Timeframe } from '../data/types';
-import { INSTRUMENT_LIST, TIMEFRAMES, getDisplayTicker } from '../data/instruments';
+import { INSTRUMENT_LIST, INSTRUMENTS, TIMEFRAMES, getDisplayTicker, isUsdJpySymbol } from '../data/instruments';
 import { prefetchChartWindow } from '../data/marketClient';
 import { useTradingStore } from '../store/useTradingStore';
 
@@ -302,7 +302,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
           data-testid="toolbar-symbol-btn"
           onClick={handleOpenSymbolSearch}
           title={isBlindHidden ? 'Symbol hidden during Blind Mode' : 'Symbol Search (Ctrl+K)'}
-          className={`tv-btn min-w-0 shrink !px-1.5 sm:!px-2.5 max-w-[112px] sm:max-w-none !gap-1 sm:!gap-1.5 ${isBlindHidden ? '!text-[#F7A600]' : ''}`}
+          className={`tv-btn min-w-0 shrink !px-1.5 sm:!px-2.5 max-w-[144px] sm:max-w-none !gap-1 sm:!gap-1.5 ${isBlindHidden ? '!text-[#F7A600]' : ''}`}
         >
           {isBlindHidden ? (
             <EyeOff className="w-[16px] h-[16px] sm:w-[18px] sm:h-[18px] shrink-0" strokeWidth={1.5} />
@@ -310,9 +310,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
             <Search className="w-[16px] h-[16px] sm:w-[18px] sm:h-[18px] text-[#DBDBDB] shrink-0" strokeWidth={1.5} />
           )}
           <span className="font-semibold text-[12.5px] sm:text-[14px] text-[#F2F2F2] uppercase truncate">{displayTicker}</span>
+          {!isBlindHidden && INSTRUMENTS[activePane.symbol]?.exchange && (
+            <span
+              className={`px-1 py-px rounded text-[9px] sm:text-[10px] font-semibold uppercase tracking-wide shrink-0 leading-tight ${
+                INSTRUMENTS[activePane.symbol].exchange === 'SAXO'
+                  ? 'bg-[#0EA5E9]/18 text-[#38BDF8] border border-[#0EA5E9]/35'
+                  : 'hidden sm:inline-flex bg-white/[0.06] text-[#9598A1]'
+              }`}
+            >
+              {INSTRUMENTS[activePane.symbol].exchange}
+            </span>
+          )}
         </button>
 
-        {!isBlindHidden && activePane.symbol === 'USDJPY' && (
+        {!isBlindHidden && isUsdJpySymbol(activePane.symbol) && (
           <button
             type="button"
             onClick={() => togglePaneInvertJpyUsd(activePane.id)}

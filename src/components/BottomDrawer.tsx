@@ -17,7 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Candle, ClosedTrade, DataProvenance, SavedRun, SymbolId, Timeframe } from '../data/types';
-import { INSTRUMENTS, formatPrice, invertCandles } from '../data/instruments';
+import { INSTRUMENTS, formatPrice, invertCandles, isUsdJpySymbol } from '../data/instruments';
 import { getImportedChartCandles } from '../data/realDatasetHelpers';
 import { fetchChartCandlesWindow, getSymbolProvenance } from '../data/marketClient';
 import { persistence } from '../data/db';
@@ -479,7 +479,7 @@ export const BottomDrawer: React.FC = () => {
         customDatasets[activePane.symbol]
       );
     }
-    if (activePane.symbol === 'USDJPY' && activePane.invertJpyUsd) {
+    if (isUsdJpySymbol(activePane.symbol) && activePane.invertJpyUsd) {
       candles = invertCandles(candles);
     }
     if (candles.length < 20) {

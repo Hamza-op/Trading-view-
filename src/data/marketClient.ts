@@ -18,8 +18,8 @@ import {
 import { TIMEFRAME_SECONDS } from './instruments';
 import {
   fetchTvScannerQuotes,
+  hasTvScannerMapping,
   TV_SCANNER_NON_CRYPTO_SYMBOLS,
-  TV_SCANNER_TICKERS,
 } from './tvScanner';
 import { getStaticLive1mBars, recordStaticLive1mBar } from './liveFeedClient';
 import {
@@ -96,6 +96,22 @@ const STATIC_SYMBOL_SLUG: Record<SymbolId, string> = {
   VOO: 'voo',
   DIA: 'dia',
   AGG: 'agg',
+  'SAXO:XAUUSD': 'xauusd',
+  'SAXO:XAGUSD': 'xagusd',
+  'SAXO:USOIL': 'usoil',
+  'SAXO:EURUSD': 'eurusd',
+  'SAXO:GBPUSD': 'gbpusd',
+  'SAXO:USDJPY': 'usdjpy',
+  'SAXO:AUDUSD': 'audusd',
+  'SAXO:NZDUSD': 'nzdusd',
+  'SAXO:USDCAD': 'usdcad',
+  'SAXO:USDCHF': 'usdchf',
+  'SAXO:EURGBP': 'eurgbp',
+  'SAXO:US500': 'us500',
+  'SAXO:US30': 'us30',
+  'SAXO:NAS100': 'ustec',
+  'SAXO:DE40': 'de30',
+  'SAXO:UK100': 'uk100',
 };
 
 const BINANCE_REST_HOSTS = [
@@ -789,7 +805,7 @@ export async function fetchLatestQuoteForSymbol(symbol: SymbolId): Promise<{
       } catch {
         // Fallback to cached snapshot quote
       }
-    } else if (TV_SCANNER_TICKERS[symbol]) {
+    } else if (hasTvScannerMapping(symbol)) {
       const quotes = await fetchTvScannerQuotes([symbol], 2500);
       const tvQ = quotes.get(symbol);
       if (tvQ) {
@@ -1089,7 +1105,7 @@ export async function fetchChartCandlesWindow(params: {
             : Promise.resolve({ bars: [] as Candle[], bid: null, ask: null });
 
           const tvTask =
-            symbol !== 'BTCUSD' && TV_SCANNER_TICKERS[symbol]
+            symbol !== 'BTCUSD' && hasTvScannerMapping(symbol)
               ? withSoftTimeout(
                   fetchTvScannerQuotes(TV_SCANNER_NON_CRYPTO_SYMBOLS, 2500).catch(() => new Map()),
                   enrichTimeoutMs,
@@ -1100,15 +1116,20 @@ export async function fetchChartCandlesWindow(params: {
           const [duka, quotes] = await Promise.all([dukaTask, tvTask]);
 
           if (duka.bars.length > 0) {
-            // If USTEC static LTF snapshot had stale cash-only Yahoo bars, prefer clean 24/5 Dukascopy bars
-            if (symbol === 'USTEC' && isIntraday && gapSec > 6 * 3600 && duka.bars.length >= 200) {
+            // If USTEC/SAXO:NAS100 static LTF snapshot had stale cash-only bars, prefer clean 24/5 Dukascopy bars
+            if (
+              (symbol === 'USTEC' || symbol === 'SAXO:NAS100') &&
+              isIntraday &&
+              gapSec > 6 * 3600 &&
+              duka.bars.length >= 200
+            ) {
               const earliestDuka = duka.bars[0].time;
               const prefix = mergedLive.filter((b) => b.time < earliestDuka);
               mergedLive = mergeCandlesByTimestamp(prefix, duka.bars);
             } else {
               mergedLive = mergeCandlesByTimestamp(mergedLive, duka.bars);
             }
-            if (symbol === 'USTEC') {
+            if (!quotes.get(symbol)) {
               const lastDuka = duka.bars[duka.bars.length - 1];
               const prevClose = latestCloseCache.get(symbol)?.prevClose ?? lastDuka.open;
               latestCloseCache.set(symbol, {
