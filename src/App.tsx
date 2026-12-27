@@ -6,6 +6,7 @@ import { useTradingStore } from './store/useTradingStore';
 import { ChartViewport } from './chart/ChartViewport';
 import { isQuickIntervalStartKey } from './chart/intervalParser';
 import { TopToolbar } from './components/TopToolbar';
+import { WorkspaceTabBar } from './components/WorkspaceTabBar';
 import { QuickTimeframeStrip } from './components/QuickTimeframeStrip';
 import { LeftDrawingToolbar } from './components/LeftDrawingToolbar';
 import { FloatingFavoritesBar } from './components/FloatingFavoritesBar';
@@ -62,12 +63,10 @@ export default function App() {
   const orderPanelOpen = useTradingStore((s) => s.orderPanelOpen);
   const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
   const workspaceView = useTradingStore((s) => s.workspaceView);
-  const splitRatio = useTradingStore((s) => s.splitRatio);
-  const setSplitRatio = useTradingStore((s) => s.setSplitRatio);
+  const isNotebook = workspaceView === 'notebook';
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickIntervalValue, setQuickIntervalValue] = useState<string | null>(null);
-  const splitRowRef = useRef<HTMLDivElement | null>(null);
 
   const hydrateFromIndexedDB = useTradingStore((s) => s.hydrateFromIndexedDB);
   const showToast = useTradingStore((s) => s.showToast);
@@ -103,25 +102,6 @@ export default function App() {
     const fn = candleExtractorsRef.current[id] ?? Object.values(candleExtractorsRef.current)[0];
     return fn ? fn() : null;
   }, []);
-
-  const handleStartSplitResize = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      const onMove = (ev: PointerEvent) => {
-        const rect = splitRowRef.current?.getBoundingClientRect();
-        if (!rect || rect.width < 200) return;
-        const ratio = (ev.clientX - rect.left) / rect.width;
-        setSplitRatio(ratio);
-      };
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    },
-    [setSplitRatio]
-  );
 
   const captureActiveChart = useCallback((): string | null => {
     const st = useTradingStore.getState();
@@ -355,16 +335,10 @@ export default function App() {
         return;
       }
 
-      // Alt+N -> Toggle Chart / Split / Studio Notebook view
+      // Alt+N -> Toggle between Chart and Notebook tabs
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        const nextView =
-          st.workspaceView === 'chart'
-            ? 'split'
-            : st.workspaceView === 'split'
-            ? 'notebook'
-            : 'chart';
-        st.setWorkspaceView(nextView);
+        st.setWorkspaceView(st.workspaceView === 'notebook' ? 'chart' : 'notebook');
         return;
       }
 
@@ -892,139 +866,94 @@ export default function App() {
 
   return (
     <ErrorBoundary scope="QuantReplay Workspace">
-    <div className="h-[100dvh] w-full flex flex-col overflow-hidden bg-[#2E2E2E] text-[#DBDBDB] gap-[2px] md:gap-[4px]">
-      {/* Top Toolbar */}
-      <TopToolbar onSnapshot={handleSnapshot} />
+    <div
+      className={`h-[100dvh] w-full flex flex-col overflow-hidden text-[#DBDBDB] ${
+        isNotebook ? 'bg-[#0F1115]' : 'bg-[#2E2E2E] gap-[2px] md:gap-[4px]'
+      }`}
+    >
+      {/* Clean Dedicated Top-Level Tabs: Chart | Notebook */}
+      <WorkspaceTabBar />
 
-      {/* Main Workspace Row */}
-      <div className="flex-1 flex min-h-0 min-w-0 relative gap-[4px]">
-        {/* Left Drawing Toolbar (hidden in full-screen Notebook mode and on mobile Split mode) */}
-        {workspaceView !== 'notebook' && (
-          <div className={workspaceView === 'split' ? 'hidden md:flex shrink-0' : 'flex shrink-0'}>
-            <LeftDrawingToolbar />
-          </div>
-        )}
+      {/* Chart Tab: Top Toolbar + Full TradingView Chart Workspace (kept mounted hidden on Notebook for 0ms switching & Capture Visible) */}
+      <div className={isNotebook ? 'hidden' : 'flex-1 flex flex-col min-h-0 min-w-0 gap-[2px] md:gap-[4px]'}>
+        <TopToolbar onSnapshot={handleSnapshot} />
 
-        {/* Center Workspace: Chart-only | Resizable Split (Chart + Studio Notebook) | Full Studio Notebook */}
-        <div
-          ref={splitRowRef}
-          className={`flex-1 flex min-w-0 min-h-0 relative ${
-            workspaceView === 'split' ? 'flex-col md:flex-row' : 'flex-row'
-          }`}
-        >
-          {/* Live Chart Column */}
-          {workspaceView !== 'notebook' && (
-            <main
-              style={
-                workspaceView === 'split'
-                  ? { flexBasis: `${Math.round(splitRatio * 100)}%` }
-                  : undefined
-              }
-              className={`flex flex-col min-w-0 min-h-0 relative gap-[2px] md:gap-[4px] ${
-                workspaceView === 'split'
-                  ? 'h-[46%] md:h-full md:shrink-0 md:grow-0'
-                  : 'flex-1'
-              }`}
-            >
-              <QuickTimeframeStrip />
-              <div className={`flex-1 min-h-0 grid gap-[3px] bg-[#2E2E2E] ${gridClass}`}>
-                {visiblePanes.map((pane, idx) => (
-                  <div
-                    key={pane.id}
-                    className={`flex min-w-0 min-h-0 ${
-                      layoutMode === '3' && idx === 0 ? 'md:row-span-2' : ''
-                    }`}
-                  >
-                    <ErrorBoundary
-                      scope={`Chart (${pane.symbol})`}
-                      compact
-                      onResetExtra={removeAllIndicators}
-                      resetExtraLabel="Clear Indicators & Retry"
-                    >
-                      <ChartViewport
-                        pane={pane}
-                        isActive={pane.id === activePaneId}
-                        onRegisterCapture={registerCapture}
-                        onRegisterCandleExtractor={registerCandleExtractor}
-                      />
-                    </ErrorBoundary>
-                  </div>
-                ))}
-              </div>
+        <div className="flex-1 flex min-h-0 min-w-0 relative gap-[4px]">
+          <LeftDrawingToolbar />
 
-              {/* Collapsible Bottom Analytics / Trading Panel / Journal / Runs / Strategy Drawer */}
-              {workspaceView === 'chart' && (
-                <ErrorBoundary scope="Bottom Drawer" compact>
-                  <BottomDrawer />
-                </ErrorBoundary>
-              )}
-            </main>
-          )}
-
-          {/* Draggable Split Resize Divider */}
-          {workspaceView === 'split' && (
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize Chart and Studio Notebook split"
-              onPointerDown={handleStartSplitResize}
-              className="hidden md:flex w-[6px] shrink-0 cursor-col-resize bg-[#0F1115] hover:bg-[#2962FF]/45 active:bg-[#2962FF]/70 items-center justify-center transition-colors group z-20"
-            >
-              <div className="w-[2px] h-10 rounded-full bg-white/15 group-hover:bg-[#7CA8FF]" />
-            </div>
-          )}
-
-          {/* Studio Notebook (Notion + Whiteboard + Exact Candle Boards) */}
-          {workspaceView !== 'chart' && (
-            <section
-              aria-label="Studio Notebook"
-              className={`flex-1 flex min-w-0 min-h-0 ${
-                workspaceView === 'split'
-                  ? 'h-[54%] md:h-full border-t md:border-t-0 md:border-l border-white/[0.08]'
-                  : 'h-full'
-              }`}
-            >
-              <ErrorBoundary scope="Studio Notebook" compact>
-                <Suspense
-                  fallback={
-                    <div className="flex-1 flex items-center justify-center bg-[#0F1115] text-[12.5px] text-[#8B909B]">
-                      Loading Studio Playbook...
-                    </div>
-                  }
+          <main className="flex-1 flex flex-col min-w-0 min-h-0 relative gap-[2px] md:gap-[4px]">
+            <QuickTimeframeStrip />
+            <div className={`flex-1 min-h-0 grid gap-[3px] bg-[#2E2E2E] ${gridClass}`}>
+              {visiblePanes.map((pane, idx) => (
+                <div
+                  key={pane.id}
+                  className={`flex min-w-0 min-h-0 ${
+                    layoutMode === '3' && idx === 0 ? 'md:row-span-2' : ''
+                  }`}
                 >
-                  <NotebookStudio onExtractVisibleCandles={extractActiveChartCandles} />
-                </Suspense>
-              </ErrorBoundary>
-            </section>
+                  <ErrorBoundary
+                    scope={`Chart (${pane.symbol})`}
+                    compact
+                    onResetExtra={removeAllIndicators}
+                    resetExtraLabel="Clear Indicators & Retry"
+                  >
+                    <ChartViewport
+                      pane={pane}
+                      isActive={pane.id === activePaneId}
+                      onRegisterCapture={registerCapture}
+                      onRegisterCandleExtractor={registerCandleExtractor}
+                    />
+                  </ErrorBoundary>
+                </div>
+              ))}
+            </div>
+
+            <ErrorBoundary scope="Bottom Drawer" compact>
+              <BottomDrawer />
+            </ErrorBoundary>
+          </main>
+
+          {orderPanelOpen && (
+            <ErrorBoundary scope="Order Panel" compact>
+              <Suspense fallback={null}>
+                <OrderPanel onCaptureScreenshot={captureActiveChart} />
+              </Suspense>
+            </ErrorBoundary>
           )}
+
+          {rightSidebarOpen && (
+            <ErrorBoundary scope="Right Sidebar" compact>
+              <Suspense fallback={null}>
+                <RightSidebar />
+              </Suspense>
+            </ErrorBoundary>
+          )}
+
+          <RightToolRail />
         </div>
-
-        {/* Docked TradingView Order Panel (never obscures price axis or on-chart pills!) */}
-        {workspaceView === 'chart' && orderPanelOpen && (
-          <ErrorBoundary scope="Order Panel" compact>
-            <Suspense fallback={null}>
-              <OrderPanel onCaptureScreenshot={captureActiveChart} />
-            </Suspense>
-          </ErrorBoundary>
-        )}
-
-        {/* Collapsible Right Sidebar (Watchlist / Alerts / Object Tree / Data Window) */}
-        {workspaceView === 'chart' && rightSidebarOpen && (
-          <ErrorBoundary scope="Right Sidebar" compact>
-            <Suspense fallback={null}>
-              <RightSidebar />
-            </Suspense>
-          </ErrorBoundary>
-        )}
-
-        {/* Far-Right Vertical Tool Rail */}
-        <RightToolRail />
       </div>
 
-      {/* Floating Overlays & Modals */}
-      {workspaceView !== 'notebook' && <FloatingFavoritesBar />}
-      <FloatingPropertiesBar />
-      <ReplayBar />
+      {/* Notebook Tab: Clean Full-Screen Studio Notebook (Zero Chart Chrome) */}
+      {isNotebook && (
+        <section aria-label="Notebook" className="flex-1 flex min-w-0 min-h-0 h-full">
+          <ErrorBoundary scope="Notebook" compact>
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center bg-[#0F1115] text-[12.5px] text-[#8B909B]">
+                  Loading Notebook...
+                </div>
+              }
+            >
+              <NotebookStudio onExtractVisibleCandles={extractActiveChartCandles} />
+            </Suspense>
+          </ErrorBoundary>
+        </section>
+      )}
+
+      {/* Chart-Only Floating Overlays */}
+      {!isNotebook && <FloatingFavoritesBar />}
+      {!isNotebook && <FloatingPropertiesBar />}
+      {!isNotebook && <ReplayBar />}
       <ErrorBoundary scope="Modal Dialog" compact onResetExtra={() => setActiveModal(null)} resetExtraLabel="Close Modal">
         {activeModal &&
           activeModal !== 'data_manager' &&

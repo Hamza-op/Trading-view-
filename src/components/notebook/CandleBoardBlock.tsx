@@ -75,7 +75,7 @@ export const CandleBoardBlock: React.FC<CandleBoardBlockProps> = ({
   onJumpToChart,
 }) => {
   const board = block.candleBoard ?? {
-    title: 'Real Chart Example',
+    title: '',
     caption: '',
     height: 400,
     clip: null,
@@ -452,7 +452,7 @@ export const CandleBoardBlock: React.FC<CandleBoardBlockProps> = ({
                 candleBoard: { ...(b.candleBoard ?? board), title: e.target.value },
               }))
             }
-            placeholder="Candle Example Title..."
+            placeholder="Board title..."
             className="bg-transparent text-[13px] font-semibold text-[#F1F5F9] placeholder-[#6B7280] outline-none w-0 flex-1 min-w-[80px] truncate"
           />
           {clip && (
@@ -527,12 +527,9 @@ export const CandleBoardBlock: React.FC<CandleBoardBlockProps> = ({
           <div className="w-10 h-10 rounded-2xl bg-[#2962FF]/12 border border-[#2962FF]/30 flex items-center justify-center mb-2.5">
             <Scissors className="w-4 h-4 text-[#7CA8FF]" />
           </div>
-          <h4 className="text-[13.5px] font-semibold text-[#F1F5F9] mb-1">
-            Drop Real Chart Candles Here
+          <h4 className="text-[13px] font-semibold text-[#F1F5F9] mb-3">
+            Candle Board
           </h4>
-          <p className="text-[11.5px] text-[#8B909B] max-w-[380px] mb-4 leading-relaxed">
-            Grab exact OHLC bars from your chart as crisp vector candles—then draw BOS lines, FVG zones, arrows &amp; replay bar-by-bar.
-          </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
@@ -895,7 +892,7 @@ export const CandleBoardBlock: React.FC<CandleBoardBlockProps> = ({
                   candleBoard: { ...(b.candleBoard ?? board), caption: e.target.value },
                 }))
               }
-              placeholder="Add explanation caption for this real market example..."
+              placeholder="Add caption or notes..."
               className="w-full bg-transparent text-[11.5px] text-[#94A3B8] placeholder-[#525866] outline-none"
             />
           </div>

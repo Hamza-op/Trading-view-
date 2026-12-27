@@ -292,15 +292,15 @@ export const CandleCaptureOverlay: React.FC<CandleCaptureOverlayProps> = ({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      className="absolute inset-0 z-[36] cursor-crosshair select-none bg-[#090B10]/45 backdrop-blur-[0.5px]"
+      className="absolute inset-0 z-[36] cursor-crosshair select-none touch-none bg-[#090B10]/45 backdrop-blur-[0.5px]"
     >
       {/* Top Studio HUD Control Pill */}
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#14161B]/95 border border-[#2962FF]/50 shadow-[0_12px_36px_rgba(0,0,0,0.65)] max-w-[95%]">
-        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#F1F5F9] px-1">
-          <Scissors className="w-3.5 h-3.5 text-[#7CA8FF]" />
+      <div className="absolute top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#14161B]/95 border border-[#2962FF]/50 shadow-[0_12px_36px_rgba(0,0,0,0.65)] max-w-[96%]">
+        <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-semibold text-[#F1F5F9] px-1">
+          <Scissors className="w-3.5 h-3.5 text-[#7CA8FF] shrink-0" />
           {selectionBounds
-            ? `${selectionBounds.count} exact candles · ${ticker} ${timeframe}`
-            : `Drag across chart to pick exact candles (${ticker} ${timeframe})`}
+            ? `${selectionBounds.count} candles · ${ticker} ${timeframe}`
+            : `Drag to pick candles (${ticker} ${timeframe})`}
         </span>
 
         <button
@@ -333,7 +333,7 @@ export const CandleCaptureOverlay: React.FC<CandleCaptureOverlayProps> = ({
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#2962FF] hover:bg-[#1E53E5] text-white shadow-[0_2px_10px_rgba(41,98,255,0.45)] transition-colors"
           >
             <Check className="w-3.5 h-3.5" />
-            Insert {selectionBounds.count} Candles
+            Insert {selectionBounds.count}
           </button>
         )}
 
@@ -341,9 +341,10 @@ export const CandleCaptureOverlay: React.FC<CandleCaptureOverlayProps> = ({
           type="button"
           onClick={onCancel}
           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-[#9598A1] hover:text-white hover:bg-white/10 transition-colors"
-          title="Cancel capture (Esc)"
+          title="Cancel and return to Notebook (Esc)"
         >
           <X className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Cancel</span>
         </button>
       </div>
 

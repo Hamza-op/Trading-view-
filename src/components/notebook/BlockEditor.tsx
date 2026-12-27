@@ -258,7 +258,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   let numberedCounter = 0;
 
   return (
-    <div className="space-y-1.5 pb-16">
+    <div data-block-editor="true" className="space-y-1.5 pb-16">
       {blocks.map((block, idx) => {
         if (block.type === 'numbered_list') {
           numberedCounter += 1;
@@ -395,6 +395,46 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
             {/* Block Body */}
             <div className="flex-1 min-w-0 relative">
+              {(block.type === 'candle_board' ||
+                block.type === 'whiteboard' ||
+                block.type === 'table' ||
+                block.type === 'divider' ||
+                block.type === 'columns' ||
+                block.type === 'trade_embed') && (
+                <div className="sm:hidden flex items-center justify-end gap-1 mb-1">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => {
+                      if (idx > 0) onMoveBlock(block.id, blocks[idx - 1].id);
+                    }}
+                    aria-label="Move block up"
+                    className="p-1 rounded-md bg-white/[0.04] text-[#8B909B] hover:text-white disabled:opacity-30"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === blocks.length - 1}
+                    onClick={() => {
+                      if (idx < blocks.length - 1) onMoveBlock(block.id, blocks[idx + 1].id);
+                    }}
+                    aria-label="Move block down"
+                    className="p-1 rounded-md bg-white/[0.04] text-[#8B909B] hover:text-white disabled:opacity-30"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteBlock(block.id)}
+                    aria-label="Delete block"
+                    className="p-1 rounded-md bg-white/[0.04] text-[#F87171] hover:bg-[#F23645]/15"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+
               {block.type === 'heading1' && (
                 <AutoTextarea
                   value={block.content}
@@ -439,7 +479,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                   value={block.content}
                   onChange={(v) => handleTextChange(block, v)}
                   onKeyDown={(e) => handleTextKeyDown(block, idx, e)}
-                  placeholder="Type '/' for blocks, real chart candles, whiteboards, or start writing..."
+                  placeholder="Type '/' for commands, or start writing..."
                   className="text-[13.5px] text-[#D1D5DB] placeholder-[#4B5563] leading-relaxed py-0.5"
                   inputRef={(el) => {
                     blockInputsRef.current[block.id] = el;
@@ -641,7 +681,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                     <AutoTextarea
                       value={block.content}
                       onChange={(v) => onUpdateBlock(block.id, (b) => ({ ...b, content: v }))}
-                      placeholder="// IF sweep(PDL) AND close > swingHigh THEN enter(FVG_50)"
+                      placeholder="Write code or formula..."
                       className="font-mono text-[12px] text-[#E2E8F0] placeholder-[#4B5563] leading-relaxed"
                       inputRef={(el) => {
                         blockInputsRef.current[block.id] = el;

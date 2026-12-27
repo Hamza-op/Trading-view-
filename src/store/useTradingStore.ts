@@ -56,6 +56,7 @@ import {
   nextNotebookId,
   sanitizeCapturedClip,
   sanitizeNotebookPagesForSync,
+  stripUntouchedLegacyExamplePages,
 } from '../data/notebookTemplates';
 import {
   INSTRUMENT_LIST,
@@ -1430,16 +1431,46 @@ function profileToStorePatch(profile: UserProfileData): Partial<TradingState> {
     highlightedTradeId: null,
     strategies: mergedStrategies,
     ...(Array.isArray(profile.notebookPages) && profile.notebookPages.length > 0
-      ? {
-          notebookPages: sanitizeNotebookPagesForSync(profile.notebookPages),
-          activeNotebookPageId:
-            profile.activeNotebookPageId &&
-            profile.notebookPages.some((p) => p.id === profile.activeNotebookPageId)
-              ? profile.activeNotebookPageId
-              : profile.notebookPages[0].id,
-        }
+      ? (() => {
+          const cleaned = stripUntouchedLegacyExamplePages(
+            sanitizeNotebookPagesForSync(profile.notebookPages)
+          );
+          return {
+            notebookPages: cleaned,
+            activeNotebookPageId:
+              profile.activeNotebookPageId &&
+              cleaned.some((p) => p.id === profile.activeNotebookPageId)
+                ? profile.activeNotebookPageId
+                : cleaned[0].id,
+          };
+        })()
       : {}),
   };
+}
+
+function getInitialWorkspaceViewFromUrl(): WorkspaceViewMode {
+  if (typeof window === 'undefined') return 'chart';
+  try {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    return tab === 'notebook' ? 'notebook' : 'chart';
+  } catch {
+    return 'chart';
+  }
+}
+
+function syncWorkspaceTabUrl(mode: WorkspaceViewMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (mode === 'notebook') {
+      url.searchParams.set('tab', 'notebook');
+    } else {
+      url.searchParams.delete('tab');
+    }
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    // Ignore history API errors in restricted contexts
+  }
 }
 
 // Synchronous browser boot hydration so user's saved profile renders on frame 1 with zero reset flash
@@ -1454,7 +1485,7 @@ const INITIAL_KNOWN_PROFILES = listLocalProfileSummaries();
 const INITIAL_FAVBAR_POS = INITIAL_BOOT_PROFILE?.favoritesBarPos ?? loadLegacyFavBarPos();
 const INITIAL_NOTEBOOK_PAGES =
   INITIAL_BOOT_PROFILE?.notebookPages && INITIAL_BOOT_PROFILE.notebookPages.length > 0
-    ? sanitizeNotebookPagesForSync(INITIAL_BOOT_PROFILE.notebookPages)
+    ? stripUntouchedLegacyExamplePages(sanitizeNotebookPagesForSync(INITIAL_BOOT_PROFILE.notebookPages))
     : createInitialNotebookPages();
 
 const INITIAL_MERGED_PANES: ChartPaneState[] =
@@ -1670,7 +1701,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   chartJumpEvent: null,
   drawingClipboard: [],
 
-  workspaceView: 'chart',
+  workspaceView: getInitialWorkspaceViewFromUrl(),
   splitRatio: 0.5,
   notebookPages: INITIAL_NOTEBOOK_PAGES,
   activeNotebookPageId:
@@ -1794,7 +1825,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
           idbNotebook.length > 0 &&
           !(hasBootProfile && INITIAL_BOOT_PROFILE?.notebookPages && INITIAL_BOOT_PROFILE.notebookPages.length > 0)
             ? (() => {
-                const cleanPages = sanitizeNotebookPagesForSync(idbNotebook);
+                const cleanPages = stripUntouchedLegacyExamplePages(
+                  sanitizeNotebookPagesForSync(idbNotebook)
+                );
                 return cleanPages.length > 0
                   ? {
                       notebookPages: cleanPages,
@@ -5291,11 +5324,14 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     })),
 
   // --- STUDIO NOTEBOOK & EXACT CHART CANDLE CAPTURE ---
-  setWorkspaceView: (mode) =>
+  setWorkspaceView: (mode) => {
+    const resolved: WorkspaceViewMode = mode === 'notebook' || mode === 'split' ? 'notebook' : 'chart';
+    syncWorkspaceTabUrl(resolved);
     set((state) => ({
-      workspaceView: mode,
-      candleCaptureRequest: mode === 'notebook' ? null : state.candleCaptureRequest,
-    })),
+      workspaceView: resolved,
+      candleCaptureRequest: resolved === 'notebook' ? null : state.candleCaptureRequest,
+    }));
+  },
 
   setSplitRatio: (ratio) =>
     set({
@@ -5451,8 +5487,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const resolvedPageId =
       targetPageId || state.activeNotebookPageId || state.notebookPages[0]?.id || '';
     if (!resolvedPageId) return;
+    syncWorkspaceTabUrl('chart');
     set({
-      workspaceView: state.workspaceView === 'notebook' ? 'split' : state.workspaceView,
+      workspaceView: 'chart',
       candleCaptureRequest: {
         active: true,
         targetPageId: resolvedPageId,
@@ -5463,13 +5500,17 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     get().showToast('Drag across the chart to pick exact candles — or click Capture Visible', 'info');
   },
 
-  cancelCandleCapture: () => set({ candleCaptureRequest: null }),
+  cancelCandleCapture: () => {
+    syncWorkspaceTabUrl('notebook');
+    set({ candleCaptureRequest: null, workspaceView: 'notebook' });
+  },
 
   completeCandleCapture: (rawClip, explicitTarget) => {
     const clip = sanitizeCapturedClip(rawClip);
     if (!clip) {
       get().showToast('No candles found in selected range', 'warning');
-      set({ candleCaptureRequest: null });
+      syncWorkspaceTabUrl('notebook');
+      set({ candleCaptureRequest: null, workspaceView: 'notebook' });
       return;
     }
     const state = get();
@@ -5488,6 +5529,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const spec = INSTRUMENTS[clip.symbol];
     const ticker = spec?.ticker ?? clip.symbol;
 
+    syncWorkspaceTabUrl('notebook');
     set((s) => {
       const nextPages = s.notebookPages.map((p) => {
         if (p.id !== targetPageId) return p;
@@ -5500,7 +5542,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
                 ? {
                     ...b,
                     candleBoard: {
-                      title: b.candleBoard?.title || `${ticker} ${clip.timeframe} Example`,
+                      title: b.candleBoard?.title || `${ticker} ${clip.timeframe}`,
                       caption: b.candleBoard?.caption ?? '',
                       height: b.candleBoard?.height ?? 420,
                       clip,
@@ -5565,7 +5607,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         notebookPages: nextPages,
         activeNotebookPageId: targetPageId,
         candleCaptureRequest: null,
-        workspaceView: s.workspaceView === 'chart' ? 'split' : s.workspaceView,
+        workspaceView: 'notebook',
       };
     });
 
@@ -5575,8 +5617,9 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   jumpChartToClip: (symbol, timeframe, timestamp) => {
     const state = get();
     const paneId = state.activePaneId;
-    if (state.workspaceView === 'notebook') {
-      set({ workspaceView: 'split' });
+    syncWorkspaceTabUrl('chart');
+    if (state.workspaceView !== 'chart') {
+      set({ workspaceView: 'chart' });
     }
     state.setPaneSymbol(paneId, symbol);
     state.setPaneTimeframe(paneId, timeframe);
@@ -5595,6 +5638,33 @@ if (typeof window !== 'undefined') {
   let workspaceLocalTimer: ReturnType<typeof setTimeout> | null = null;
   let coreLocalTimer: ReturnType<typeof setTimeout> | null = null;
   let notebookIdbTimer: ReturnType<typeof setTimeout> | null = null;
+  let suppressNotebookBroadcast = false;
+  const notebookBroadcastChannel =
+    typeof BroadcastChannel !== 'undefined'
+      ? new BroadcastChannel('quantreplay-notebook-sync')
+      : null;
+
+  if (notebookBroadcastChannel) {
+    notebookBroadcastChannel.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data;
+      if (!msg || msg.type !== 'notebook_pages_updated' || !Array.isArray(msg.pages)) return;
+      const incoming = sanitizeNotebookPagesForSync(msg.pages);
+      if (incoming.length === 0) return;
+      suppressNotebookBroadcast = true;
+      try {
+        const cur = useTradingStore.getState();
+        useTradingStore.setState({
+          notebookPages: incoming,
+          activeNotebookPageId:
+            cur.activeNotebookPageId && incoming.some((p) => p.id === cur.activeNotebookPageId)
+              ? cur.activeNotebookPageId
+              : incoming[0].id,
+        });
+      } finally {
+        suppressNotebookBroadcast = false;
+      }
+    };
+  }
 
   const clearDeferredTimers = () => {
     if (workspaceLocalTimer) {
@@ -5692,7 +5762,19 @@ if (typeof window !== 'undefined') {
       notebookIdbTimer = setTimeout(() => {
         notebookIdbTimer = null;
         const latest = useTradingStore.getState();
-        void persistence.saveNotebook(sanitizeNotebookPagesForSync(latest.notebookPages));
+        const sanitized = sanitizeNotebookPagesForSync(latest.notebookPages);
+        void persistence.saveNotebook(sanitized);
+        if (!suppressNotebookBroadcast && notebookBroadcastChannel) {
+          try {
+            notebookBroadcastChannel.postMessage({
+              type: 'notebook_pages_updated',
+              pages: sanitized,
+              activePageId: latest.activeNotebookPageId,
+            });
+          } catch {
+            // Ignore cross-tab postMessage errors
+          }
+        }
       }, 320);
     }
 

@@ -92,29 +92,28 @@ export function createBlock(
     base.codeLanguage = 'logic';
   } else if (type === 'table') {
     base.table = {
-      headers: ['Confluence', 'Condition', 'Weight'],
+      headers: ['Column 1', 'Column 2', 'Column 3'],
       rows: [
-        ['HTF Bias', 'Daily / 4H structure aligned', 'High'],
-        ['Liquidity Sweep', 'Prior session high/low raided', 'High'],
-        ['Displacement + FVG', 'Strong body close leaving imbalance', 'Required'],
+        ['', '', ''],
+        ['', '', ''],
       ],
     };
   } else if (type === 'columns') {
     base.columns = [
-      [createBlock('heading3', { content: 'Entry Criteria' }), createBlock('bullet_list', { content: 'Liquidity sweep confirmed' })],
-      [createBlock('heading3', { content: 'Invalidation' }), createBlock('bullet_list', { content: 'Close beyond protected swing' })],
+      [createBlock('paragraph', { content: '' })],
+      [createBlock('paragraph', { content: '' })],
     ];
   } else if (type === 'candle_board') {
     base.candleBoard = {
-      title: 'Real Chart Example',
-      caption: 'Click "Pick Exact Candles" or "Capture Visible" to drop live OHLC bars from the chart, then draw zones, arrows & step pins directly on top.',
+      title: '',
+      caption: '',
       height: 400,
       clip: null,
       shapes: [],
     };
   } else if (type === 'whiteboard') {
     base.whiteboard = {
-      title: 'Market Logic Whiteboard',
+      title: '',
       height: 460,
       showGrid: true,
       shapes: [],
@@ -126,183 +125,14 @@ export function createBlock(
 }
 
 export function createPageFromTemplate(
-  templateId: NotebookTemplateId = 'blank',
+  _templateId: NotebookTemplateId = 'blank',
   parentId: string | null = null
 ): NotebookPage {
   const now = Date.now();
-  if (templateId === 'setup_playbook') {
-    return {
-      id: nextNotebookId('page'),
-      parentId,
-      title: 'A+ Liquidity Sweep Setup Playbook',
-      icon: '🎯',
-      coverAccent: PAGE_COVER_ACCENTS[1],
-      tags: ['Playbook', 'SMC', 'A+ Setup'],
-      favorite: false,
-      createdAt: now,
-      updatedAt: now,
-      blocks: [
-        createBlock('callout', {
-          calloutTone: 'bullish',
-          calloutIcon: '⚡',
-          content: 'Core Thesis: Wait for external liquidity sweep into an HTF POI, confirm displacement with an FVG/OB, then enter on the retracement with stops beyond the sweep.',
-        }),
-        createBlock('heading2', { content: '1. Pre-Trade Checklist' }),
-        createBlock('todo', { content: 'HTF (4H / 1H) directional bias & draw on liquidity clearly marked', checked: true }),
-        createBlock('todo', { content: 'Session killzone active (London Open or NY AM 08:30–11:00 EST)', checked: false }),
-        createBlock('todo', { content: 'Clean inducement / swing sweep before entry candle closes', checked: false }),
-        createBlock('todo', { content: 'Minimum 2.0R to opposing liquidity pool', checked: false }),
-        createBlock('heading2', { content: '2. Real Market Candle Example' }),
-        createBlock('candle_board', {
-          candleBoard: {
-            title: 'Real Setup Example (Capture from Chart)',
-            caption: 'Use "Select Exact Candles" to brush over a real setup on the chart, then annotate Sweep, BOS, FVG & Entry steps directly on the candles.',
-            height: 420,
-            clip: null,
-            shapes: [],
-          },
-        }),
-        createBlock('heading2', { content: '3. Execution & Risk Matrix' }),
-        createBlock('table', {
-          table: {
-            headers: ['Parameter', 'Rule', 'Notes'],
-            rows: [
-              ['Risk per Trade', '0.5% – 1.0%', 'Cut to 0.5% after 2 consecutive losses'],
-              ['Entry Trigger', '50% CE of FVG or OB open', 'Limit order only after body displacement'],
-              ['Stop Loss', 'Beyond sweep wick + spread buffer', 'Never widen SL after entry'],
-              ['Take Profit', 'External Swing High/Low (2R–3R)', 'Partial 50% at 1.5R, trail to BE'],
-            ],
-          },
-        }),
-        createBlock('toggle', {
-          content: 'Invalidation & No-Trade Conditions (Click to expand)',
-          collapsed: false,
-          toggleBody: 'Skip trade if high-impact Red Folder news (CPI/NFP/FOMC) is within 15 minutes, if HTF structure is ranging inside equilibrium, or if displacement candle has >50% opposing wick.',
-        }),
-      ],
-    };
-  }
-
-  if (templateId === 'trade_case_study') {
-    return {
-      id: nextNotebookId('page'),
-      parentId,
-      title: 'Trade Case Study — Execution Breakdown',
-      icon: '📊',
-      coverAccent: PAGE_COVER_ACCENTS[0],
-      tags: ['Review', 'Case Study'],
-      favorite: false,
-      createdAt: now,
-      updatedAt: now,
-      blocks: [
-        createBlock('table', {
-          table: {
-            headers: ['Symbol', 'Session', 'Direction', 'Result (R)', 'Execution Grade'],
-            rows: [['OANDA:XAUUSD', 'NY AM', 'LONG', '+2.4R', 'A']],
-          },
-        }),
-        createBlock('heading2', { content: 'Exact Chart Breakdown' }),
-        createBlock('candle_board', {
-          candleBoard: {
-            title: 'Entry & Management Candles',
-            caption: 'Capture the exact candles from your chart and add numbered step pins (①②③) to walk through your reasoning.',
-            height: 420,
-            clip: null,
-            shapes: [],
-          },
-        }),
-        createBlock('columns', {
-          columns: [
-            [
-              createBlock('heading3', { content: 'What Went Right' }),
-              createBlock('bullet_list', { content: 'Waited patiently for sweep + candle close' }),
-              createBlock('bullet_list', { content: 'Followed pre-defined TP without early exit' }),
-            ],
-            [
-              createBlock('heading3', { content: 'What To Improve' }),
-              createBlock('bullet_list', { content: 'Check DXY / SMT divergence earlier on 15m' }),
-            ],
-          ],
-        }),
-        createBlock('quote', {
-          content: 'A good trade is defined by process fidelity, not by the random outcome of a single sample.',
-        }),
-      ],
-    };
-  }
-
-  if (templateId === 'logic_whiteboard') {
-    return {
-      id: nextNotebookId('page'),
-      parentId,
-      title: 'Market Logic & Structure Whiteboard',
-      icon: '🎨',
-      coverAccent: PAGE_COVER_ACCENTS[4],
-      tags: ['Whiteboard', 'Logic'],
-      favorite: false,
-      createdAt: now,
-      updatedAt: now,
-      blocks: [
-        createBlock('callout', {
-          calloutTone: 'info',
-          calloutIcon: '✏️',
-          content: 'Sketch schematic market models with Ideal Candles, FVG zones, arrows, and step badges — or drop multiple real chart candle clips directly onto the board for side-by-side comparison.',
-        }),
-        createBlock('whiteboard', {
-          whiteboard: {
-            title: 'Strategy Logic Canvas',
-            height: 540,
-            showGrid: true,
-            shapes: [],
-            candleCards: [],
-          },
-        }),
-        createBlock('heading3', { content: 'Logic Notes' }),
-        createBlock('paragraph', { content: 'Type / to add checklists, tables, or another candle board below...' }),
-      ],
-    };
-  }
-
-  if (templateId === 'weekly_review') {
-    return {
-      id: nextNotebookId('page'),
-      parentId,
-      title: 'Weekly Performance & Psychology Review',
-      icon: '🧠',
-      coverAccent: PAGE_COVER_ACCENTS[3],
-      tags: ['Weekly', 'Psychology'],
-      favorite: false,
-      createdAt: now,
-      updatedAt: now,
-      blocks: [
-        createBlock('table', {
-          table: {
-            headers: ['Metric', 'This Week', 'Target', 'Status'],
-            rows: [
-              ['Total Trades', '0', '5 – 12', 'On Track'],
-              ['Win Rate', '—', '>= 45%', '—'],
-              ['Net R-Multiple', '0.0R', '+4.0R', '—'],
-              ['Rule Adherence', '100%', '>= 95%', 'Strong'],
-            ],
-          },
-        }),
-        createBlock('heading2', { content: 'Key Mistakes & Fixes' }),
-        createBlock('toggle', {
-          content: 'Mistake #1 — Entering before displacement candle closes',
-          collapsed: false,
-          toggleBody: 'Fix: Keep candle countdown timer visible and never place market orders mid-candle.',
-        }),
-        createBlock('heading2', { content: 'Next Week Action Plan' }),
-        createBlock('todo', { content: 'Review A+ Playbook 15 minutes before NY Open', checked: false }),
-        createBlock('todo', { content: 'Capture every winning & losing setup as a real candle board', checked: false }),
-      ],
-    };
-  }
-
   return {
     id: nextNotebookId('page'),
     parentId,
-    title: 'Untitled Page',
+    title: '',
     icon: '📄',
     coverAccent: PAGE_COVER_ACCENTS[0],
     tags: [],
@@ -314,10 +144,47 @@ export function createPageFromTemplate(
 }
 
 export function createInitialNotebookPages(): NotebookPage[] {
-  const playbook = createPageFromTemplate('setup_playbook');
-  playbook.favorite = true;
-  const whiteboard = createPageFromTemplate('logic_whiteboard', playbook.id);
-  return [playbook, whiteboard];
+  return [createPageFromTemplate('blank')];
+}
+
+/**
+ * Removes legacy auto-seeded example pages only if they are still untouched
+ * (no captured chart clips, no drawings, and matching original demo copy).
+ */
+export function isUntouchedLegacyExamplePage(page: NotebookPage): boolean {
+  const hasAnyUserCanvasData = page.blocks.some(
+    (b) =>
+      Boolean(b.candleBoard?.clip) ||
+      (b.candleBoard?.shapes?.length ?? 0) > 0 ||
+      (b.whiteboard?.shapes?.length ?? 0) > 0 ||
+      (b.whiteboard?.candleCards?.length ?? 0) > 0
+  );
+  if (hasAnyUserCanvasData) return false;
+
+  if (
+    page.title === 'A+ Liquidity Sweep Setup Playbook' &&
+    page.blocks.some((b) =>
+      b.content.includes('Core Thesis: Wait for external liquidity sweep into an HTF POI')
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    page.title === 'Market Logic & Structure Whiteboard' &&
+    page.blocks.some((b) =>
+      b.content.includes('Sketch schematic market models with Ideal Candles')
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function stripUntouchedLegacyExamplePages(pages: NotebookPage[]): NotebookPage[] {
+  const cleaned = pages.filter((p) => !isUntouchedLegacyExamplePage(p));
+  return cleaned.length > 0 ? cleaned : createInitialNotebookPages();
 }
 
 function roundPrice(v: number): number {

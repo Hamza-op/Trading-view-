@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
-  Columns2,
   Download,
-  Maximize2,
   MoreHorizontal,
   PanelLeft,
   Plus,
@@ -29,14 +27,12 @@ interface NotebookStudioProps {
 }
 
 export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisibleCandles }) => {
-  const workspaceView = useTradingStore((s) => s.workspaceView);
   const notebookPages = useTradingStore((s) => s.notebookPages);
   const activeNotebookPageId = useTradingStore((s) => s.activeNotebookPageId);
   const closedTrades = useTradingStore((s) => s.closedTrades);
   const activeProfileUsername = useTradingStore((s) => s.activeProfileUsername);
   const profileSyncStatus = useTradingStore((s) => s.profileSyncStatus);
 
-  const setWorkspaceView = useTradingStore((s) => s.setWorkspaceView);
   const setActiveNotebookPage = useTradingStore((s) => s.setActiveNotebookPage);
   const createNotebookPage = useTradingStore((s) => s.createNotebookPage);
   const updateNotebookPage = useTradingStore((s) => s.updateNotebookPage);
@@ -52,9 +48,9 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
   const jumpChartToClip = useTradingStore((s) => s.jumpChartToClip);
   const showToast = useTradingStore((s) => s.showToast);
 
-  // Only dock sidebar open automatically on desktop full-screen Notebook (never cover mobile or split!)
+  // Only dock sidebar open automatically on desktop (never cover mobile screen!)
   const [sidebarOpen, setSidebarOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= 1024 && workspaceView === 'notebook'
+    () => typeof window !== 'undefined' && window.innerWidth >= 1024
   );
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [candleMenuOpen, setCandleMenuOpen] = useState(false);
@@ -62,16 +58,6 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
   const [newTagInput, setNewTagInput] = useState('');
   const [addingTag, setAddingTag] = useState(false);
   const headerMenusRef = useRef<HTMLDivElement | null>(null);
-
-  // Automatically collapse sidebar when entering Split view or small screens so content is never crushed
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (window.innerWidth < 1024 || workspaceView === 'split') {
-      setSidebarOpen(false);
-    } else if (workspaceView === 'notebook') {
-      setSidebarOpen(true);
-    }
-  }, [workspaceView]);
 
   // Close header popovers on outside click
   useEffect(() => {
@@ -190,11 +176,11 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
             onClose={() => setSidebarOpen(false)}
             onSelectPage={(id) => {
               setActiveNotebookPage(id);
-              if (window.innerWidth < 1024 || workspaceView === 'split') setSidebarOpen(false);
+              if (window.innerWidth < 1024) setSidebarOpen(false);
             }}
             onCreatePage={(tpl, parentId) => {
               createNotebookPage(tpl, parentId);
-              if (window.innerWidth < 1024 || workspaceView === 'split') setSidebarOpen(false);
+              if (window.innerWidth < 1024) setSidebarOpen(false);
             }}
             onDuplicatePage={(id) => {
               duplicateNotebookPage(id);
@@ -363,27 +349,6 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                         <Download className="w-3.5 h-3.5 text-[#8B909B]" />
                         Export Markdown (.md)
                       </button>
-                      <div className="h-px bg-white/[0.07] my-1" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWorkspaceView(workspaceView === 'notebook' ? 'split' : 'notebook');
-                          setMoreMenuOpen(false);
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-[#E2E8F0] hover:bg-white/[0.06]"
-                      >
-                        {workspaceView === 'notebook' ? (
-                          <>
-                            <Columns2 className="w-3.5 h-3.5 text-[#7CA8FF]" />
-                            Split with Live Chart
-                          </>
-                        ) : (
-                          <>
-                            <Maximize2 className="w-3.5 h-3.5 text-[#7CA8FF]" />
-                            Fullscreen Notebook
-                          </>
-                        )}
-                      </button>
                     </div>
                   )}
                 </div>
@@ -451,6 +416,15 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                     e.target.style.height = `${e.target.scrollHeight}px`;
                     updateNotebookPage(activePage.id, { title: e.target.value });
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      const firstField = e.currentTarget
+                        .closest('[data-notebook-studio="true"]')
+                        ?.querySelector<HTMLTextAreaElement>('[data-block-editor="true"] textarea');
+                      firstField?.focus();
+                    }
+                  }}
                   ref={(el) => {
                     if (el) {
                       el.style.height = 'auto';
@@ -458,7 +432,7 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                     }
                   }}
                   placeholder="Untitled Page"
-                  className="w-full resize-none overflow-hidden bg-transparent text-[21px] sm:text-[28px] font-bold tracking-tight text-[#F8FAFC] placeholder-[#4B5563] outline-none leading-snug"
+                  className="w-full resize-none overflow-hidden bg-transparent py-0.5 text-[21px] sm:text-[28px] font-bold tracking-tight text-[#F8FAFC] placeholder-[#4B5563] outline-none leading-normal"
                 />
               </div>
 

@@ -227,7 +227,7 @@ export const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
   return (
     <div
       onMouseDown={(e) => e.preventDefault()}
-      className="z-50 w-[320px] max-h-[340px] overflow-y-auto rounded-xl bg-[#14161B] border border-white/[0.12] shadow-[0_18px_48px_rgba(0,0,0,0.75)] py-1.5"
+      className="z-50 w-[min(320px,calc(100vw-28px))] max-h-[min(340px,50vh)] overflow-y-auto overscroll-contain rounded-xl bg-[#14161B] border border-white/[0.12] shadow-[0_18px_48px_rgba(0,0,0,0.75)] py-1.5"
     >
       <div className="px-3 py-1 flex items-center justify-between border-b border-white/[0.06] mb-1">
         <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#6B7280]">

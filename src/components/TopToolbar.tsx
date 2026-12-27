@@ -9,18 +9,13 @@ import {
   Camera,
   CandlestickChart,
   ChevronDown,
-  Cloud,
-  CloudOff,
-  Columns2,
   Database,
   EyeOff,
   HelpCircle,
   LayoutGrid,
-  Loader2,
   Maximize,
   Minimize,
   MoreVertical,
-  NotebookPen,
   PanelRight,
   Redo2,
   Rewind,
@@ -33,7 +28,6 @@ import {
 } from 'lucide-react';
 import { ChartType, LayoutMode, Timeframe } from '../data/types';
 import { INSTRUMENT_LIST, TIMEFRAMES, getDisplayTicker } from '../data/instruments';
-import { getAvatarInitials } from '../data/profileStorage';
 import { prefetchChartWindow } from '../data/marketClient';
 import { useTradingStore } from '../store/useTradingStore';
 
@@ -169,18 +163,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
   const setRightSidebarOpen = useTradingStore((s) => s.setRightSidebarOpen);
   const setRightSidebarTab = useTradingStore((s) => s.setRightSidebarTab);
   const setOrderPanelOpen = useTradingStore((s) => s.setOrderPanelOpen);
-  const workspaceView = useTradingStore((s) => s.workspaceView);
-  const setWorkspaceView = useTradingStore((s) => s.setWorkspaceView);
   const activeAlertsCount = useTradingStore((s) => {
     let n = 0;
     for (const a of s.alerts) if (a.active) n++;
     return n;
   });
   const activeProfileUsername = useTradingStore((s) => s.activeProfileUsername);
-  const activeProfileDisplayName = useTradingStore((s) => s.activeProfileDisplayName);
-  const activeProfileAvatarColor = useTradingStore((s) => s.activeProfileAvatarColor);
   const profileSyncStatus = useTradingStore((s) => s.profileSyncStatus);
-  const profileSyncError = useTradingStore((s) => s.profileSyncError);
   const showToast = useTradingStore((s) => s.showToast);
 
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0];
@@ -300,75 +289,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     </div>
   );
 
-  if (workspaceView === 'notebook') {
-    return (
-      <header
-        ref={barRef}
-        className="h-[44px] sm:h-[40px] shrink-0 bg-[#111318] border-b border-white/[0.07] flex items-center justify-between px-2.5 sm:px-3 gap-2 select-none z-[40] w-full"
-      >
-        {/* Left: Profile & Studio Brand */}
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => setActiveModal('profile')}
-            className="inline-flex items-center gap-1.5 px-1.5 py-1 rounded-lg hover:bg-white/[0.06] text-[12px] font-medium text-[#E2E8F0] transition-colors min-w-0"
-            title="Profile & Cloud Sync"
-          >
-            <span
-              className="w-[22px] h-[22px] rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
-              style={{
-                backgroundColor: activeProfileUsername ? activeProfileAvatarColor : '#2A2E39',
-              }}
-            >
-              {activeProfileUsername ? (
-                getAvatarInitials(activeProfileDisplayName || activeProfileUsername)
-              ) : (
-                <User className="w-3 h-3 text-[#CBD5E1]" strokeWidth={1.75} />
-              )}
-            </span>
-            <span className="truncate max-w-[110px]">
-              {activeProfileUsername ? `@${activeProfileUsername}` : 'Playbook'}
-            </span>
-          </button>
-        </div>
-
-        {/* Right: Clean View Switcher */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div
-            role="group"
-            aria-label="Workspace view mode"
-            className="inline-flex items-center p-0.5 rounded-lg bg-[#191C23] border border-white/[0.08]"
-          >
-            {(
-              [
-                { id: 'chart', label: 'Chart', icon: <CandlestickChart className="w-3.5 h-3.5" /> },
-                { id: 'split', label: 'Split', icon: <Columns2 className="w-3.5 h-3.5" /> },
-                { id: 'notebook', label: 'Notebook', icon: <NotebookPen className="w-3.5 h-3.5" /> },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`workspace-mode-${item.id}`}
-                onClick={() => setWorkspaceView(item.id)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-medium transition-colors ${
-                  item.id === 'split' ? 'hidden sm:inline-flex' : ''
-                } ${
-                  workspaceView === item.id
-                    ? 'bg-[#2962FF] text-white shadow-[0_1px_6px_rgba(41,98,255,0.45)]'
-                    : 'text-[#9598A1] hover:text-white'
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
-    );
-  }
-
   return (
     <header
       ref={barRef}
@@ -376,68 +296,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
     >
       {/* Left cluster */}
       <div className="flex items-center flex-1 min-w-0 h-full gap-0 sm:gap-0.5">
-        {/* Team Profile Switcher & Live Sync Status Pill (on < 440px accessible inside mobile More menu) */}
-        <button
-          type="button"
-          data-testid="toolbar-profile-btn"
-          onClick={() => setActiveModal('profile')}
-          title={
-            activeProfileUsername
-              ? `@${activeProfileUsername} — ${
-                  profileSyncStatus === 'synced_server'
-                    ? 'Synced to server'
-                    : profileSyncStatus === 'saving'
-                    ? 'Saving changes...'
-                    : profileSyncStatus === 'error'
-                    ? `Sync error: ${profileSyncError || 'click to view'}`
-                    : 'Saved in this browser'
-                }`
-              : 'Pick your username to load & auto-save all settings'
-          }
-          aria-label="Profile Switcher"
-          className="tv-btn hidden min-[440px]:inline-flex shrink-0 !px-1.5 sm:!px-2 gap-1.5"
-        >
-          <span
-            className="relative w-[22px] h-[22px] rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
-            style={{
-              backgroundColor: activeProfileUsername ? activeProfileAvatarColor : '#2E2E2E',
-            }}
-          >
-            {activeProfileUsername ? (
-              getAvatarInitials(activeProfileDisplayName || activeProfileUsername)
-            ) : (
-              <User className="w-3.5 h-3.5 text-[#DBDBDB]" strokeWidth={1.75} />
-            )}
-            {activeProfileUsername && (
-              <span
-                className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[#0F0F0F] ${
-                  profileSyncStatus === 'synced_server'
-                    ? 'bg-[#089981]'
-                    : profileSyncStatus === 'saving'
-                    ? 'bg-[#2962FF] animate-pulse'
-                    : profileSyncStatus === 'error'
-                    ? 'bg-[#F23645]'
-                    : 'bg-[#9598A1]'
-                }`}
-              />
-            )}
-          </span>
-          <span className="hidden sm:inline text-[12.5px] font-medium text-[#DBDBDB] max-w-[92px] truncate">
-            {activeProfileUsername ? `@${activeProfileUsername}` : 'Profile'}
-          </span>
-          {activeProfileUsername && profileSyncStatus === 'saving' && (
-            <Loader2 className="hidden md:inline w-3 h-3 text-[#7CA8FF] animate-spin shrink-0" />
-          )}
-          {activeProfileUsername && profileSyncStatus === 'synced_server' && (
-            <Cloud className="hidden md:inline w-3.5 h-3.5 text-[#089981] shrink-0" />
-          )}
-          {activeProfileUsername && profileSyncStatus === 'error' && (
-            <CloudOff className="hidden md:inline w-3.5 h-3.5 text-[#F23645] shrink-0" />
-          )}
-        </button>
-
-        <div className="tv-sep hidden sm:block" />
-
         {/* Symbol search */}
         <button
           type="button"
@@ -701,73 +559,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({ onSnapshot }) => {
 
       {/* Right cluster */}
       <div className="flex items-center h-full shrink-0 gap-1">
-        {/* Compact mobile Notebook toggle (< sm) so Symbol ticker never crushes to "B..." */}
-        <button
-          type="button"
-          data-testid="workspace-mode-mobile-toggle"
-          onClick={() => setWorkspaceView(workspaceView === 'chart' ? 'notebook' : 'chart')}
-          title={workspaceView === 'chart' ? 'Open Studio Notebook' : 'Back to Chart'}
-          aria-label={workspaceView === 'chart' ? 'Open Studio Notebook' : 'Back to Chart'}
-          className={`sm:hidden tv-btn tv-btn-icon !w-[32px] ${
-            workspaceView !== 'chart' ? '!bg-[#2962FF] !text-white' : ''
-          }`}
-        >
-          {workspaceView === 'chart' ? (
-            <NotebookPen className="w-[17px] h-[17px]" strokeWidth={1.75} />
-          ) : (
-            <CandlestickChart className="w-[17px] h-[17px]" strokeWidth={1.75} />
-          )}
-        </button>
-
-        {/* Desktop & Tablet Obsidian Studio Workspace Switcher: Chart | Split | Notebook */}
-        <div
-          role="group"
-          aria-label="Workspace view mode"
-          className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-[#14161B] border border-white/[0.08] mr-0.5"
-        >
-          {(
-            [
-              {
-                id: 'chart',
-                label: 'Chart',
-                title: 'Chart View',
-                icon: <CandlestickChart className="w-3.5 h-3.5" strokeWidth={1.75} />,
-              },
-              {
-                id: 'split',
-                label: 'Split',
-                title: 'Split View — Chart + Studio Notebook (Alt+N)',
-                icon: <Columns2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
-              },
-              {
-                id: 'notebook',
-                label: 'Notebook',
-                title: 'Studio Playbook & Whiteboard (Alt+N)',
-                icon: <NotebookPen className="w-3.5 h-3.5" strokeWidth={1.75} />,
-              },
-            ] as const
-          ).map((item) => {
-            const active = workspaceView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`workspace-mode-${item.id}`}
-                onClick={() => setWorkspaceView(item.id)}
-                title={item.title}
-                className={`inline-flex items-center gap-1 px-1.5 lg:px-2 py-1 rounded-md text-[11.5px] font-medium transition-colors ${
-                  active
-                    ? 'bg-[#2962FF] text-white shadow-[0_1px_6px_rgba(41,98,255,0.45)]'
-                    : 'text-[#9598A1] hover:text-[#F1F5F9] hover:bg-white/[0.05]'
-                }`}
-              >
-                {item.icon}
-                <span className="hidden lg:inline">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         <div className="relative hidden sm:flex items-center h-full">
           <button
             type="button"

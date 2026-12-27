@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {
   MAX_CAPTURED_CANDLES,
   createBlock,
+  createInitialNotebookPages,
   createPageFromTemplate,
   exportPageToMarkdown,
   extractPageSearchText,
   sanitizeCandlesForClip,
   sanitizeCapturedClip,
   sanitizeNotebookPagesForSync,
+  stripUntouchedLegacyExamplePages,
 } from './notebookTemplates';
 import {
   barPriceToScreen,
@@ -44,22 +46,36 @@ function makeSampleCandles(count: number, startTs = 1700000000): Candle[] {
   return out;
 }
 
-test('notebook templates create rich structured pages and support full-text search', () => {
-  const playbook = createPageFromTemplate('setup_playbook');
-  const study = createPageFromTemplate('trade_case_study');
-  const wb = createPageFromTemplate('logic_whiteboard');
-  const review = createPageFromTemplate('weekly_review');
+test('notebook starts completely blank without example pages and strips untouched legacy demos safely', () => {
+  const initial = createInitialNotebookPages();
+  assert.equal(initial.length, 1);
+  assert.equal(initial[0].title, '');
+  assert.equal(initial[0].blocks.length, 1);
+  assert.equal(initial[0].blocks[0].type, 'paragraph');
+  assert.equal(initial[0].blocks[0].content, '');
 
-  assert.ok(playbook.blocks.some((b) => b.type === 'candle_board'));
-  assert.ok(playbook.blocks.some((b) => b.type === 'todo'));
-  assert.ok(playbook.blocks.some((b) => b.type === 'table'));
-  assert.ok(study.blocks.some((b) => b.type === 'columns'));
-  assert.ok(wb.blocks.some((b) => b.type === 'whiteboard'));
-  assert.ok(review.blocks.some((b) => b.type === 'toggle'));
+  const tbl = createBlock('table');
+  assert.equal(tbl.table?.rows[0][0], '');
+  const board = createBlock('candle_board');
+  assert.equal(board.candleBoard?.title, '');
+  assert.equal(board.candleBoard?.caption, '');
 
-  const searchText = extractPageSearchText(playbook);
-  assert.ok(searchText.includes('liquidity sweep'));
-  assert.ok(searchText.includes('killzone'));
+  // Untouched legacy auto-seeded example should be stripped cleanly
+  const legacyDemo = createPageFromTemplate('blank');
+  legacyDemo.title = 'A+ Liquidity Sweep Setup Playbook';
+  legacyDemo.blocks = [
+    createBlock('callout', {
+      content: 'Core Thesis: Wait for external liquidity sweep into an HTF POI...',
+    }),
+  ];
+  const userPage = createPageFromTemplate('blank');
+  userPage.title = 'My Real NY Setup';
+  userPage.blocks = [createBlock('paragraph', { content: 'Killzone breakout logic' })];
+
+  const cleaned = stripUntouchedLegacyExamplePages([legacyDemo, userPage]);
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].title, 'My Real NY Setup');
+  assert.ok(extractPageSearchText(cleaned[0]).includes('killzone'));
 });
 
 test('sanitizeCandlesForClip caps at MAX_CAPTURED_CANDLES and enforces OHLC invariants', () => {
@@ -173,10 +189,13 @@ test('canvasEngine barPriceToScreen <-> screenToBarPrice round-trips accurately 
 });
 
 test('exportPageToMarkdown includes headings, checklist, table, and captured candle clip details', () => {
-  const page = createPageFromTemplate('setup_playbook');
+  const page = createPageFromTemplate('blank');
+  page.icon = '🎯';
+  page.title = 'My BTC Playbook';
   const candles = makeSampleCandles(12);
-  const boardBlk = page.blocks.find((b) => b.type === 'candle_board');
-  assert.ok(boardBlk?.candleBoard);
+  const boardBlk = createBlock('candle_board');
+  assert.ok(boardBlk.candleBoard);
+  boardBlk.candleBoard.title = 'BTC Sweep';
   boardBlk.candleBoard.clip = sanitizeCapturedClip({
     id: 'c1',
     symbol: 'BTCUSD',
@@ -193,10 +212,14 @@ test('exportPageToMarkdown includes headings, checklist, table, and captured can
     showTimeAxis: true,
     spotlightCandles: [{ id: 's1', index: 4, label: 'Sweep', color: '#F7A600' }],
   });
+  page.blocks = [
+    createBlock('todo', { content: 'HTF bias confirmed', checked: true }),
+    boardBlk,
+  ];
 
   const md = exportPageToMarkdown(page);
-  assert.ok(md.includes('# 🎯 A+ Liquidity Sweep Setup Playbook'));
-  assert.ok(md.includes('- [x] HTF'));
+  assert.ok(md.includes('# 🎯 My BTC Playbook'));
+  assert.ok(md.includes('- [x] HTF bias confirmed'));
   assert.ok(md.includes('BTCUSD (15m)'));
   assert.ok(md.includes('#5 Sweep'));
 });

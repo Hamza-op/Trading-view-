@@ -59,7 +59,7 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
   onJumpToChart,
 }) => {
   const wb = block.whiteboard ?? {
-    title: 'Market Logic Whiteboard',
+    title: '',
     height: 460,
     showGrid: true,
     shapes: [],
@@ -515,7 +515,7 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
         }`}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#191C23] border-b border-white/[0.07]">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#191C23] border-b border-white/[0.07]">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <span className="w-2 h-2 rounded-full bg-[#AB47BC] shrink-0" />
             <input
@@ -527,8 +527,8 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
                   whiteboard: { ...(b.whiteboard ?? wb), title: e.target.value },
                 }))
               }
-              placeholder="Whiteboard Title..."
-              className="bg-transparent text-[13px] font-semibold text-[#F1F5F9] placeholder-[#6B7280] outline-none min-w-[120px] flex-1"
+              placeholder="Whiteboard title..."
+              className="bg-transparent text-[13px] font-semibold text-[#F1F5F9] placeholder-[#6B7280] outline-none w-0 min-w-[64px] flex-1 truncate"
             />
           </div>
 
@@ -540,7 +540,8 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
               title="Brush-select exact candles from chart and embed as a movable card on this whiteboard"
             >
               <Scissors className="w-3 h-3" />
-              <span>Drop Exact Candles</span>
+              <span className="hidden sm:inline">Drop Exact Candles</span>
+              <span className="sm:hidden">Candles</span>
             </button>
             <button
               type="button"
@@ -768,14 +769,6 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
             }`}
             style={{ width: `${canvasW}px`, height: `${boardHeight}px` }}
           />
-          {shapes.length === 0 && candleCards.length === 0 && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="px-4 py-2 rounded-xl bg-[#14161B]/80 border border-white/[0.08] text-[12px] text-[#8B909B]">
-                Draw logic diagrams, place <span className="text-[#34D399] font-semibold">Ideal Candles</span>, or click{' '}
-                <span className="text-[#93C5FD] font-semibold">Drop Exact Candles</span> to embed live chart bars here.
-              </div>
-            </div>
-          )}
         </div>
 
         {isFullscreen && (

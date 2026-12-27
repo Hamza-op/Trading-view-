@@ -9,17 +9,13 @@ import {
   HardDrive,
   Plus,
   Search,
-  Sparkles,
   Star,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import type { NotebookPage, NotebookTemplateId } from '../../data/notebookTypes';
-import {
-  NOTEBOOK_TEMPLATES,
-  extractPageSearchText,
-} from '../../data/notebookTemplates';
+import { extractPageSearchText } from '../../data/notebookTemplates';
 
 interface NotebookSidebarProps {
   pages: NotebookPage[];
@@ -52,7 +48,6 @@ export const NotebookSidebar: React.FC<NotebookSidebarProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const searchMatches = useMemo(() => {
@@ -192,7 +187,7 @@ export const NotebookSidebar: React.FC<NotebookSidebarProps> = ({
           </div>
           <div className="min-w-0">
             <div className="text-[12.5px] font-semibold text-[#F1F5F9] truncate">
-              Studio Playbook
+              Notebook
             </div>
             <div className="text-[10px] text-[#787E8C] flex items-center gap-1">
               {profileUsername ? (
@@ -205,7 +200,7 @@ export const NotebookSidebar: React.FC<NotebookSidebarProps> = ({
               ) : (
                 <>
                   <HardDrive className="w-2.5 h-2.5 text-[#787E8C]" />
-                  <span>IndexedDB Saved</span>
+                  <span>Saved locally</span>
                 </>
               )}
             </div>
@@ -243,51 +238,22 @@ export const NotebookSidebar: React.FC<NotebookSidebarProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search pages, tags, setups..."
+            placeholder="Search pages or tags..."
             className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#0F1115] border border-white/[0.08] text-[11.5px] text-[#F1F5F9] placeholder-[#64748B] outline-none focus:border-[#2962FF]"
           />
         </div>
       </div>
 
-      {/* Template Quick-Create */}
-      <div className="px-2.5 pb-2 relative">
+      {/* Clean Direct New Page Button */}
+      <div className="px-2.5 pb-2">
         <button
           type="button"
-          onClick={() => setTemplateMenuOpen((v) => !v)}
-          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#191C23] hover:bg-[#222631] border border-white/[0.08] text-[11.5px] font-medium text-[#E2E8F0] transition-colors"
+          onClick={() => onCreatePage('blank', null)}
+          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#191C23] hover:bg-[#222631] border border-white/[0.08] text-[12px] font-medium text-[#E2E8F0] transition-colors"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-[#7CA8FF]" />
-            New from Template
-          </span>
-          <ChevronDown className="w-3.5 h-3.5 text-[#8B909B]" />
+          <Plus className="w-3.5 h-3.5 text-[#7CA8FF]" />
+          New Page
         </button>
-
-        {templateMenuOpen && (
-          <div className="absolute left-2.5 right-2.5 top-full mt-1 z-30 rounded-xl bg-[#14161B] border border-white/[0.12] shadow-[0_14px_36px_rgba(0,0,0,0.75)] py-1">
-            {NOTEBOOK_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => {
-                  onCreatePage(tpl.id, null);
-                  setTemplateMenuOpen(false);
-                }}
-                className="w-full flex items-start gap-2 px-2.5 py-2 hover:bg-[#2962FF]/15 text-left transition-colors"
-              >
-                <span className="text-[14px] leading-none mt-0.5">{tpl.icon}</span>
-                <div className="min-w-0">
-                  <div className="text-[12px] font-semibold text-[#F1F5F9] leading-tight">
-                    {tpl.name}
-                  </div>
-                  <div className="text-[10px] text-[#8B909B] line-clamp-2 mt-0.5">
-                    {tpl.description}
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Scrollable Page Tree */}
