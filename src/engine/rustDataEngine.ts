@@ -269,7 +269,7 @@ function unpackCandlesFromWasm(ptr: number, count: number): Candle[] {
   return out;
 }
 
-const RUST_ENGINE_VERSION = 200;
+const RUST_ENGINE_VERSION = 201;
 
 function getWasmUrl(): string {
   const base =
@@ -686,6 +686,8 @@ const MSNR_KINDS = [
   'QM_BEAR',
   'OB_BULL',
   'OB_BEAR',
+  'GAP_BULL',
+  'GAP_BEAR',
 ] as const;
 
 type MsnrKindUnion = (typeof MSNR_KINDS)[number];
@@ -709,6 +711,9 @@ function msnrLabelForKind(kind: MsnrKindUnion): string {
     case 'OB_BULL':
     case 'OB_BEAR':
       return 'Strong OB';
+    case 'GAP_BULL':
+    case 'GAP_BEAR':
+      return 'GAP';
   }
 }
 
@@ -717,6 +722,9 @@ function shortPoiLabelForKind(kind: MsnrKindUnion): string {
     case 'QM_BULL':
     case 'QM_BEAR':
       return 'QM';
+    case 'GAP_BULL':
+    case 'GAP_BEAR':
+      return 'GAP';
     case 'OB_BULL':
     case 'OB_BEAR':
       return 'OB';
@@ -907,7 +915,7 @@ export function wasmCalcVolumeProfileSlice(
   };
 }
 
-/** Native Rust/WASM MSNR Key Levels engine (all 7 body-based levels). */
+/** Native Rust/WASM MSNR Key Levels engine (all 8 body-based levels). */
 export function wasmCalcMsnrKeyLevels(
   candles: Candle[],
   opts: {
@@ -916,9 +924,11 @@ export function wasmCalcMsnrKeyLevels(
     showSR: boolean;
     showFlip: boolean;
     showOcl: boolean;
+    showGap?: boolean;
     showQm: boolean;
     showStrongOb: boolean;
     onlyValid: boolean;
+    showUnfresh?: boolean;
     includeHistorical: boolean;
   }
 ): Array<{
@@ -941,6 +951,7 @@ export function wasmCalcMsnrKeyLevels(
   mitigated: boolean;
   mitigatedIdx?: number;
   touches: number;
+  isMiss: boolean;
   label: string;
 }> | null {
   if (!wasmExports || candles.length < 6) return null;
@@ -956,6 +967,8 @@ export function wasmCalcMsnrKeyLevels(
   if (opts.showStrongOb) flags |= 16;
   if (opts.onlyValid) flags |= 32;
   if (opts.includeHistorical) flags |= 64;
+  if (opts.showGap !== false) flags |= 128;
+  if (opts.showUnfresh) flags |= 256;
 
   const count = wasmExports.calc_msnr_key_levels(
     inPtr,
@@ -973,7 +986,7 @@ export function wasmCalcMsnrKeyLevels(
   const view = new Float64Array(wasmExports.memory.buffer, outPtr, outLen);
   const out = new Array(count);
   for (let i = 0; i < count; i++) {
-    const b = i * 16;
+    const b = i * 17;
     const kind = MSNR_KINDS[view[b] | 0] ?? 'R';
     const originIdx = view[b + 6] | 0;
     const confirmIdx = view[b + 8] | 0;
@@ -1016,6 +1029,7 @@ export function wasmCalcMsnrKeyLevels(
       mitigated,
       mitigatedIdx,
       touches: view[b + 15] | 0,
+      isMiss: view[b + 16] > 0.5,
       label: msnrLabelForKind(kind),
     };
   }

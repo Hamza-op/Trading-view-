@@ -584,3 +584,243 @@ test('Alchemist Entries honors all-session toggles (allowAsia/allowLondon/allowN
   });
   assert.equal(blocked.signals.length, 0, 'Disabling all sessions must block all entries');
 });
+
+test('MSNR Key Levels detects exact line-chart A/V peaks even when an adjacent candle has a taller wick', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+  const bars: Candle[] = [
+    mkBar(t0 + 0 * step, 3600.0, 3602.0, 3599.0, 3601.5),
+    mkBar(t0 + 1 * step, 3601.5, 3604.0, 3601.0, 3603.25),
+    // Neighbor candle has a massive spike wick (3620.00) but closes LOWER (3606.10) than peak bar!
+    mkBar(t0 + 2 * step, 3603.25, 3620.0, 3603.0, 3606.1),
+    // True line-chart A-peak closes at exact 3611.47 (wick only 3613.00 < 3620.00)
+    mkBar(t0 + 3 * step, 3606.1, 3613.0, 3605.5, 3611.47),
+    mkBar(t0 + 4 * step, 3611.47, 3612.0, 3604.0, 3605.0),
+    mkBar(t0 + 5 * step, 3605.0, 3606.0, 3601.0, 3602.0),
+    mkBar(t0 + 6 * step, 3602.0, 3603.5, 3600.5, 3601.8),
+  ];
+
+  const levels = calcMsnrKeyLevels(bars, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showGap: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+
+  const res = levels.find((l) => l.kind === 'R');
+  assert.ok(res, 'Body/close A-peak must be detected even when neighbor bar had a taller wick');
+  assert.equal(res!.price, 3611.47, 'A-level price must match exact candle close to 0.00 cent');
+});
+
+test('MSNR Key Levels detects GAP_BULL / GAP_BEAR at exact previous close and flips broken GAP to SBR/RBS', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 3600;
+  const bars: Candle[] = [
+    mkBar(t0 + 0 * step, 3598.0, 3600.0, 3597.0, 3599.2),
+    mkBar(t0 + 1 * step, 3599.2, 3601.0, 3598.5, 3600.25), // prev close = exact 3600.25
+    // Weekend/session gap UP: opens at 3612.80, stays above 3600.25
+    mkBar(t0 + 2 * step, 3612.8, 3618.0, 3611.5, 3616.4),
+    mkBar(t0 + 3 * step, 3616.4, 3620.0, 3614.0, 3618.9),
+    mkBar(t0 + 4 * step, 3618.9, 3621.0, 3616.0, 3619.5),
+    mkBar(t0 + 5 * step, 3619.5, 3622.0, 3617.0, 3620.1),
+  ];
+
+  const freshGap = calcMsnrKeyLevels(bars, {
+    showSR: false,
+    showFlip: true,
+    showGap: true,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  const gapBull = freshGap.find((l) => l.kind === 'GAP_BULL');
+  assert.ok(gapBull, 'Should detect fresh GAP_BULL');
+  assert.equal(gapBull!.price, 3600.25, 'GAP_BULL line must sit at exact previous candle close');
+  assert.equal(gapBull!.zoneTop, 3612.8);
+  assert.equal(gapBull!.zoneBottom, 3600.25);
+
+  // Now close cleanly below 3600.25 -> GAP_BULL flips to fresh SBR at exact 3600.25!
+  const brokenBars = [
+    ...bars,
+    mkBar(t0 + 6 * step, 3620.1, 3620.5, 3594.0, 3596.0),
+    mkBar(t0 + 7 * step, 3596.0, 3598.5, 3593.0, 3595.2),
+  ];
+  const flipped = calcMsnrKeyLevels(brokenBars, {
+    showSR: false,
+    showFlip: true,
+    showGap: true,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  assert.equal(flipped.some((l) => l.kind === 'GAP_BULL'), false, 'Broken GAP_BULL must be invalidated');
+  const sbr = flipped.find((l) => l.kind === 'SBR' && l.price === 3600.25);
+  assert.ok(sbr, 'Broken GAP_BULL must flip to fresh SBR at exact 3600.25');
+});
+
+test('MSNR Key Levels flags MISS on near-miss untouched levels and supports showUnfresh for wick-touched levels', () => {
+  const t0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const step = 900;
+  // R at exact 108.00 (wick 110.00), avg range ~4 -> nearTol ~ 0.88, reboundTol ~ 1.40
+  const base: Candle[] = [
+    mkBar(t0 + 0 * step, 100, 102, 99, 101),
+    mkBar(t0 + 1 * step, 101, 104, 100, 103),
+    mkBar(t0 + 2 * step, 103, 107, 102, 106),
+    mkBar(t0 + 3 * step, 106, 110, 105, 108), // R peak at exact 108
+    mkBar(t0 + 4 * step, 108, 109, 103, 104),
+    mkBar(t0 + 5 * step, 104, 105, 101, 102),
+    // Approaches to 107.60 (0.40 shy of 108 -> MISS!) and reverses down to close 102.50
+    mkBar(t0 + 6 * step, 102, 107.6, 101.8, 102.5),
+  ];
+
+  const missLevels = calcMsnrKeyLevels(base, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showGap: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+  });
+  const rMiss = missLevels.find((l) => l.kind === 'R' && l.price === 108);
+  assert.ok(rMiss, 'Near-miss level must remain fresh and visible');
+  assert.equal(rMiss!.used, false);
+  assert.equal(rMiss!.isMiss, true, 'Near-miss without touch must set isMiss=true');
+
+  // Now wick touches 108.40 and closes back at 105.00 (unfresh, NOT broken!)
+  const tappedBars = [...base, mkBar(t0 + 7 * step, 102.5, 108.4, 102.0, 105.0)];
+  const freshOnly = calcMsnrKeyLevels(tappedBars, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showGap: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+    showUnfresh: false,
+  });
+  assert.equal(freshOnly.some((l) => l.kind === 'R' && l.price === 108), false);
+
+  const withUnfresh = calcMsnrKeyLevels(tappedBars, {
+    swingLength: 2,
+    showSR: true,
+    showFlip: false,
+    showGap: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+    showUnfresh: true,
+  });
+  const rUnfresh = withUnfresh.find((l) => l.kind === 'R' && l.price === 108);
+  assert.ok(rUnfresh, 'showUnfresh=true must return wick-touched unbroken level');
+  assert.equal(rUnfresh!.used, true);
+  assert.equal(rUnfresh!.invalidated, false);
+  assert.equal(rUnfresh!.isMiss, false, 'Once touched, isMiss clears to false');
+});
+
+test('Multi-Timeframe MSNR guarantees 0.00-cent cross-chart parity (4H chart === 15m projected 4H) in Live and Replay', async () => {
+  const { calcMultiTimeframeMsnr, syncHtfCandlesWithLtf } = await import('./priceAction');
+  const { aggregateCandlesByTimeframe } = await import('../data/replayHelpers');
+
+  // Build 480 realistic 15m bars (5 full days = 30 x 4H bars) on SAXO:XAUUSD
+  const startSec = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const ltf15m: Candle[] = [];
+  let px = 3600.0;
+  for (let i = 0; i < 480; i++) {
+    const wave = Math.sin(i * 0.065) * 28 + Math.cos(i * 0.023) * 18;
+    const target = Number((3600 + wave).toFixed(2));
+    const open = px;
+    const close = target;
+    const high = Number((Math.max(open, close) + 2.4 + (i % 5) * 0.35).toFixed(2));
+    const low = Number((Math.min(open, close) - 2.1 - (i % 4) * 0.3).toFixed(2));
+    ltf15m.push(mkBar(startSec + i * 900, open, high, low, close));
+    px = close;
+  }
+
+  // Canonical 4H chart built from the exact same market history
+  const full4H = aggregateCandlesByTimeframe(ltf15m, '4H', 'SAXO:XAUUSD');
+
+  const opts = {
+    swingLength: 3,
+    maxLevels: 12,
+    showSR: true,
+    showFlip: true,
+    showGap: true,
+    showOcl: true,
+    showQm: true,
+    showStrongOb: true,
+    onlyValid: true,
+    showUnfresh: false,
+  };
+
+  // 1. LIVE PARITY: direct 4H chart levels vs 4H levels projected onto 15m chart
+  const direct4HLevels = calcMsnrKeyLevels(full4H, { ...opts, maxLevels: 8 });
+  const projectedLive = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: ltf15m,
+    htfCandlesByTf: { '4H': full4H },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    htfMaxLevelsPerTf: 8,
+  });
+  const proj4HLive = projectedLive.levels.filter((l) => l.timeframe === '4H');
+  assert.ok(direct4HLevels.length > 0, 'Should produce 4H MSNR levels');
+  assert.equal(proj4HLive.length, direct4HLevels.length, 'Projected 4H count must match 4H chart');
+  for (let i = 0; i < direct4HLevels.length; i++) {
+    assert.equal(
+      proj4HLive[i].price,
+      direct4HLevels[i].price,
+      `0.00-cent violation on live 4H level #${i}: ${proj4HLive[i].price} !== ${direct4HLevels[i].price}`
+    );
+    assert.equal(proj4HLive[i].kind, direct4HLevels[i].kind);
+    assert.equal(proj4HLive[i].used, direct4HLevels[i].used);
+    assert.equal(proj4HLive[i].isMiss, direct4HLevels[i].isMiss);
+  }
+
+  // 2. MID-BAR BAR REPLAY PARITY (ZERO LOOKAHEAD): cut at bar 347 (mid-way inside a 4H bucket!)
+  const replay15m = ltf15m.slice(0, 347);
+  const directReplay4H = aggregateCandlesByTimeframe(replay15m, '4H', 'SAXO:XAUUSD');
+  // Even if raw cached 4H array accidentally contained future bars, syncHtfCandlesWithLtf MUST strip them & stitch exact forming bar!
+  const syncedReplay4H = syncHtfCandlesWithLtf(full4H, replay15m, '4H', 'SAXO:XAUUSD');
+  assert.equal(syncedReplay4H.length, directReplay4H.length, 'Synced Replay 4H length must match direct Replay 4H');
+  const lastDirect = directReplay4H[directReplay4H.length - 1];
+  const lastSynced = syncedReplay4H[syncedReplay4H.length - 1];
+  assert.equal(lastSynced.time, lastDirect.time);
+  assert.equal(lastSynced.open, lastDirect.open, 'Forming 4H open must match to exact cent');
+  assert.equal(lastSynced.high, lastDirect.high, 'Forming 4H high must match to exact cent (zero lookahead)');
+  assert.equal(lastSynced.low, lastDirect.low, 'Forming 4H low must match to exact cent (zero lookahead)');
+  assert.equal(lastSynced.close, lastDirect.close, 'Forming 4H close must match to exact cent');
+
+  const directReplay4HLevels = calcMsnrKeyLevels(directReplay4H, { ...opts, maxLevels: 8 });
+  const projectedReplay = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: replay15m,
+    htfCandlesByTf: { '4H': full4H },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    htfMaxLevelsPerTf: 8,
+  });
+  const proj4HReplay = projectedReplay.levels.filter((l) => l.timeframe === '4H');
+  assert.equal(proj4HReplay.length, directReplay4HLevels.length);
+  for (let i = 0; i < directReplay4HLevels.length; i++) {
+    assert.equal(
+      proj4HReplay[i].price,
+      directReplay4HLevels[i].price,
+      `0.00-cent violation on Replay 4H level #${i}`
+    );
+    assert.equal(proj4HReplay[i].kind, directReplay4HLevels[i].kind);
+  }
+
+  // 3. Storyline rows generated cleanly for both 4H and 15m
+  assert.equal(projectedLive.storyline.length, 2);
+  assert.equal(projectedLive.storyline[0].timeframe, '4H');
+  assert.equal(projectedLive.storyline[1].timeframe, '15m');
+});
+

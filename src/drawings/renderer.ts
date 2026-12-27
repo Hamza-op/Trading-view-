@@ -7,11 +7,14 @@ import {
 } from '../data/types';
 import {
   HtfPoiContext,
+  MsnrStorylineRow,
   SmtContext,
   VolumeProfileMode,
   calcAlchemistEntries,
   calcMsnrKeyLevels,
+  calcMultiTimeframeMsnr,
   calcVolumeProfile,
+  resolveMsnrHigherTimeframes,
 } from '../indicators/priceAction';
 import {
   InducementMode,
@@ -58,6 +61,7 @@ export interface OverlayRenderParams {
   selectionBox?: { x1: number; y1: number; x2: number; y2: number } | null;
   smtContext?: SmtContext | null;
   htfContext?: HtfPoiContext | null;
+  msnrMtfCandles?: Partial<Record<Timeframe, Candle[]>> | null;
 }
 
 function renderSingleDrawing(
@@ -966,46 +970,181 @@ function renderInducementOverlay(
   ctx.restore();
 }
 
+function renderMsnrStorylineHud(
+  ctx: CanvasRenderingContext2D,
+  mapper: CanvasMapper,
+  storyline: MsnrStorylineRow[],
+  plotRight: number,
+  opacity: number
+) {
+  if (storyline.length === 0) return;
+  const rows = storyline.slice(0, 4);
+  const padX = 9;
+  const padY = 6;
+  const headerH = 15;
+  const rowH = 16;
+  const boxH = padY * 2 + headerH + rows.length * rowH;
+
+  ctx.save();
+  ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+  let maxTextW = ctx.measureText('MSNR STORYLINE').width;
+
+  const formattedRows = rows.map((r) => {
+    const biasTxt = r.bias === 'bull' ? 'BULL' : r.bias === 'bear' ? 'BEAR' : 'NEUT';
+    const tgtTxt =
+      r.targetPrice != null
+        ? `→ ${formatPrice(r.targetPrice, mapper.symbol, mapper.invertJpyUsd)}`
+        : r.sourcePrice != null
+          ? `@ ${formatPrice(r.sourcePrice, mapper.symbol, mapper.invertJpyUsd)}`
+          : `${r.freshCount} fresh`;
+    const fullLine = `${r.timeframe}  ${biasTxt}  ${tgtTxt}`;
+    const w = ctx.measureText(fullLine).width + 18;
+    if (w > maxTextW) maxTextW = w;
+    return { row: r, biasTxt, tgtTxt };
+  });
+
+  const boxW = Math.min(240, Math.max(156, Math.ceil(maxTextW + padX * 2)));
+  const x = Math.max(10, plotRight - boxW - 10);
+  const y = 10;
+
+  ctx.fillStyle = `rgba(13, 15, 20, ${Math.min(0.88, 0.82 * opacity + 0.12).toFixed(3)})`;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, boxW, boxH, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  // Header
+  ctx.fillStyle = '#9598A1';
+  ctx.font = '700 8.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('MSNR STORYLINE', x + padX, y + padY + 6);
+
+  // Rows
+  let ry = y + padY + headerH + rowH / 2;
+  for (const item of formattedRows) {
+    const { row, biasTxt, tgtTxt } = item;
+    const biasColor =
+      row.bias === 'bull' ? '#26A69A' : row.bias === 'bear' ? '#F23645' : '#9598A1';
+
+    // Timeframe tag
+    ctx.fillStyle = '#D1D4DC';
+    ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(row.timeframe, x + padX, ry);
+
+    // Bias pill
+    ctx.fillStyle = biasColor;
+    ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+    ctx.fillText(biasTxt, x + padX + 34, ry);
+
+    // Next fresh target / source price (right-aligned, tabular)
+    ctx.fillStyle = '#E5E7EB';
+    ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(tgtTxt, x + boxW - padX, ry);
+
+    ry += rowH;
+  }
+
+  ctx.restore();
+}
+
 function renderMsnrKeyLevelsOverlay(
   ctx: CanvasRenderingContext2D,
   mapper: CanvasMapper,
   ind: IndicatorInstance,
   timeframe: Timeframe,
+  msnrMtfCandles: Partial<Record<Timeframe, Candle[]>> | null | undefined,
   layout: PAOverlayLayout
 ) {
   const swingLength = Math.max(1, Math.min(12, Math.round(Number(ind.params.swingLength) || 4)));
-  const maxLevels = Math.max(1, Math.min(60, Math.round(Number(ind.params.maxLevels) || 10)));
-  const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 65) / 100));
+  const maxLevels = Math.max(1, Math.min(60, Math.round(Number(ind.params.maxLevels) || 12)));
+  const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 70) / 100));
   const showSR = ind.params.showSR !== false;
   const showFlip = ind.params.showFlip !== false;
+  const showGap = ind.params.showGap !== false;
   const showOcl = ind.params.showOcl !== false;
   const showQm = ind.params.showQm !== false;
   const showStrongOb = ind.params.showStrongOb !== false;
+  const showUnfresh = Boolean(ind.params.showUnfresh);
+  const showMiss = ind.params.showMiss !== false;
+  const showPriceTag = ind.params.showPriceTag !== false;
   const showTimeframeTag = ind.params.showTimeframeTag !== false;
+  const showStoryline = ind.params.showStoryline !== false;
+  const mtfMaxPerTf = Math.max(1, Math.min(20, Math.round(Number(ind.params.mtfMaxPerTf ?? 6))));
 
-  const levels = memoizeCandleCalc(
+  const higherTfs = resolveMsnrHigherTimeframes(ind.params, timeframe);
+  const mtfMap = msnrMtfCandles ?? {};
+  const mtfSig = higherTfs
+    .map((tf) => {
+      const arr = mtfMap[tf];
+      if (!arr || arr.length === 0) return `${tf}:0`;
+      const last = arr[arr.length - 1];
+      return `${tf}:${arr.length}:${last.time}:${last.close}`;
+    })
+    .join('|');
+
+  const opts = {
+    swingLength,
+    maxLevels,
+    showSR,
+    showFlip,
+    showGap,
+    showOcl,
+    showQm,
+    showStrongOb,
+    onlyValid: true,
+    showUnfresh,
+    includeHistorical: false,
+  };
+
+  const result = memoizeCandleCalc(
     mapper.candles,
-    `${mapper.symbol}:msnr_kl:${timeframe}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showOcl}:${showQm}:${showStrongOb}`,
-    () =>
-      calcMsnrKeyLevels(mapper.candles, {
-        swingLength,
-        maxLevels,
-        showSR,
-        showFlip,
-        showOcl,
-        showQm,
-        showStrongOb,
-        onlyValid: true,
-        includeHistorical: false,
-      })
+    `${mapper.symbol}:msnr_mtf:${timeframe}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showGap}:${showOcl}:${showQm}:${showStrongOb}:${showUnfresh}:${mtfMaxPerTf}:${mtfSig}`,
+    () => {
+      if (higherTfs.length === 0 && !showStoryline) {
+        const levels = calcMsnrKeyLevels(mapper.candles, opts).map((lv) => ({
+          ...lv,
+          timeframe,
+        }));
+        return { levels, storyline: [] as MsnrStorylineRow[] };
+      }
+      return calcMultiTimeframeMsnr({
+        symbol: mapper.symbol,
+        activeTimeframe: timeframe,
+        activeCandles: mapper.candles,
+        htfCandlesByTf: mtfMap,
+        higherTimeframes: higherTfs,
+        includeActiveTf: true,
+        options: opts,
+        htfMaxLevelsPerTf: mtfMaxPerTf,
+      });
+    }
   );
 
-  if (levels.length === 0) return;
-
+  const { levels, storyline } = result;
   const { placer, plotRight, plotH, fillScale, isCompact } = layout;
+
+  const hasStorylineHud = showStoryline && !isCompact && storyline.length > 0;
+  const hudRowsCount = Math.min(4, storyline.length);
+  const hudBoxH = hasStorylineHud ? 12 + 15 + hudRowsCount * 16 : 0;
+  const hudBottomY = hasStorylineHud ? 10 + hudBoxH + 8 : 0;
+  const hudAvoidX = hasStorylineHud ? Math.max(80, plotRight - 224) : plotRight - 2;
+
+  if (levels.length === 0) {
+    if (hasStorylineHud) {
+      renderMsnrStorylineHud(ctx, mapper, storyline, plotRight, opacity);
+    }
+    return;
+  }
+
   const colRes = ind.colors.resistance || '#F23645';
   const colSup = ind.colors.support || '#089981';
   const colFlip = ind.colors.flip || '#29B6F6';
+  const colGap = ind.colors.gap || '#FF9800';
   const colOcl = ind.colors.ocl || '#AB47BC';
   const colQm = ind.colors.qm || '#FBC02D';
   const colOb = ind.colors.ob || '#2962FF';
@@ -1016,14 +1155,20 @@ function renderMsnrKeyLevelsOverlay(
     const y = mapper.priceToY(lv.price);
     if (y == null || y < 8 || y > plotH - 8) continue;
 
+    const lvTf = lv.timeframe ?? timeframe;
+    const isHtf = lvTf !== timeframe;
+    const isMacroHtf = lvTf === '1D' || lvTf === '1W' || lvTf === '1M';
+    const isUnfresh = lv.used && !lv.invalidated;
+
     const rawStartX = mapper.timeToX(lv.originTime);
-    const startX = Math.max(0, rawStartX ?? 0);
+    // If an HTF level originated before the visible LTF window, span from the left edge cleanly
+    const startX = rawStartX != null ? Math.max(0, rawStartX) : 0;
     const endX = plotRight;
     if (endX <= startX + 3 || startX > plotRight - 10) continue;
 
     let color = colRes;
     let dash: number[] = [];
-    let lineWidth = 0.95;
+    let lineWidth = isMacroHtf ? 1.35 : isHtf ? 1.15 : 0.95;
 
     if (lv.kind === 'R') {
       color = colRes;
@@ -1031,35 +1176,54 @@ function renderMsnrKeyLevelsOverlay(
       color = colSup;
     } else if (lv.kind === 'RBS' || lv.kind === 'SBR') {
       color = colFlip;
-      dash = [4, 3];
+      dash = [5, 3];
+    } else if (lv.kind === 'GAP_BULL' || lv.kind === 'GAP_BEAR') {
+      color = colGap;
+      lineWidth = Math.max(lineWidth, 1.15);
     } else if (lv.kind === 'OCL_BULL' || lv.kind === 'OCL_BEAR') {
       color = colOcl;
-      lineWidth = 1.05;
+      lineWidth = Math.max(lineWidth, 1.05);
     } else if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
       color = colQm;
-      lineWidth = 1.15;
+      lineWidth = Math.max(lineWidth, 1.2);
     } else if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
       color = colOb;
-      lineWidth = 1.05;
+      lineWidth = Math.max(lineWidth, 1.05);
     }
 
-    const lineAlpha = Math.min(0.88, 0.78 * opacity);
-    const tagTextAlpha = Math.max(0.55, Math.min(0.92, 0.95 * opacity));
-    const tagBorderAlpha = 0.22 * opacity;
+    // Authentic MSNR convention: Fresh = solid, Unfresh (wick-touched) = dashed & softer alpha
+    if (isUnfresh) {
+      dash = [3, 4];
+    }
 
-    // Whisper-light shaded body zone for Engulfing x Strong OB
-    if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
+    const freshnessScale = isUnfresh ? 0.58 : 1.0;
+    const htfAlphaBoost = isMacroHtf ? 1.1 : isHtf ? 1.04 : 0.94;
+    const lineAlpha = Math.min(0.92, 0.78 * opacity * freshnessScale * htfAlphaBoost);
+    const tagTextAlpha = Math.max(0.48, Math.min(0.94, 0.95 * opacity * freshnessScale));
+    const tagBorderAlpha = 0.24 * opacity * freshnessScale;
+
+    // Subtle zone shading for Strong OB and GAP pockets
+    if (
+      lv.kind === 'OB_BULL' ||
+      lv.kind === 'OB_BEAR' ||
+      lv.kind === 'GAP_BULL' ||
+      lv.kind === 'GAP_BEAR'
+    ) {
       const yTop = mapper.priceToY(lv.zoneTop);
       const yBot = mapper.priceToY(lv.zoneBottom);
       if (yTop != null && yBot != null) {
         const zTop = Math.min(yTop, yBot);
         const zH = Math.max(2, Math.abs(yBot - yTop));
-        ctx.fillStyle = hexToRgba(color, 0.08 * opacity * fillScale);
+        const zoneAlpha =
+          lv.kind === 'GAP_BULL' || lv.kind === 'GAP_BEAR'
+            ? 0.1 * opacity * fillScale * freshnessScale
+            : 0.08 * opacity * fillScale * freshnessScale;
+        ctx.fillStyle = hexToRgba(color, zoneAlpha);
         ctx.fillRect(startX, zTop, endX - startX, zH);
       }
     }
 
-    // Refined crisp horizontal MSNR hairline
+    // Crisp horizontal MSNR level line at exact f64 price
     ctx.strokeStyle = hexToRgba(color, lineAlpha);
     ctx.lineWidth = lineWidth;
     ctx.setLineDash(dash);
@@ -1069,28 +1233,58 @@ function renderMsnrKeyLevelsOverlay(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Subtle origin anchor for QM left shoulder or OCL boundary
+    // Origin anchor markers for QM, OCL, and GAP
     if (rawStartX != null && rawStartX >= 2 && rawStartX <= plotRight - 6) {
       if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
         ctx.fillStyle = hexToRgba(color, lineAlpha);
         ctx.beginPath();
-        ctx.arc(rawStartX, y, 2.2, 0, Math.PI * 2);
+        ctx.arc(rawStartX, y, 2.3, 0, Math.PI * 2);
         ctx.fill();
-      } else if (lv.kind === 'OCL_BULL' || lv.kind === 'OCL_BEAR') {
+      } else if (
+        lv.kind === 'OCL_BULL' ||
+        lv.kind === 'OCL_BEAR' ||
+        lv.kind === 'GAP_BULL' ||
+        lv.kind === 'GAP_BEAR'
+      ) {
         ctx.strokeStyle = hexToRgba(color, lineAlpha);
-        ctx.lineWidth = 1.15;
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
-        ctx.moveTo(rawStartX, y - 3);
-        ctx.lineTo(rawStartX, y + 3);
+        ctx.moveTo(rawStartX, y - 3.5);
+        ctx.lineTo(rawStartX, y + 3.5);
         ctx.stroke();
       }
     }
 
-    const tagText = !showTimeframeTag || isCompact ? lv.label : `${timeframe} ${lv.label}`;
-    placer.drawRightTag(ctx, tagText, color, plotRight - 2, y - 3, plotH, tagBorderAlpha, tagTextAlpha);
+    // Build crisp right-edge label with TF, level type, optional confluence/MISS/unfresh, and exact price
+    const parts: string[] = [];
+    if (showTimeframeTag || isHtf) {
+      parts.push(lvTf);
+    }
+    parts.push(lv.label);
+    if (lv.confluenceTfs && lv.confluenceTfs.length > 0 && !isCompact) {
+      parts.push(`+${lv.confluenceTfs[0]}`);
+    }
+    if (showMiss && lv.isMiss && !isUnfresh) {
+      parts.push('MISS');
+    } else if (isUnfresh) {
+      parts.push('U');
+    }
+    const baseTag = parts.join(' ');
+    const priceStr =
+      showPriceTag && (!isCompact || isHtf)
+        ? ` · ${formatPrice(lv.price, mapper.symbol, mapper.invertJpyUsd)}`
+        : '';
+    const tagText = `${baseTag}${priceStr}`;
+    const tagRightX = hasStorylineHud && y <= hudBottomY ? hudAvoidX : plotRight - 2;
+
+    placer.drawRightTag(ctx, tagText, color, tagRightX, y - 3, plotH, tagBorderAlpha, tagTextAlpha);
   }
 
   ctx.restore();
+
+  if (hasStorylineHud) {
+    renderMsnrStorylineHud(ctx, mapper, storyline, plotRight, opacity);
+  }
 }
 
 function renderAlchemistEntriesOverlay(
@@ -1329,6 +1523,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     selectionBox = null,
     smtContext = null,
     htfContext = null,
+    msnrMtfCandles = null,
   } = params;
 
   const selectedSet = new Set<string>(selectedDrawingIds ?? (selectedDrawingId ? [selectedDrawingId] : []));
@@ -1401,7 +1596,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
       }
       for (const ind of indicators) {
         if (ind.visible && ind.type === 'msnr_key_levels') {
-          renderMsnrKeyLevelsOverlay(targetCtx, mapper, ind, timeframe, paLayout);
+          renderMsnrKeyLevelsOverlay(targetCtx, mapper, ind, timeframe, msnrMtfCandles, paLayout);
         }
       }
       for (const ind of indicators) {
@@ -1459,6 +1654,16 @@ export function renderChartOverlay(params: OverlayRenderParams) {
         htfContext && htfContext.candles.length > 0
           ? `${htfContext.timeframe}:${htfContext.candles.length}:${htfContext.candles[htfContext.candles.length - 1].time}:${htfContext.candles[htfContext.candles.length - 1].close}`
           : '';
+      const msnrMtfSig = msnrMtfCandles
+        ? Object.entries(msnrMtfCandles)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([tf, arr]) =>
+              arr && arr.length > 0
+                ? `${tf}:${arr.length}:${arr[arr.length - 1].time}:${arr[arr.length - 1].close}`
+                : `${tf}:0`
+            )
+            .join(',')
+        : '';
       const stratSig =
         strategyResult && strategyResult.symbol === mapper.symbol
           ? `${strategyResult.symbol}:${strategyResult.connectors.length}:${strategyResult.connectors[strategyResult.connectors.length - 1]?.exitTime ?? 0}`
@@ -1467,6 +1672,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
         pixelW,
         pixelH,
         mapper.symbol,
+        mapper.invertJpyUsd ? 1 : 0,
         timeframe,
         showSessionBreaks ? 1 : 0,
         hideIndicators ? 1 : 0,
@@ -1475,6 +1681,7 @@ export function renderChartOverlay(params: OverlayRenderParams) {
         buildIndicatorsSig(indicators),
         smtSig,
         htfSig,
+        msnrMtfSig,
         stratSig,
       ].join('||');
 

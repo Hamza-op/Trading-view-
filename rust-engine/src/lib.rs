@@ -17,7 +17,7 @@ const MONDAY_EPOCH_OFFSET: f64 = 345_600.0; // 1970-01-05T00:00:00Z (Monday)
 
 #[no_mangle]
 pub extern "C" fn engine_version() -> u32 {
-    200
+    201
 }
 
 #[no_mangle]

@@ -16,8 +16,8 @@ const VP_BIN_STRIDE: usize = 5; // [raw, buy, sell, kde, in_va]
 const VP_NODE_STRIDE: usize = 7; // [price, low, high, bin_idx, density, prominence, vol_share]
 pub const VP_META_LEN: usize = 13;
 
-// MSNR level record stride: 16 f64 values per level
-// [0] kind_code (0=R,1=S,2=RBS,3=SBR,4=OCL_BULL,5=OCL_BEAR,6=QM_BULL,7=QM_BEAR,8=OB_BULL,9=OB_BEAR)
+// MSNR level record stride: 17 f64 values per level
+// [0] kind_code (0=R,1=S,2=RBS,3=SBR,4=OCL_BULL,5=OCL_BEAR,6=QM_BULL,7=QM_BEAR,8=OB_BULL,9=OB_BEAR,10=GAP_BULL,11=GAP_BEAR)
 // [1] side (0=bull, 1=bear)
 // [2] price
 // [3] zone_top
@@ -33,7 +33,8 @@ pub const VP_META_LEN: usize = 13;
 // [13] invalidated (0/1)
 // [14] invalidated_idx (-1 if none)
 // [15] touches
-const MSNR_REC_STRIDE: usize = 16;
+// [16] is_miss (0/1)
+const MSNR_REC_STRIDE: usize = 17;
 
 // IDM swept/active record stride: 9 f64 values
 // [0] seq_id
@@ -752,17 +753,18 @@ pub extern "C" fn calc_volume_profile_kde(
 }
 
 // ============================================================================
-// 2. MSNR Key Levels Engine (all 7 body-based levels, strictly causal)
+//// 2. MSNR Key Levels Engine (all 8 body-based levels, strictly causal)
 // ============================================================================
 
 #[inline(always)]
 fn msnr_priority(kind: u8) -> u8 {
     match kind {
-        6 | 7 => 5, // QM_BULL, QM_BEAR
-        8 | 9 => 4, // OB_BULL, OB_BEAR
-        2 | 3 => 3, // RBS, SBR
-        4 | 5 => 2, // OCL_BULL, OCL_BEAR
-        _ => 1,     // R, S
+        6 | 7 => 6,   // QM_BULL, QM_BEAR
+        10 | 11 => 5, // GAP_BULL, GAP_BEAR
+        8 | 9 => 4,   // OB_BULL, OB_BEAR
+        2 | 3 => 3,   // RBS, SBR
+        4 | 5 => 2,   // OCL_BULL, OCL_BEAR
+        _ => 1,       // R, S
     }
 }
 
@@ -784,6 +786,7 @@ struct MsnrRec {
     invalidated: bool,
     invalidated_idx: i32,
     touches: u32,
+    is_miss: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -810,7 +813,8 @@ fn eval_lifecycle(
     wick_invalidates: bool,
     tap_price: f64,
     require_latest_on_side: bool,
-) -> (bool, i32, bool, i32, f64, u32) {
+    ref_atr: f64,
+) -> (bool, i32, bool, i32, f64, u32, bool) {
     let last_time = c_time(inp, count - 1);
     let last_close = c_close(inp, count - 1);
     let mut used = false;
@@ -818,6 +822,11 @@ fn eval_lifecycle(
     let mut invalidated = false;
     let mut invalidated_idx: i32 = -1;
     let mut touches: u32 = 0;
+    let mut had_near_approach = false;
+    let mut is_miss = false;
+
+    let near_tol = (ref_atr * 0.22).max(tap_price.abs() * 0.0002);
+    let rebound_tol = (ref_atr * 0.35).max(tap_price.abs() * 0.0003);
 
     let is_bear = side == 1;
     for j in (start_idx + 1)..count {
@@ -842,6 +851,18 @@ fn eval_lifecycle(
                 first_tap_idx = j as i32;
             }
             used = true;
+            is_miss = false;
+        } else if !used {
+            let dist = if is_bear { tap_price - h } else { l - tap_price };
+            if dist > 0.0 && dist <= near_tol {
+                had_near_approach = true;
+            }
+            if had_near_approach {
+                let close_dist = if is_bear { tap_price - c } else { c - tap_price };
+                if close_dist >= rebound_tol {
+                    is_miss = true;
+                }
+            }
         }
     }
 
@@ -853,6 +874,10 @@ fn eval_lifecycle(
             invalidated = true;
             invalidated_idx = (count - 1) as i32;
         }
+    }
+
+    if used || invalidated {
+        is_miss = false;
     }
 
     let mitigated_idx = if invalidated_idx >= 0 && first_tap_idx >= 0 && used {
@@ -869,7 +894,7 @@ fn eval_lifecycle(
     } else {
         last_time
     };
-    (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches)
+    (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss)
 }
 
 fn compute_msnr_levels_internal(
@@ -892,6 +917,22 @@ fn compute_msnr_levels_internal(
     let show_ob = (flags & 16) != 0;
     let include_historical = (flags & 64) != 0;
     let only_valid = if include_historical { false } else { (flags & 32) != 0 };
+    let show_gap = (flags & 128) != 0;
+    let show_unfresh = !include_historical && (flags & 256) != 0;
+
+    let keep_by_validity = |used: bool, invalidated: bool| -> bool {
+        if !only_valid {
+            return true;
+        }
+        if invalidated {
+            return false;
+        }
+        if show_unfresh {
+            true
+        } else {
+            !used
+        }
+    };
 
     let mut avg_range = 0.0_f64;
     let r_start = count.saturating_sub(60);
@@ -907,82 +948,69 @@ fn compute_msnr_levels_internal(
 
     let mut pivots: Vec<BodyPivot> = Vec::with_capacity(count / 8);
 
-    // 1. Body-turn structural pivots (R / S)
+    // 1. Line-chart body/close structural pivots (R [A] & S [V])
     if count >= swing_len * 2 + 2 {
         for i in swing_len..(count - swing_len) {
-            let curr_h = c_high(inp, i);
-            let curr_l = c_low(inp, i);
-            let mut is_local_h = true;
-            let mut is_local_l = true;
+            let curr_c = c_close(inp, i);
+            let mut is_close_peak = true;
+            let mut is_close_trough = true;
             for k in (i - swing_len)..=(i + swing_len) {
                 if k == i {
                     continue;
                 }
-                let kh = c_high(inp, k);
-                let kl = c_low(inp, k);
-                if if k < i { kh > curr_h } else { kh >= curr_h } {
-                    is_local_h = false;
+                let kc = c_close(inp, k);
+                if if k < i { kc > curr_c } else { kc >= curr_c } {
+                    is_close_peak = false;
                 }
-                if if k < i { kl < curr_l } else { kl <= curr_l } {
-                    is_local_l = false;
+                if if k < i { kc < curr_c } else { kc <= curr_c } {
+                    is_close_trough = false;
                 }
-                if !is_local_h && !is_local_l {
+                if !is_close_peak && !is_close_trough {
                     break;
                 }
             }
-            if !is_local_h && !is_local_l {
+            if !is_close_peak && !is_close_trough {
                 continue;
             }
 
-            let prev_o = c_open(inp, i - 1);
             let prev_c = c_close(inp, i - 1);
             let curr_o = c_open(inp, i);
-            let curr_c = c_close(inp, i);
-            let next_o = c_open(inp, i + 1);
+            let curr_h = c_high(inp, i);
+            let curr_l = c_low(inp, i);
+            let next_h = c_high(inp, i + 1);
+            let next_l = c_low(inp, i + 1);
             let next_c = c_close(inp, i + 1);
 
-            let prev_bull = prev_c >= prev_o;
-            let prev_bear = prev_c <= prev_o;
             let curr_bull = curr_c >= curr_o;
             let curr_bear = curr_c <= curr_o;
-            let next_bear = next_c < next_o;
-            let next_bull = next_c > next_o;
+            let is_a_turn = is_close_peak && (curr_bull || curr_c > prev_c) && next_c < curr_c;
+            let is_v_turn = is_close_trough && (curr_bear || curr_c < prev_c) && next_c > curr_c;
 
             let confirm_idx = i + swing_len;
             let confirm_time = c_time(inp, confirm_idx);
             let curr_time = c_time(inp, i);
 
-            if is_local_h && ((curr_bull && next_bear) || (prev_bull && curr_bear)) {
-                let line_peak = if curr_bull && next_bear {
-                    curr_c.max(next_o)
-                } else {
-                    curr_o.max(curr_c)
-                };
+            if is_a_turn {
                 pivots.push(BodyPivot {
                     idx: i,
-                    turn_end_idx: if curr_bull && next_bear { i + 1 } else { i },
+                    turn_end_idx: i + 1,
                     time: curr_time,
                     confirm_idx,
                     confirm_time,
-                    price: line_peak,
-                    invalidation_price: curr_h,
+                    price: curr_c,
+                    invalidation_price: curr_h.max(next_h),
                     is_high: true,
                 });
             }
-            if is_local_l && ((curr_bear && next_bull) || (prev_bear && curr_bull)) {
-                let line_trough = if curr_bear && next_bull {
-                    curr_c.min(next_o)
-                } else {
-                    curr_o.min(curr_c)
-                };
+            if is_v_turn {
                 pivots.push(BodyPivot {
                     idx: i,
-                    turn_end_idx: if curr_bear && next_bull { i + 1 } else { i },
+                    turn_end_idx: i + 1,
                     time: curr_time,
                     confirm_idx,
                     confirm_time,
-                    price: line_trough,
-                    invalidation_price: curr_l,
+                    price: curr_c,
+                    invalidation_price: curr_l.min(next_l),
                     is_high: false,
                 });
             }
@@ -991,14 +1019,14 @@ fn compute_msnr_levels_internal(
 
     let mut all_levels: Vec<MsnrRec> = Vec::with_capacity(pivots.len() * 2);
 
-    // 1 & 2. R/S + RBS/SBR flips
+    // 1 & 2. R/S + exact body-close RBS/SBR flips
     if show_sr || show_flip {
         for p in &pivots {
             let mut close_break_idx: Option<usize> = None;
             if show_flip {
                 for j in (p.turn_end_idx + 1)..count {
                     let c = c_close(inp, j);
-                    if if p.is_high { c > p.invalidation_price } else { c < p.invalidation_price } {
+                    if if p.is_high { c > p.price } else { c < p.price } {
                         close_break_idx = Some(j);
                         break;
                     }
@@ -1007,19 +1035,21 @@ fn compute_msnr_levels_internal(
 
             if show_sr {
                 let side = if p.is_high { 1u8 } else { 0u8 };
-                let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches) = eval_lifecycle(
-                    inp,
-                    count,
-                    p.turn_end_idx,
-                    p.price,
-                    side,
-                    p.invalidation_price,
-                    p.invalidation_price,
-                    true,
-                    p.price,
-                    !include_historical,
-                );
-                if !only_valid || (!used && !invalidated) {
+                let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                    eval_lifecycle(
+                        inp,
+                        count,
+                        p.turn_end_idx,
+                        p.price,
+                        side,
+                        p.invalidation_price,
+                        p.price,
+                        true,
+                        p.price,
+                        !include_historical,
+                        get_atr(p.turn_end_idx),
+                    );
+                if keep_by_validity(used, invalidated) {
                     all_levels.push(MsnrRec {
                         kind: if p.is_high { 0 } else { 1 },
                         side,
@@ -1037,6 +1067,7 @@ fn compute_msnr_levels_internal(
                         invalidated,
                         invalidated_idx,
                         touches,
+                        is_miss,
                     });
                 }
             }
@@ -1046,31 +1077,27 @@ fn compute_msnr_levels_internal(
                     let break_h = c_high(inp, break_idx);
                     let break_l = c_low(inp, break_idx);
                     let break_t = c_time(inp, break_idx);
-                    let flip_atr = get_atr(break_idx);
                     let flip_inv = if p.is_high {
-                        (p.price - flip_atr * 0.25).min(break_l)
+                        p.price.min(break_l)
                     } else {
-                        (p.price + flip_atr * 0.25).max(break_h)
-                    };
-                    let close_inv = if p.is_high {
-                        p.price - flip_atr * 0.1
-                    } else {
-                        p.price + flip_atr * 0.1
+                        p.price.max(break_h)
                     };
                     let side = if p.is_high { 0u8 } else { 1u8 };
-                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches) = eval_lifecycle(
-                        inp,
-                        count,
-                        break_idx,
-                        p.price,
-                        side,
-                        flip_inv,
-                        close_inv,
-                        false,
-                        p.price,
-                        !include_historical,
-                    );
-                    if !only_valid || (!used && !invalidated) {
+                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                        eval_lifecycle(
+                            inp,
+                            count,
+                            break_idx,
+                            p.price,
+                            side,
+                            flip_inv,
+                            p.price,
+                            false,
+                            p.price,
+                            !include_historical,
+                            get_atr(break_idx),
+                        );
+                    if keep_by_validity(used, invalidated) {
                         all_levels.push(MsnrRec {
                             kind: if p.is_high { 2 } else { 3 },
                             side,
@@ -1088,6 +1115,7 @@ fn compute_msnr_levels_internal(
                             invalidated,
                             invalidated_idx,
                             touches,
+                            is_miss,
                         });
                     }
                 }
@@ -1095,17 +1123,19 @@ fn compute_msnr_levels_internal(
         }
     }
 
-    // 3. OCL (Open Candle Level)
-    if show_ocl {
+    // 3. True GAP Levels (GAP_BULL / GAP_BEAR) & Open Candle Levels (OCL_BULL / OCL_BEAR)
+    if show_gap || show_ocl {
         for i in 2..count {
             let ao = c_open(inp, i - 1);
             let ah = c_high(inp, i - 1);
             let al = c_low(inp, i - 1);
             let ac = c_close(inp, i - 1);
+            let at = c_time(inp, i - 1);
             let bo = c_open(inp, i);
             let bh = c_high(inp, i);
             let bl = c_low(inp, i);
             let bc = c_close(inp, i);
+            let bt = c_time(inp, i);
 
             let a_range = (ah - al).max(0.0);
             let b_range = (bh - bl).max(0.0);
@@ -1113,59 +1143,175 @@ fn compute_msnr_levels_internal(
                 continue;
             }
             let atr_val = get_atr(i);
-            let a_ratio = (ac - ao).abs() / a_range;
-            let b_body = (bc - bo).abs();
-            let b_ratio = b_body / b_range;
-            if a_ratio < 0.42 || b_ratio < 0.42 || b_body < 0.45 * atr_val {
-                continue;
+            let gap = bo - ac;
+            let abs_gap = gap.abs();
+            let min_gap = (atr_val * 0.08).max(ac.abs() * 0.00025);
+            let mut emitted_gap_on_bar = false;
+
+            if show_gap && abs_gap >= min_gap {
+                let is_bull_gap = gap > 0.0 && bc > ac && bl > ac;
+                let is_bear_gap = gap < 0.0 && bc < ac && bh < ac;
+
+                if is_bull_gap || is_bear_gap {
+                    emitted_gap_on_bar = true;
+                    let level_price = ac;
+                    let z_top = ac.max(bo);
+                    let z_bot = ac.min(bo);
+                    let inv = if is_bull_gap { al.min(ac) } else { ah.max(ac) };
+                    let side = if is_bull_gap { 0u8 } else { 1u8 };
+
+                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                        eval_lifecycle(
+                            inp,
+                            count,
+                            i,
+                            level_price,
+                            side,
+                            inv,
+                            level_price,
+                            false,
+                            level_price,
+                            !include_historical,
+                            atr_val,
+                        );
+                    if keep_by_validity(used, invalidated) {
+                        all_levels.push(MsnrRec {
+                            kind: if is_bull_gap { 10 } else { 11 },
+                            side,
+                            price: level_price,
+                            zone_top: z_top,
+                            zone_bottom: z_bot,
+                            invalidation_price: inv,
+                            origin_idx: i - 1,
+                            origin_time: at,
+                            confirm_idx: i,
+                            confirm_time: bt,
+                            end_time,
+                            used,
+                            first_tap_idx,
+                            invalidated,
+                            invalidated_idx,
+                            touches,
+                            is_miss,
+                        });
+                    }
+
+                    if show_flip {
+                        let mut gap_break_idx: Option<usize> = None;
+                        for j in (i + 1)..count {
+                            let c = c_close(inp, j);
+                            if if is_bull_gap { c < level_price } else { c > level_price } {
+                                gap_break_idx = Some(j);
+                                break;
+                            }
+                        }
+                        if let Some(gb_idx) = gap_break_idx {
+                            let flip_side = if is_bull_gap { 1u8 } else { 0u8 };
+                            let flip_inv = if flip_side == 0 {
+                                level_price.min(c_low(inp, gb_idx))
+                            } else {
+                                level_price.max(c_high(inp, gb_idx))
+                            };
+                            let (f_used, f_tap, f_inv, f_inv_idx, f_end, f_touches, f_miss) =
+                                eval_lifecycle(
+                                    inp,
+                                    count,
+                                    gb_idx,
+                                    level_price,
+                                    flip_side,
+                                    flip_inv,
+                                    level_price,
+                                    false,
+                                    level_price,
+                                    !include_historical,
+                                    get_atr(gb_idx),
+                                );
+                            if keep_by_validity(f_used, f_inv) {
+                                all_levels.push(MsnrRec {
+                                    kind: if flip_side == 0 { 2 } else { 3 },
+                                    side: flip_side,
+                                    price: level_price,
+                                    zone_top: level_price,
+                                    zone_bottom: level_price,
+                                    invalidation_price: flip_inv,
+                                    origin_idx: i - 1,
+                                    origin_time: at,
+                                    confirm_idx: gb_idx,
+                                    confirm_time: c_time(inp, gb_idx),
+                                    end_time: f_end,
+                                    used: f_used,
+                                    first_tap_idx: f_tap,
+                                    invalidated: f_inv,
+                                    invalidated_idx: f_inv_idx,
+                                    touches: f_touches,
+                                    is_miss: f_miss,
+                                });
+                            }
+                        }
+                    }
+                }
             }
 
-            let is_bull_ocl = ac > ao && bc > bo && (bc - ao) >= 1.1 * atr_val && bc > ac && bh > ah;
-            let is_bear_ocl = ac < ao && bc < bo && (ao - bc) >= 1.1 * atr_val && bc < ac && bl < al;
+            if show_ocl && !emitted_gap_on_bar {
+                let a_ratio = (ac - ao).abs() / a_range;
+                let b_body = (bc - bo).abs();
+                let b_ratio = b_body / b_range;
+                if a_ratio < 0.4 || b_ratio < 0.4 || b_body < 0.4 * atr_val {
+                    continue;
+                }
 
-            if is_bull_ocl || is_bear_ocl {
-                let side = if is_bull_ocl { 0u8 } else { 1u8 };
-                let inv = if is_bull_ocl { al } else { ah };
-                let z_top = ac.max(bo);
-                let z_bot = ac.min(bo);
-                let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches) = eval_lifecycle(
-                    inp,
-                    count,
-                    i,
-                    bo,
-                    side,
-                    inv,
-                    ao,
-                    true,
-                    bo,
-                    !include_historical,
-                );
-                if !only_valid || (!used && !invalidated) {
-                    let bt = c_time(inp, i);
-                    all_levels.push(MsnrRec {
-                        kind: if is_bull_ocl { 4 } else { 5 },
-                        side,
-                        price: bo,
-                        zone_top: z_top,
-                        zone_bottom: z_bot,
-                        invalidation_price: inv,
-                        origin_idx: i,
-                        origin_time: bt,
-                        confirm_idx: i,
-                        confirm_time: bt,
-                        end_time,
-                        used,
-                        first_tap_idx,
-                        invalidated,
-                        invalidated_idx,
-                        touches,
-                    });
+                let is_bull_ocl =
+                    ac > ao && bc > bo && (bc - ao) >= 1.0 * atr_val && bc > ac && bh > ah;
+                let is_bear_ocl =
+                    ac < ao && bc < bo && (ao - bc) >= 1.0 * atr_val && bc < ac && bl < al;
+
+                if is_bull_ocl || is_bear_ocl {
+                    let level_price = ac;
+                    let side = if is_bull_ocl { 0u8 } else { 1u8 };
+                    let inv = if is_bull_ocl { al } else { ah };
+                    let z_top = ac.max(bo);
+                    let z_bot = ac.min(bo);
+                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                        eval_lifecycle(
+                            inp,
+                            count,
+                            i,
+                            level_price,
+                            side,
+                            inv,
+                            ao,
+                            true,
+                            level_price,
+                            !include_historical,
+                            atr_val,
+                        );
+                    if keep_by_validity(used, invalidated) {
+                        all_levels.push(MsnrRec {
+                            kind: if is_bull_ocl { 4 } else { 5 },
+                            side,
+                            price: level_price,
+                            zone_top: z_top,
+                            zone_bottom: z_bot,
+                            invalidation_price: inv,
+                            origin_idx: i,
+                            origin_time: bt,
+                            confirm_idx: i,
+                            confirm_time: bt,
+                            end_time,
+                            used,
+                            first_tap_idx,
+                            invalidated,
+                            invalidated_idx,
+                            touches,
+                            is_miss,
+                        });
+                    }
                 }
             }
         }
     }
 
-    // 4. Quasimodo (QM_BEAR & QM_BULL) using O(P) two-pointer window instead of O(P^2) filter
+    // 4. Quasimodo (QM_BEAR & QM_BULL) using O(P) two-pointer window
     if show_qm && pivots.len() >= 3 {
         let high_pivots: Vec<BodyPivot> = pivots.iter().copied().filter(|p| p.is_high).collect();
         let low_pivots: Vec<BodyPivot> = pivots.iter().copied().filter(|p| !p.is_high).collect();
@@ -1205,19 +1351,21 @@ fn compute_msnr_levels_internal(
             }
             if let Some(b_idx) = break_idx {
                 let confirm_idx = b_idx.max(h2.confirm_idx);
-                let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches) = eval_lifecycle(
-                    inp,
-                    count,
-                    b_idx,
-                    h1.price,
-                    1,
-                    h2.invalidation_price,
-                    h2.invalidation_price,
-                    true,
-                    h1.price,
-                    !include_historical,
-                );
-                if !only_valid || (!used && !invalidated) {
+                let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                    eval_lifecycle(
+                        inp,
+                        count,
+                        b_idx,
+                        h1.price,
+                        1,
+                        h2.invalidation_price,
+                        h2.invalidation_price,
+                        true,
+                        h1.price,
+                        !include_historical,
+                        get_atr(b_idx),
+                    );
+                if keep_by_validity(used, invalidated) {
                     all_levels.push(MsnrRec {
                         kind: 7, // QM_BEAR
                         side: 1,
@@ -1235,6 +1383,7 @@ fn compute_msnr_levels_internal(
                         invalidated,
                         invalidated_idx,
                         touches,
+                        is_miss,
                     });
                 }
             }
@@ -1275,19 +1424,21 @@ fn compute_msnr_levels_internal(
             }
             if let Some(b_idx) = break_idx {
                 let confirm_idx = b_idx.max(l2.confirm_idx);
-                let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches) = eval_lifecycle(
-                    inp,
-                    count,
-                    b_idx,
-                    l1.price,
-                    0,
-                    l2.invalidation_price,
-                    l2.invalidation_price,
-                    true,
-                    l1.price,
-                    !include_historical,
-                );
-                if !only_valid || (!used && !invalidated) {
+                let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                    eval_lifecycle(
+                        inp,
+                        count,
+                        b_idx,
+                        l1.price,
+                        0,
+                        l2.invalidation_price,
+                        l2.invalidation_price,
+                        true,
+                        l1.price,
+                        !include_historical,
+                        get_atr(b_idx),
+                    );
+                if keep_by_validity(used, invalidated) {
                     all_levels.push(MsnrRec {
                         kind: 6, // QM_BULL
                         side: 0,
@@ -1305,6 +1456,7 @@ fn compute_msnr_levels_internal(
                         invalidated,
                         invalidated_idx,
                         touches,
+                        is_miss,
                     });
                 }
             }
@@ -1354,19 +1506,21 @@ fn compute_msnr_levels_internal(
                     }
                 }
                 if let Some(ci) = confirm_idx {
-                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches) = eval_lifecycle(
-                        inp,
-                        count,
-                        ci,
-                        ob_top,
-                        0,
-                        ob_l,
-                        ob_l,
-                        true,
-                        ob_top,
-                        !include_historical,
-                    );
-                    if !only_valid || (!used && !invalidated) {
+                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                        eval_lifecycle(
+                            inp,
+                            count,
+                            ci,
+                            ob_top,
+                            0,
+                            ob_l,
+                            ob_l,
+                            true,
+                            ob_top,
+                            !include_historical,
+                            get_atr(ci),
+                        );
+                    if keep_by_validity(used, invalidated) {
                         all_levels.push(MsnrRec {
                             kind: 8, // OB_BULL
                             side: 0,
@@ -1384,6 +1538,7 @@ fn compute_msnr_levels_internal(
                             invalidated,
                             invalidated_idx,
                             touches,
+                            is_miss,
                         });
                     }
                 }
@@ -1419,19 +1574,21 @@ fn compute_msnr_levels_internal(
                     }
                 }
                 if let Some(ci) = confirm_idx {
-                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches) = eval_lifecycle(
-                        inp,
-                        count,
-                        ci,
-                        ob_bot,
-                        1,
-                        ob_h,
-                        ob_h,
-                        true,
-                        ob_bot,
-                        !include_historical,
-                    );
-                    if !only_valid || (!used && !invalidated) {
+                    let (used, first_tap_idx, invalidated, invalidated_idx, end_time, touches, is_miss) =
+                        eval_lifecycle(
+                            inp,
+                            count,
+                            ci,
+                            ob_bot,
+                            1,
+                            ob_h,
+                            ob_h,
+                            true,
+                            ob_bot,
+                            !include_historical,
+                            get_atr(ci),
+                        );
+                    if keep_by_validity(used, invalidated) {
                         all_levels.push(MsnrRec {
                             kind: 9, // OB_BEAR
                             side: 1,
@@ -1449,6 +1606,7 @@ fn compute_msnr_levels_internal(
                             invalidated,
                             invalidated_idx,
                             touches,
+                            is_miss,
                         });
                     }
                 }
@@ -1463,7 +1621,6 @@ fn compute_msnr_levels_internal(
         for lv in all_levels {
             let min_sep = (avg_range * 0.15).max(lv.price.abs() * 0.0001);
             let mut dup = false;
-            // Only need to inspect recent entries with confirm_idx within 6 bars!
             for d in hist_deduped.iter().rev() {
                 if lv.confirm_idx - d.confirm_idx > 6 {
                     break;
@@ -1480,11 +1637,29 @@ fn compute_msnr_levels_internal(
         return hist_deduped;
     }
 
+    let kind_weight = |k: u8| -> f64 {
+        match k {
+            6 | 7 => 1.45,   // QM
+            10 | 11 => 1.40, // GAP
+            2 | 3 => 1.25,   // RBS / SBR
+            8 | 9 => 1.15,   // Strong OB
+            4 | 5 => 1.10,   // OCL
+            _ => 1.0,        // R / S
+        }
+    };
+    let ref_close = c_close(inp, count - 1);
+
     all_levels.sort_by(|a, b| {
         let a_valid = !a.used && !a.invalidated;
         let b_valid = !b.used && !b.invalidated;
         if a_valid != b_valid {
             return if a_valid { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+        }
+        let a_score = (a.price - ref_close).abs() / kind_weight(a.kind);
+        let b_score = (b.price - ref_close).abs() / kind_weight(b.kind);
+        let sd = a_score.total_cmp(&b_score);
+        if sd != std::cmp::Ordering::Equal {
+            return sd;
         }
         let pd = msnr_priority(b.kind).cmp(&msnr_priority(a.kind));
         if pd != std::cmp::Ordering::Equal {
@@ -1514,7 +1689,7 @@ fn compute_msnr_levels_internal(
 }
 
 /// Exported Rust WASM entry point for MSNR Key Levels.
-/// Returns number of levels written into the shared output buffer (stride = 16 f64s/level).
+/// Returns number of levels written into the shared output buffer (stride = 17 f64s/level).
 #[no_mangle]
 pub extern "C" fn calc_msnr_key_levels(
     in_ptr: *const f64,
@@ -1553,6 +1728,7 @@ pub extern "C" fn calc_msnr_key_levels(
             if lv.invalidated { 1.0 } else { 0.0 },
             lv.invalidated_idx as f64,
             lv.touches as f64,
+            if lv.is_miss { 1.0 } else { 0.0 },
         ]);
     }
     set_last_out_len(out.len());
@@ -2521,8 +2697,8 @@ pub extern "C" fn calc_alchemist_entries(
         if v.is_finite() && v > 0.0 { v } else { avg_range }
     };
 
-    // MSNR levels (historical lifecycle = flags 1|2|4|8|16|64 = 95)
-    let msnr_levels = compute_msnr_levels_internal(inp, count, &atr_arr, swing_len.max(2), 80, 95);
+    // MSNR levels (historical lifecycle + GAP = flags 1|2|4|8|16|64|128 = 223)
+    let msnr_levels = compute_msnr_levels_internal(inp, count, &atr_arr, swing_len.max(2), 80, 223);
     let mut lvl_by_confirm: Vec<Vec<usize>> = vec![Vec::new(); count];
     for (li, lv) in msnr_levels.iter().enumerate() {
         if lv.confirm_idx < count {
@@ -2554,7 +2730,7 @@ pub extern "C" fn calc_alchemist_entries(
     if has_htf {
         let h_atr_len = 14usize.min(htf_count.saturating_sub(2).max(2));
         let h_atr = compute_atr_vec(htf_bars, htf_count, h_atr_len);
-        let h_lvls = compute_msnr_levels_internal(htf_bars, htf_count, &h_atr, swing_len.max(2), 40, 95);
+        let h_lvls = compute_msnr_levels_internal(htf_bars, htf_count, &h_atr, swing_len.max(2), 40, 223);
         for lv in h_lvls {
             let inv_t = if lv.invalidated && lv.invalidated_idx >= 0 && (lv.invalidated_idx as usize) < htf_count {
                 c_time(htf_bars, lv.invalidated_idx as usize)

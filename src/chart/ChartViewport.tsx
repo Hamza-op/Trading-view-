@@ -102,6 +102,7 @@ import {
 import {
   getParentHtf,
   getSmtTwinConfig,
+  resolveMsnrHigherTimeframes,
   type HtfPoiContext,
   type SmtContext,
 } from '../indicators/priceAction';
@@ -401,6 +402,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   });
   const smtCandlesRef = useRef<SmtContext | null>(null);
   const htfPoiCandlesRef = useRef<HtfPoiContext | null>(null);
+  const msnrMtfCandlesRef = useRef<Partial<Record<Timeframe, Candle[]>>>({});
 
   // Store selectors
   const customDataset = useTradingStore((s) => s.customDatasets[pane.symbol]);
@@ -1403,6 +1405,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       selectionBox: selectionBoxRef.current,
       smtContext: smtCandlesRef.current,
       htfContext: htfPoiCandlesRef.current,
+      msnrMtfCandles: msnrMtfCandlesRef.current,
     });
 
     ctx.restore();
@@ -1427,6 +1430,19 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       (i) => i.visible && i.type === 'alchemist_entries' && i.params.refineFromHtf !== false
     );
     return needs ? getParentHtf(pane.timeframe) : null;
+  }, [indicators, hideIndicators, pane.timeframe]);
+
+  // Multi-Timeframe MSNR Key Levels loader (canonical HTF windows for 0.00-cent cross-chart parity)
+  const msnrHigherTfsKey = useMemo(() => {
+    if (hideIndicators) return '';
+    const tfSet = new Set<Timeframe>();
+    for (const ind of indicators) {
+      if (!ind.visible || ind.type !== 'msnr_key_levels') continue;
+      for (const tf of resolveMsnrHigherTimeframes(ind.params, pane.timeframe)) {
+        tfSet.add(tf);
+      }
+    }
+    return Array.from(tfSet).sort().join(',');
   }, [indicators, hideIndicators, pane.timeframe]);
 
   useEffect(() => {
@@ -1579,6 +1595,85 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     pane.invertJpyUsd,
     replayActive,
     replayJumpSeq,
+    provenance !== 'real' ? replayTimestamp : null,
+    symbolSyncedAt,
+    customDataset,
+    redrawOverlay,
+  ]);
+
+  useEffect(() => {
+    if (!msnrHigherTfsKey || provenance === 'none') {
+      msnrMtfCandlesRef.current = {};
+      return;
+    }
+    const targetTfs = msnrHigherTfsKey.split(',').filter(Boolean) as Timeframe[];
+    const shouldInvert = isUsdJpySymbol(pane.symbol) && pane.invertJpyUsd;
+    const asOfParam = replayActive ? useTradingStore.getState().replayTimestamp : null;
+
+    if (provenance !== 'real') {
+      const nextMap: Partial<Record<Timeframe, Candle[]>> = {};
+      for (const htf of targetTfs) {
+        const bars =
+          provenance === 'imported'
+            ? getImportedChartCandles(pane.symbol, htf, asOfParam, customDataset, 1200)
+            : [];
+        if (bars.length >= 6) {
+          const sanitized = sanitizeCandlesForChart(bars);
+          nextMap[htf] = shouldInvert ? invertCandles(sanitized) : sanitized;
+        }
+      }
+      msnrMtfCandlesRef.current = nextMap;
+      requestAnimationFrame(() => redrawOverlay());
+      return;
+    }
+
+    const ac = new AbortController();
+    // Reset map immediately on symbol/replay jump so stale levels from a previous symbol never flash
+    msnrMtfCandlesRef.current = {};
+
+    for (const htf of targetTfs) {
+      const tfSec = TIMEFRAME_SECONDS[htf];
+      const canonicalLimit = replayActive
+        ? computeJumpFetchLimit(htf, replayContextHours)
+        : Math.min(
+            5000,
+            Math.max(400, Math.min(2500, Math.ceil((DEFAULT_LOOKBACK_DAYS[htf] * 86400) / tfSec)))
+          );
+
+      void fetchChartCandlesWindow({
+        symbol: pane.symbol,
+        tf: htf,
+        asOf: asOfParam,
+        limit: canonicalLimit,
+        signal: ac.signal,
+      })
+        .then((res) => {
+          if (ac.signal.aborted) return;
+          if (res.candles.length >= 6) {
+            const sanitized = sanitizeCandlesForChart(res.candles);
+            msnrMtfCandlesRef.current = {
+              ...msnrMtfCandlesRef.current,
+              [htf]: shouldInvert ? invertCandles(sanitized) : sanitized,
+            };
+            requestAnimationFrame(() => redrawOverlay());
+          }
+        })
+        .catch(() => {
+          // Keep other loaded HTFs intact if one timeframe fails
+        });
+    }
+
+    return () => {
+      ac.abort();
+    };
+  }, [
+    msnrHigherTfsKey,
+    provenance,
+    pane.symbol,
+    pane.invertJpyUsd,
+    replayActive,
+    replayJumpSeq,
+    replayContextHours,
     provenance !== 'real' ? replayTimestamp : null,
     symbolSyncedAt,
     customDataset,

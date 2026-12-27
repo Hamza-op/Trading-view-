@@ -375,20 +375,37 @@ test('Rust WASM indicator kernels match JS reference outputs exactly (VP, MSNR, 
   assert.equal(vpWasm.lvns.length, vpFull.lvns.length);
   assert.equal(vpWasm.dataMode, 'volume');
 
-  // 2. MSNR Key Levels (valid-only + historical)
+  // 2. MSNR Key Levels (valid-only + showUnfresh + historical + GAP)
   const msnrValid = wasmCalcMsnrKeyLevels(bars, {
     swingLength: 4,
     maxLevels: 12,
     showSR: true,
     showFlip: true,
+    showGap: true,
     showOcl: true,
     showQm: true,
     showStrongOb: true,
     onlyValid: true,
+    showUnfresh: false,
+    includeHistorical: false,
+  });
+  const msnrUnfresh = wasmCalcMsnrKeyLevels(bars, {
+    swingLength: 4,
+    maxLevels: 18,
+    showSR: true,
+    showFlip: true,
+    showGap: true,
+    showOcl: true,
+    showQm: true,
+    showStrongOb: true,
+    onlyValid: true,
+    showUnfresh: true,
     includeHistorical: false,
   });
   const msnrHist = calcMsnrKeyLevels(bars, { swingLength: 4, maxLevels: 80, includeHistorical: true });
   assert.ok(msnrValid && msnrValid.every((l) => !l.used && !l.invalidated));
+  assert.ok(msnrUnfresh && msnrUnfresh.every((l) => !l.invalidated));
+  assert.ok(msnrUnfresh.length >= msnrValid.length);
   assert.ok(msnrHist.length >= msnrValid.length);
   for (const lv of msnrHist) {
     assert.ok(Number.isFinite(lv.price) && lv.confirmIdx >= 0 && lv.confirmIdx < bars.length);

@@ -571,7 +571,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const getSummary = (type: IndicatorType): string => {
     const inst = indicators.find((i) => i.type === type);
     if (!inst) {
-      if (type === 'msnr_key_levels') return 'Valid & unused levels only';
+      if (type === 'msnr_key_levels') return 'MTF body levels · GAP · Storyline';
       if (type === 'volume_profile_nodes') return 'Gaussian-KDE HVN / LVN & VA';
       if (type === 'smc_inducement') return 'Mechanical valid pullback IDM';
       return 'All-session SMC × LIT entries';
@@ -580,11 +580,18 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       const enabledCount = [
         inst.params.showSR !== false,
         inst.params.showFlip !== false,
+        inst.params.showGap !== false,
         inst.params.showOcl !== false,
         inst.params.showQm !== false,
         inst.params.showStrongOb !== false,
       ].filter(Boolean).length;
-      return `Valid Only · ${enabledCount}/5 · Max ${Number(inst.params.maxLevels ?? 10)} · ${Number(inst.params.opacity ?? 65)}%`;
+      const mtfLbl =
+        String(inst.params.mtfMode ?? 'auto') === 'off'
+          ? 'Single TF'
+          : String(inst.params.mtfMode ?? 'auto') === 'custom'
+            ? 'MTF Custom'
+            : 'MTF Auto';
+      return `${mtfLbl} · ${enabledCount}/6 · Max ${Number(inst.params.maxLevels ?? 12)}`;
     }
     if (type === 'volume_profile_nodes') {
       const mode = String(inst.params.mode ?? 'rolling');
@@ -884,13 +891,79 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           ) : selectedInd.type === 'msnr_key_levels' ? (
             <div className="space-y-4">
-              {/* Valid-only PDF callout */}
+              {/* Zero-Cent MTF & Freshness callout */}
               <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg bg-[#089981]/10 border border-[#089981]/30">
                 <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
                 <div className="text-[11px] text-[#D1FAE5] leading-relaxed">
-                  <strong>Valid &amp; Unused Only (PDF Rules)</strong> — Any level tapped on any
-                  bar or broken by wick/close is hidden immediately.
+                  <strong>Exact-Cent Body &amp; MTF MSNR</strong> — Anchored strictly on exact
+                  line-chart candle closes/bodies with zero-lookahead HTF→LTF sync in Live &amp;
+                  Replay.
                 </div>
+              </div>
+
+              {/* Multi-Timeframe Cross-Chart Projection */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                    Multi-Timeframe Projection (Exact-Cent HTF Sync)
+                  </div>
+                  <span className="text-[10px] text-[#34D399] font-medium">0.00¢ drift</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['auto', 'Auto Top-Down'],
+                      ['custom', 'Custom HTFs'],
+                      ['off', 'Current TF Only'],
+                    ] as const
+                  ).map(([modeId, label]) => {
+                    const active = String(selectedInd.params.mtfMode ?? 'auto') === modeId;
+                    return (
+                      <button
+                        key={modeId}
+                        type="button"
+                        onClick={() =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, mtfMode: modeId },
+                          })
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          active
+                            ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                            : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {String(selectedInd.params.mtfMode ?? 'auto') === 'custom' && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {(['1H', '4H', '1D', '1W', '1M'] as const).map((tf) => {
+                      const key = `mtf${tf}`;
+                      const on = Boolean(selectedInd.params[key]);
+                      return (
+                        <button
+                          key={tf}
+                          type="button"
+                          onClick={() =>
+                            updateIndicator(selectedInd.id, {
+                              params: { ...selectedInd.params, [key]: !on },
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                            on
+                              ? 'bg-[#0EA5E9]/20 border-[#0EA5E9]/60 text-[#38BDF8]'
+                              : 'bg-[#161920] border-[#2A2E39] text-[#787B86] hover:text-[#DBDBDB]'
+                          }`}
+                        >
+                          {tf}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Level Type Cards */}
@@ -902,17 +975,24 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   {[
                     {
                       key: 'showSR',
-                      label: 'R / S (Body Turns)',
-                      hint: 'A-shape & V-shape peaks/troughs',
+                      label: 'R / S (A & V Turns)',
+                      hint: 'Exact close/body peaks & valleys',
                       colorKey: 'resistance',
                       defaultCol: '#F23645',
                     },
                     {
                       key: 'showFlip',
                       label: 'RBS / SBR Flips',
-                      hint: 'Role reversal after close break',
+                      hint: 'Role reversal after body close break',
                       colorKey: 'flip',
                       defaultCol: '#29B6F6',
+                    },
+                    {
+                      key: 'showGap',
+                      label: 'GAP Levels',
+                      hint: 'Open-away-from-close price gaps',
+                      colorKey: 'gap',
+                      defaultCol: '#FF9800',
                     },
                     {
                       key: 'showOcl',
@@ -985,24 +1065,75 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       </div>
                     );
                   })}
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-semibold text-[#F2F2F2]">
-                        Timeframe Prefix
+                </div>
+              </div>
+
+              {/* Freshness, MISS, Price Tags & Storyline Toggles */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                  Freshness, Badges &amp; Storyline HUD
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    {
+                      key: 'showStoryline',
+                      label: 'Storyline HUD',
+                      hint: 'HTF→LTF bias & next fresh target',
+                      defaultOn: true,
+                    },
+                    {
+                      key: 'showPriceTag',
+                      label: 'Exact Price Tags',
+                      hint: 'Show e.g. 4H R · 3636.97',
+                      defaultOn: true,
+                    },
+                    {
+                      key: 'showMiss',
+                      label: 'MISS Liquidity Tag',
+                      hint: 'Flag near-miss untouched levels',
+                      defaultOn: true,
+                    },
+                    {
+                      key: 'showUnfresh',
+                      label: 'Show Unfresh (Dashed)',
+                      hint: 'Wick-touched breakout magnets',
+                      defaultOn: false,
+                    },
+                    {
+                      key: 'showTimeframeTag',
+                      label: 'Timeframe Prefix',
+                      hint: 'Show e.g. 15m QM / 4H GAP',
+                      defaultOn: true,
+                    },
+                  ].map((opt) => {
+                    const checked =
+                      selectedInd.params[opt.key] === undefined
+                        ? opt.defaultOn
+                        : Boolean(selectedInd.params[opt.key]);
+                    return (
+                      <div
+                        key={opt.key}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
+                            {opt.label}
+                          </div>
+                          <div className="text-[10px] text-[#9598A1] truncate">{opt.hint}</div>
+                        </div>
+                        <SwitchToggle
+                          size="sm"
+                          checked={checked}
+                          ariaLabel={opt.label}
+                          onChange={(v) =>
+                            updateIndicator(selectedInd.id, {
+                              params: { ...selectedInd.params, [opt.key]: v },
+                            })
+                          }
+                        />
                       </div>
-                      <div className="text-[10px] text-[#9598A1]">Show e.g. 15m QM / 1H OCL</div>
-                    </div>
-                    <SwitchToggle
-                      size="sm"
-                      checked={selectedInd.params.showTimeframeTag !== false}
-                      ariaLabel="Timeframe Prefix"
-                      onChange={(v) =>
-                        updateIndicator(selectedInd.id, {
-                          params: { ...selectedInd.params, showTimeframeTag: v },
-                        })
-                      }
-                    />
-                  </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1025,7 +1156,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   />
                   <StepperNumber
                     label="Max Levels"
-                    value={Number(selectedInd.params.maxLevels ?? 10)}
+                    value={Number(selectedInd.params.maxLevels ?? 12)}
                     min={3}
                     max={40}
                     onChange={(v) =>
@@ -1035,8 +1166,19 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     }
                   />
                   <StepperNumber
+                    label="HTF / TF Cap"
+                    value={Number(selectedInd.params.mtfMaxPerTf ?? 6)}
+                    min={1}
+                    max={15}
+                    onChange={(v) =>
+                      updateIndicator(selectedInd.id, {
+                        params: { ...selectedInd.params, mtfMaxPerTf: v },
+                      })
+                    }
+                  />
+                  <StepperNumber
                     label="Opacity %"
-                    value={Number(selectedInd.params.opacity ?? 65)}
+                    value={Number(selectedInd.params.opacity ?? 70)}
                     min={20}
                     max={100}
                     step={5}

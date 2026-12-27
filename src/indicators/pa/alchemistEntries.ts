@@ -242,6 +242,9 @@ function shortPoiLabel(kind: MsnrKeyLevelKind): string {
     case 'QM_BULL':
     case 'QM_BEAR':
       return 'QM';
+    case 'GAP_BULL':
+    case 'GAP_BEAR':
+      return 'GAP';
     case 'OB_BULL':
     case 'OB_BEAR':
       return 'OB';
