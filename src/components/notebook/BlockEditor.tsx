@@ -307,8 +307,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               isDragOver ? 'border-t-2 border-[#2962FF]' : ''
             }`}
           >
-            {/* Left Notion Gutter (+ Insert & ⋮⋮ Handle / Block Menu) */}
-            <div className="flex items-center gap-0.5 pt-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0 select-none">
+            {/* Left Notion Gutter (+ Insert & ⋮⋮ Handle / Block Menu — desktop hover only so mobile has 100% width) */}
+            <div className="hidden sm:flex items-center gap-0.5 pt-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 select-none">
               <button
                 type="button"
                 onClick={() =>
@@ -555,12 +555,26 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               {block.type === 'callout' && (() => {
                 const tone = block.calloutTone ?? 'info';
                 const sty = CALLOUT_STYLES[tone];
+                const tones: CalloutTone[] = ['info', 'bullish', 'bearish', 'warning', 'neutral'];
+                const cycleTone = () => {
+                  const next = tones[(tones.indexOf(tone) + 1) % tones.length];
+                  onUpdateBlock(block.id, (b) => ({
+                    ...b,
+                    calloutTone: next,
+                    calloutIcon: CALLOUT_STYLES[next].icon,
+                  }));
+                };
                 return (
                   <div className={`rounded-xl border px-3.5 py-2.5 ${sty.bg} ${sty.border}`}>
                     <div className="flex items-start gap-2.5">
-                      <span className="text-[16px] leading-none mt-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={cycleTone}
+                        title={`Callout style: ${tone} (click to cycle)`}
+                        className="text-[16px] leading-none mt-0.5 shrink-0 hover:scale-110 transition-transform"
+                      >
                         {block.calloutIcon || sty.icon}
-                      </span>
+                      </button>
                       <AutoTextarea
                         value={block.content}
                         onChange={(v) => handleTextChange(block, v)}
@@ -570,30 +584,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                           blockInputsRef.current[block.id] = el;
                         }}
                       />
-                    </div>
-                    <div className="flex items-center gap-1 mt-1.5 pl-7">
-                      {(['info', 'bullish', 'bearish', 'warning', 'neutral'] as CalloutTone[]).map(
-                        (t) => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() =>
-                              onUpdateBlock(block.id, (b) => ({
-                                ...b,
-                                calloutTone: t,
-                                calloutIcon: CALLOUT_STYLES[t].icon,
-                              }))
-                            }
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium capitalize transition-colors ${
-                              tone === t
-                                ? 'bg-white/15 text-white'
-                                : 'text-[#8B909B] hover:text-white hover:bg-white/5'
-                            }`}
-                          >
-                            {t}
-                          </button>
-                        )
-                      )}
                     </div>
                   </div>
                 );
@@ -1039,23 +1029,24 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       })}
 
       {/* Quick Bottom Insert Strip */}
-      <div className="pt-4 pl-11 flex flex-wrap items-center gap-1.5">
+      <div className="pt-4 pl-0 sm:pl-11 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => {
-            const p = createBlock('paragraph');
-            onInsertBlock(p, blocks[blocks.length - 1]?.id ?? null);
-            focusBlock(p.id);
+            const lastId = blocks[blocks.length - 1]?.id;
+            if (lastId) {
+              setSlashState({ blockId: lastId, query: '', mode: 'insert_after' });
+            }
           }}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11.5px] text-[#94A3B8] hover:text-white transition-colors"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-[11.5px] font-medium text-[#CBD5E1] hover:text-white transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
-          Add Text
+          Add Block
         </button>
         <button
           type="button"
           onClick={() => onPickCandlesForBlock(blocks[blocks.length - 1]?.id ?? '', 'new_block')}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#089981]/15 hover:bg-[#089981]/25 border border-[#089981]/35 text-[11.5px] font-semibold text-[#34D399] transition-colors"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#089981]/15 hover:bg-[#089981]/25 border border-[#089981]/35 text-[11.5px] font-semibold text-[#34D399] transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
           Real Chart Candles
@@ -1065,10 +1056,10 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           onClick={() => {
             onInsertBlock(createBlock('whiteboard'), blocks[blocks.length - 1]?.id ?? null);
           }}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#AB47BC]/15 hover:bg-[#AB47BC]/25 border border-[#AB47BC]/35 text-[11.5px] font-semibold text-[#E879F9] transition-colors"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#AB47BC]/15 hover:bg-[#AB47BC]/25 border border-[#AB47BC]/35 text-[11.5px] font-semibold text-[#E879F9] transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
-          Logic Whiteboard
+          Whiteboard
         </button>
       </div>
     </div>

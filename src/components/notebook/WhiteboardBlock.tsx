@@ -585,9 +585,9 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
           </div>
         </div>
 
-        {/* Drawing Tools Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 bg-[#14161B] border-b border-white/[0.06]">
-          <div className="flex flex-wrap items-center gap-0.5">
+        {/* Drawing Tools Bar (single-row horizontally scrollable on mobile) */}
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#14161B] border-b border-white/[0.06] overflow-x-auto">
+          <div className="flex items-center gap-0.5 shrink-0">
             {toolBtn('select', <MousePointer2 className="w-3.5 h-3.5" />, 'Select & Move shapes / candle cards')}
             {toolBtn('pen', <Pen className="w-3.5 h-3.5" />, 'Freehand Pen')}
             {toolBtn('highlighter', <Highlighter className="w-3.5 h-3.5" />, 'Highlighter')}

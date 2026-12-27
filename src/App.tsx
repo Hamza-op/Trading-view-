@@ -898,8 +898,12 @@ export default function App() {
 
       {/* Main Workspace Row */}
       <div className="flex-1 flex min-h-0 min-w-0 relative gap-[4px]">
-        {/* Left Drawing Toolbar (hidden in full-screen Notebook mode) */}
-        {workspaceView !== 'notebook' && <LeftDrawingToolbar />}
+        {/* Left Drawing Toolbar (hidden in full-screen Notebook mode and on mobile Split mode) */}
+        {workspaceView !== 'notebook' && (
+          <div className={workspaceView === 'split' ? 'hidden md:flex shrink-0' : 'flex shrink-0'}>
+            <LeftDrawingToolbar />
+          </div>
+        )}
 
         {/* Center Workspace: Chart-only | Resizable Split (Chart + Studio Notebook) | Full Studio Notebook */}
         <div

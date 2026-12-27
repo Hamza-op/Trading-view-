@@ -13,6 +13,7 @@ import {
   Star,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { NotebookPage, NotebookTemplateId } from '../../data/notebookTypes';
 import {
@@ -32,6 +33,7 @@ interface NotebookSidebarProps {
   onToggleFavorite: (id: string) => void;
   onImportPages: (pages: NotebookPage[]) => void;
   onExportAllJson: () => void;
+  onClose?: () => void;
 }
 
 export const NotebookSidebar: React.FC<NotebookSidebarProps> = ({
@@ -46,6 +48,7 @@ export const NotebookSidebar: React.FC<NotebookSidebarProps> = ({
   onToggleFavorite,
   onImportPages,
   onExportAllJson,
+  onClose,
 }) => {
   const [search, setSearch] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -209,14 +212,27 @@ export const NotebookSidebar: React.FC<NotebookSidebarProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onCreatePage('blank', null)}
-          title="New blank page"
-          className="p-1.5 rounded-lg bg-[#191C23] hover:bg-[#2962FF] border border-white/10 text-[#CBD5E1] hover:text-white transition-colors"
-        >
-          <FilePlus2 className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => onCreatePage('blank', null)}
+            title="New blank page"
+            className="p-1.5 rounded-lg bg-[#191C23] hover:bg-[#2962FF] border border-white/10 text-[#CBD5E1] hover:text-white transition-colors"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close pages drawer"
+              aria-label="Close pages drawer"
+              className="lg:hidden p-1.5 rounded-lg bg-[#191C23] hover:bg-white/10 border border-white/10 text-[#9598A1] hover:text-white transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Full-Text Search */}
