@@ -480,6 +480,7 @@ export default function App() {
 
       // Shift+S -> Instant PNG chart snapshot download
       if (e.shiftKey && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (st.candleCaptureRequest?.active || st.workspaceView === 'notebook') return;
         e.preventDefault();
         void handleSnapshot('download');
         return;

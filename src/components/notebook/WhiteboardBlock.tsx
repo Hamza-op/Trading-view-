@@ -145,10 +145,13 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(canvasW * dpr);
-    canvas.height = Math.round(boardHeight * dpr);
+    const w = Math.round(canvasW * dpr);
+    const h = Math.round(boardHeight * dpr);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -158,12 +161,26 @@ export const WhiteboardBlock: React.FC<WhiteboardBlockProps> = ({
     ctx.fillRect(0, 0, canvasW, boardHeight);
 
     if (wb.showGrid) {
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
       const step = 22;
-      for (let gx = step; gx < canvasW; gx += step) {
-        for (let gy = step; gy < boardHeight; gy += step) {
-          ctx.fillRect(gx, gy, 1.25, 1.25);
-        }
+      const tile = document.createElement('canvas');
+      tile.width = step * dpr;
+      tile.height = step * dpr;
+      const tctx = tile.getContext('2d');
+      const pattern = tctx
+        ? (() => {
+            tctx.scale(dpr, dpr);
+            tctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+            tctx.fillRect(0, 0, 1.25, 1.25);
+            return ctx.createPattern(tile, 'repeat');
+          })()
+        : null;
+      if (pattern) {
+        ctx.save();
+        ctx.translate(step, step);
+        ctx.scale(1 / dpr, 1 / dpr);
+        ctx.fillStyle = pattern;
+        ctx.fillRect(0, 0, canvasW * dpr, boardHeight * dpr);
+        ctx.restore();
       }
     }
 

@@ -5775,7 +5775,7 @@ if (typeof window !== 'undefined') {
             // Ignore cross-tab postMessage errors
           }
         }
-      }, 320);
+      }, 900);
     }
 
     const coreChanged =

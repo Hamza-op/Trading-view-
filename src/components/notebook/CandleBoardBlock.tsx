@@ -204,27 +204,34 @@ export const CandleBoardBlock: React.FC<CandleBoardBlockProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !clip || !vp) return;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(canvasW * dpr);
-    canvas.height = Math.round(boardHeight * dpr);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const raf = requestAnimationFrame(() => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.round(canvasW * dpr);
+      const h = Math.round(boardHeight * dpr);
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    renderCandleClipLayer(ctx, clip, vp, activeTool === 'select' ? hoverScreen : null);
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      renderCandleClipLayer(ctx, clip, vp, activeTool === 'select' ? hoverScreen : null);
 
-    // Clip annotation layer inside chart plot
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(vp.plotLeft, vp.plotTop, vp.plotWidth, vp.plotHeight);
-    ctx.clip();
-    const project = (pt: CanvasAnchorPoint) => barPriceToScreen(pt, vp);
-    const allShapes = draftShape ? [...shapes, draftShape] : shapes;
-    renderCanvasShapes(ctx, allShapes, project, selectedShapeId);
-    ctx.restore();
+      // Clip annotation layer inside chart plot
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vp.plotLeft, vp.plotTop, vp.plotWidth, vp.plotHeight);
+      ctx.clip();
+      const project = (pt: CanvasAnchorPoint) => barPriceToScreen(pt, vp);
+      const allShapes = draftShape ? [...shapes, draftShape] : shapes;
+      renderCanvasShapes(ctx, allShapes, project, selectedShapeId);
+      ctx.restore();
 
-    ctx.restore();
+      ctx.restore();
+    });
+    return () => cancelAnimationFrame(raf);
   }, [clip, vp, canvasW, boardHeight, shapes, draftShape, selectedShapeId, hoverScreen, activeTool]);
 
   const getLocalCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {

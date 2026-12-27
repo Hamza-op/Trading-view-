@@ -381,7 +381,7 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
 
             <div className="max-w-[840px] mx-auto px-3.5 sm:px-9 pt-3.5 sm:pt-5">
               {/* Page Icon + Editable Title */}
-              <div className="flex items-start gap-2.5 mb-2.5 relative">
+              <div className="flex items-start gap-2.5 mb-2 relative sm:pl-[34px]">
                 <button
                   type="button"
                   onClick={() => setIconPickerOpen((v) => !v)}
@@ -432,12 +432,12 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                     }
                   }}
                   placeholder="Untitled Page"
-                  className="w-full resize-none overflow-hidden bg-transparent py-0.5 text-[21px] sm:text-[28px] font-bold tracking-tight text-[#F8FAFC] placeholder-[#4B5563] outline-none leading-normal"
+                  className="w-full resize-none overflow-hidden bg-transparent py-0.5 text-[21px] sm:text-[28px] font-bold tracking-tight text-[#F8FAFC] placeholder-[#3B4252] outline-none leading-normal"
                 />
               </div>
 
               {/* Clean Subtle Tags Row */}
-              <div className="flex flex-wrap items-center gap-1.5 mb-5 pl-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 mb-6 pl-0.5 sm:pl-[34px]">
                 {activePage.tags.map((tag) => (
                   <span
                     key={tag}
