@@ -20,16 +20,20 @@ export interface IndicatorCatalogItem {
 export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
   {
     type: 'msnr_key_levels',
-    name: 'MSNR Key Level Marker (MTF & Storyline)',
+    name: 'MSNR Key Level Marker (Top-Down & Turtle Soup)',
     shortName: 'MSNR Key Levels',
     category: 'Smart Money & Sessions',
     pane: 'overlay',
     description:
-      'Zero-cent multi-timeframe Malaysian SNR key levels strictly on candle bodies/closes: A/V (R & S), RBS/SBR flips, GAP, OCL, Quasimodo (QM), Sweep + Engulfing Strong OB, MISS badges, optional Unfresh breakout magnets, and live HTF→LTF Storyline HUD.',
+      'Zero-cent top-down Malaysian SNR: marks latest HTF A/V POI areas, projects them onto LTF for exact refinements, detects causal Turtle Soup (TS / TS ✓) liquidity sweeps + reclaims, plus RBS/SBR flips, GAP, OCL, QM, Strong OB, MISS badges, and live Storyline HUD.',
     defaultParams: {
       swingLength: 4,
       maxLevels: 12,
       opacity: 70,
+      focusMode: 'topdown',
+      showHtfPoiZones: true,
+      showTurtleSoup: true,
+      turtleSoupRequireMss: false,
       showSR: true,
       showFlip: true,
       showGap: true,

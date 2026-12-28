@@ -40,7 +40,39 @@ export interface MsnrKeyLevel {
   isMiss?: boolean; // True when price approached within tight proximity of a fresh level & reversed without touching
   timeframe?: Timeframe; // Populated by multi-timeframe MSNR projection
   confluenceTfs?: Timeframe[]; // Other timeframes aligned within tight proximity (exact price is never altered)
+  /** True for the latest active POI on a timeframe in Top-Down Focus mode (body-to-wick area). */
+  isHtfPoi?: boolean;
+  /** True when price wicked/tapped into this POI on the current or immediately prior bar without invalidation. */
+  activeTap?: boolean;
+  /** Exact f64 upper bound of the POI area (body-to-wick span; never modifies price). */
+  poiZoneTop?: number;
+  /** Exact f64 lower bound of the POI area (body-to-wick span; never modifies price). */
+  poiZoneBottom?: number;
+  /** True when an LTF key level sits inside/near an active HTF POI area (LTF refinement). */
+  isRefined?: boolean;
+  /** Highest HTF whose POI area this LTF level refines. */
+  refinedForTf?: Timeframe;
   label: string; // 'R', 'S', 'RBS', 'SBR', 'OCL', 'GAP', 'QM', 'Strong OB'
+}
+
+export type MsnrFocusMode = 'topdown' | 'all';
+
+export interface MsnrTurtleSoupEvent {
+  id: string;
+  side: 'bull' | 'bear';
+  sweepIdx: number;
+  sweepTime: number;
+  sweepExtreme: number; // Exact f64 sweep wick high (bear) or low (bull) — SL anchor
+  reclaimIdx: number;
+  reclaimTime: number;
+  reclaimedLevel: number; // Exact f64 swept level price (HTF POI or LTF swing)
+  sourceTf: Timeframe;
+  sourceLabel: string; // e.g. 'R', 'S', 'RBS', 'SBR', 'QM', 'SWING'
+  isHtfPoiSweep: boolean;
+  mssConfirmed: boolean;
+  mssIdx?: number;
+  mssTime?: number;
+  alignedWithStoryline: boolean;
 }
 
 export interface MsnrKeyLevelsOptions {
@@ -74,6 +106,7 @@ export interface MsnrStorylineRow {
 export interface MultiTimeframeMsnrResult {
   levels: MsnrKeyLevel[];
   storyline: MsnrStorylineRow[];
+  turtleSoups: MsnrTurtleSoupEvent[];
 }
 
 const PRIORITY_BY_KIND: Record<MsnrKeyLevelKind, number> = {
@@ -1203,6 +1236,496 @@ export function computeMsnrStoryline(
   };
 }
 
+const STRUCTURAL_POI_KINDS = new Set<MsnrKeyLevelKind>([
+  'R',
+  'S',
+  'RBS',
+  'SBR',
+  'QM_BEAR',
+  'QM_BULL',
+  'GAP_BEAR',
+  'GAP_BULL',
+]);
+
+/**
+ * Deterministically selects the latest active Bearish POI (A-level / Supply) and Bullish POI
+ * (V-level / Demand) for a single timeframe.
+ *
+ * Uses the exact same rules whether called on the HTF chart directly or on synced HTF candles
+ * inside an LTF chart, guaranteeing 0.00-cent cross-chart POI parity.
+ *
+ * Preserves "Actively Tapped" (unbroken) POIs (`used && !invalidated && firstTapIdx >= lastIdx - 2`)
+ * so that an HTF A/V level never vanishes at the exact moment LTF sweeps it for a Turtle Soup!
+ */
+export function selectLatestPoiLevels(
+  levels: MsnrKeyLevel[],
+  candles: Candle[],
+  timeframe: Timeframe
+): MsnrKeyLevel[] {
+  const n = candles.length;
+  if (n < 6 || levels.length === 0) return [];
+
+  const lastIdx = n - 1;
+  const lastClose = candles[lastIdx].close;
+  const atrArr = calcATR(candles, Math.min(14, Math.max(2, n - 2)));
+  const lastAtr = atrArr[lastIdx];
+  const refAtr =
+    lastAtr != null && Number.isFinite(lastAtr) && lastAtr > 0
+      ? lastAtr
+      : Math.max(Math.abs(lastClose) * 0.001, 1e-6);
+
+  const selected: MsnrKeyLevel[] = [];
+
+  for (const side of ['bear', 'bull'] as const) {
+    const eligible: Array<{ lv: MsnrKeyLevel; isActiveTap: boolean; dist: number }> = [];
+    for (const lv of levels) {
+      if (lv.invalidated || lv.side !== side) continue;
+      const isFresh = !lv.used;
+      const isActiveTap = lv.used && lv.firstTapIdx != null && lv.firstTapIdx >= lastIdx - 2;
+      if (!isFresh && !isActiveTap) continue;
+      if (isFresh) {
+        if (side === 'bear' && lv.price < lastClose) continue;
+        if (side === 'bull' && lv.price > lastClose) continue;
+      }
+      eligible.push({
+        lv,
+        isActiveTap,
+        dist: Math.abs(lv.price - lastClose),
+      });
+    }
+    if (eligible.length === 0) continue;
+
+    // 1. Prefer actively tapped unbroken POIs (price is currently inside/sweeping the POI!)
+    const activeTaps = eligible.filter((e) => e.isActiveTap);
+    let pool = activeTaps.length > 0 ? activeTaps : eligible;
+
+    // 2. Prefer authentic structural A/V/Flip/QM/GAP POIs over minor OCL/OB when within 2.5x of closest
+    let minDist = Infinity;
+    for (const e of pool) {
+      if (e.dist < minDist) minDist = e.dist;
+    }
+    const structuralNear = pool.filter(
+      (e) => STRUCTURAL_POI_KINDS.has(e.lv.kind) && e.dist <= Math.max(minDist * 2.5, refAtr * 1.5)
+    );
+    if (structuralNear.length > 0) {
+      pool = structuralNear;
+    }
+
+    const tieTol = Math.max(refAtr * 0.1, Math.abs(lastClose) * 0.0001);
+    pool.sort((a, b) => {
+      if (a.isActiveTap && b.isActiveTap) {
+        const tapDiff = (b.lv.firstTapIdx ?? 0) - (a.lv.firstTapIdx ?? 0);
+        if (tapDiff !== 0) return tapDiff;
+      }
+      // For fresh A/V levels, closest to price === latest formed; tie-break very close prices by latest confirmIdx
+      if (Math.abs(a.dist - b.dist) > tieTol) {
+        return a.dist - b.dist;
+      }
+      const confDiff = b.lv.confirmIdx - a.lv.confirmIdx;
+      if (confDiff !== 0) return confDiff;
+      return PRIORITY_BY_KIND[b.lv.kind] - PRIORITY_BY_KIND[a.lv.kind];
+    });
+
+    const winner = pool[0];
+    const lv = winner.lv;
+    const rawId = lv.id.startsWith(`${timeframe}:`) ? lv.id : `${timeframe}:${lv.id}`;
+    selected.push({
+      ...lv,
+      id: rawId,
+      timeframe,
+      isHtfPoi: true,
+      activeTap: winner.isActiveTap,
+      poiZoneTop: Math.max(lv.price, lv.invalidationPrice, lv.zoneTop),
+      poiZoneBottom: Math.min(lv.price, lv.invalidationPrice, lv.zoneBottom),
+    });
+  }
+
+  return selected;
+}
+
+function isPriceInsidePoiZone(price: number, poi: MsnrKeyLevel, pad: number): boolean {
+  const top = poi.poiZoneTop ?? Math.max(poi.price, poi.invalidationPrice, poi.zoneTop);
+  const bot = poi.poiZoneBottom ?? Math.min(poi.price, poi.invalidationPrice, poi.zoneBottom);
+  return price >= bot - pad && price <= top + pad;
+}
+
+export interface DetectTurtleSoupOptions {
+  lookbackBars?: number;
+  requireMss?: boolean;
+  maxEvents?: number;
+  /** When true and HTF POIs exist, only emit LTF Swing Turtle Soups that occur inside/near an HTF POI. */
+  restrictSwingToHtfPoi?: boolean;
+}
+
+/**
+ * Strictly causal (zero-lookahead) Turtle Soup / Liquidity Sweep + Reclaim detector:
+ *   - Trigger A (HTF POI Turtle Soup): LTF bar sweeps strictly past an HTF MSNR POI level
+ *     (`poi.price`) into the wick liquidity zone and reclaims/closes strictly back on the
+ *     reaction side within 1–2 bars (without breaking invalidation).
+ *   - Trigger B (LTF Swing Turtle Soup / SFP): LTF bar sweeps strictly past an untouched prior
+ *     LTF swing high/low and closes back inside with rejection (filtered to HTF POI zones in
+ *     Top-Down Focus mode so noise stays near zero).
+ *   - Causal MSS Upgrade (`TS ✓`): marks `mssConfirmed = true` once a subsequent existing bar
+ *     closes past the sweep candle's opposite extreme without first invalidating `sweepExtreme`.
+ *
+ * All prices (`reclaimedLevel`, `sweepExtreme`) are exact f64 IEEE-754 candle/level values.
+ */
+export function detectTurtleSoupConfirmations(
+  candles: Candle[],
+  activeTimeframe: Timeframe,
+  poiLevels: MsnrKeyLevel[],
+  storyline: MsnrStorylineRow[],
+  opts: DetectTurtleSoupOptions = {}
+): MsnrTurtleSoupEvent[] {
+  const n = candles.length;
+  if (n < 10) return [];
+
+  const lookbackBars = Math.max(20, Math.min(300, Math.round(opts.lookbackBars ?? 120)));
+  const requireMss = Boolean(opts.requireMss);
+  const maxEvents = Math.max(1, Math.min(20, Math.round(opts.maxEvents ?? 6)));
+  const restrictSwingToHtfPoi = opts.restrictSwingToHtfPoi !== false;
+
+  const atrArr = calcATR(candles, Math.min(14, Math.max(2, n - 2)));
+  let avgRange = 0;
+  const rStart = Math.max(0, n - 60);
+  for (let i = rStart; i < n; i++) avgRange += candleRange(candles[i]);
+  avgRange = Math.max(avgRange / Math.max(1, n - rStart), 1e-9);
+  const getAtr = (idx: number): number => {
+    const v = atrArr[idx];
+    return v != null && Number.isFinite(v) && v > 0 ? v : avgRange;
+  };
+
+  // Determine dominant HTF storyline bias for alignment badge
+  const htfStoryRows = storyline.filter((r) => r.timeframe !== activeTimeframe && r.bias !== 'neutral');
+  const primaryBias =
+    htfStoryRows.length > 0
+      ? htfStoryRows[0].bias
+      : storyline.find((r) => r.bias !== 'neutral')?.bias ?? 'neutral';
+
+  const scanStart = Math.max(2, n - lookbackBars);
+  const rawEvents: MsnrTurtleSoupEvent[] = [];
+
+  const checkCausalMss = (
+    side: 'bull' | 'bear',
+    sweepIdx: number,
+    reclaimIdx: number,
+    sweepExtreme: number
+  ): { mssConfirmed: boolean; mssIdx?: number; mssTime?: number } => {
+    const trigger =
+      side === 'bear'
+        ? Math.min(candles[sweepIdx].low, candles[reclaimIdx].low)
+        : Math.max(candles[sweepIdx].high, candles[reclaimIdx].high);
+    const maxScan = Math.min(n - 1, reclaimIdx + 8);
+    for (let m = reclaimIdx + 1; m <= maxScan; m++) {
+      const c = candles[m];
+      if (side === 'bear' ? c.close > sweepExtreme : c.close < sweepExtreme) {
+        return { mssConfirmed: false };
+      }
+      if (side === 'bear' ? c.close < trigger : c.close > trigger) {
+        return { mssConfirmed: true, mssIdx: m, mssTime: c.time };
+      }
+    }
+    return { mssConfirmed: false };
+  };
+
+  const htfOnlyPois = poiLevels.filter((p) => p.timeframe && p.timeframe !== activeTimeframe);
+
+  // --------------------------------------------------------------------------
+  // Trigger A: Direct HTF / Active POI Turtle Soup (Sweep poi.price + Reclaim)
+  // --------------------------------------------------------------------------
+  for (const poi of poiLevels) {
+    if (poi.invalidated) continue;
+    const poiTf = poi.timeframe ?? activeTimeframe;
+    const isHtf = poiTf !== activeTimeframe;
+    const level = poi.price;
+    const isBear = poi.side === 'bear';
+    const wickBound = isBear
+      ? Math.max(poi.price, poi.invalidationPrice)
+      : Math.min(poi.price, poi.invalidationPrice);
+
+    for (let j = scanStart; j < n; j++) {
+      const c = candles[j];
+      // Strict zero-lookahead guard: never trigger before POI existed & confirmed
+      if (c.time <= poi.originTime || c.time < poi.confirmTime) continue;
+
+      const prev = candles[j - 1];
+      const atr = getAtr(j);
+      const minReject = Math.max(atr * 0.14, Math.abs(level) * 0.0001);
+      const minPen = Math.max(atr * 0.04, Math.abs(level) * 0.00004);
+      const maxOverrun =
+        poi.kind === 'R' || poi.kind === 'S'
+          ? Math.max(atr * 0.45, Math.abs(wickBound - level) * 0.15)
+          : Math.max(atr * 1.1, Math.abs(wickBound - level) * 0.35);
+
+      let reclaimIdx = -1;
+      let sweepExtreme = isBear ? c.high : c.low;
+
+      if (isBear) {
+        // Approach from below & wick strictly above exact level by at least minPen
+        if (prev.close > level || c.high <= level + minPen) continue;
+        const maxHighAllowed = Math.max(wickBound, level) + maxOverrun;
+        if (c.high > maxHighAllowed) continue;
+
+        if (c.close < level) {
+          // 1-bar Turtle Soup (sweep & immediate reclaim close)
+          reclaimIdx = j;
+          sweepExtreme = c.high;
+        } else if (
+          j + 1 < n &&
+          c.close <= Math.max(wickBound, level + atr * 0.9) &&
+          candles[j + 1].close < level &&
+          candles[j + 1].high <= Math.max(maxHighAllowed, c.high + atr * 0.35)
+        ) {
+          // 2-bar Turtle Soup (sweep bar followed by immediate reclaim bar)
+          reclaimIdx = j + 1;
+          sweepExtreme = Math.max(c.high, candles[j + 1].high);
+        }
+
+        if (reclaimIdx >= 0 && sweepExtreme - candles[reclaimIdx].close < minReject) {
+          reclaimIdx = -1;
+        }
+      } else {
+        // Bullish mirror: approach from above & wick strictly below exact level by at least minPen
+        if (prev.close < level || c.low >= level - minPen) continue;
+        const minLowAllowed = Math.min(wickBound, level) - maxOverrun;
+        if (c.low < minLowAllowed) continue;
+
+        if (c.close > level) {
+          reclaimIdx = j;
+          sweepExtreme = c.low;
+        } else if (
+          j + 1 < n &&
+          c.close >= Math.min(wickBound, level - atr * 0.9) &&
+          candles[j + 1].close > level &&
+          candles[j + 1].low >= Math.min(minLowAllowed, c.low - atr * 0.35)
+        ) {
+          reclaimIdx = j + 1;
+          sweepExtreme = Math.min(c.low, candles[j + 1].low);
+        }
+
+        if (reclaimIdx >= 0 && candles[reclaimIdx].close - sweepExtreme < minReject) {
+          reclaimIdx = -1;
+        }
+      }
+
+      if (reclaimIdx >= 0) {
+        const mss = checkCausalMss(poi.side, j, reclaimIdx, sweepExtreme);
+        rawEvents.push({
+          id: `TS_${poi.side}_${poiTf}_${poi.label}_${j}`,
+          side: poi.side,
+          sweepIdx: j,
+          sweepTime: c.time,
+          sweepExtreme,
+          reclaimIdx,
+          reclaimTime: candles[reclaimIdx].time,
+          reclaimedLevel: level, // Exact f64 POI level
+          sourceTf: poiTf,
+          sourceLabel: poi.label,
+          isHtfPoiSweep: isHtf,
+          mssConfirmed: mss.mssConfirmed,
+          mssIdx: mss.mssIdx,
+          mssTime: mss.mssTime,
+          alignedWithStoryline: primaryBias === poi.side || isHtf,
+        });
+        // Cooldown so a single reaction cluster doesn't spam overlapping pills
+        j = reclaimIdx + 2;
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Trigger B: LTF Swing Turtle Soup / SFP (restricted to HTF POIs when present)
+  // --------------------------------------------------------------------------
+  const swLen = 3;
+  interface CausalSwing {
+    idx: number;
+    confirmIdx: number;
+    price: number;
+    isHigh: boolean;
+  }
+  const swings: CausalSwing[] = [];
+  const swingScanStart = Math.max(swLen, scanStart - 64);
+  for (let i = swingScanStart; i < n - swLen; i++) {
+    let isH = true;
+    let isL = true;
+    const ci = candles[i];
+    for (let k = i - swLen; k <= i + swLen; k++) {
+      if (k === i) continue;
+      if (candles[k].high >= ci.high) isH = false;
+      if (candles[k].low <= ci.low) isL = false;
+      if (!isH && !isL) break;
+    }
+    if (isH) swings.push({ idx: i, confirmIdx: i + swLen, price: ci.high, isHigh: true });
+    if (isL) swings.push({ idx: i, confirmIdx: i + swLen, price: ci.low, isHigh: false });
+  }
+
+  const bearHtfPois = htfOnlyPois.filter((p) => p.side === 'bear');
+  const bullHtfPois = htfOnlyPois.filter((p) => p.side === 'bull');
+  const hasHtfPois = htfOnlyPois.length > 0;
+  const minSwingAge = hasHtfPois ? 4 : 6;
+  const minRejectMult = hasHtfPois ? 0.25 : 0.38;
+
+  for (let j = scanStart; j < n; j++) {
+    const c = candles[j];
+    const atr = getAtr(j);
+    const cRange = Math.max(candleRange(c), 1e-9);
+
+    // Check Bearish Swing Turtle Soup
+    for (let s = swings.length - 1; s >= 0; s--) {
+      const sw = swings[s];
+      if (!sw.isHigh) continue;
+      if (sw.confirmIdx >= j || j - sw.idx < minSwingAge) continue;
+      if (j - sw.idx > 60) break;
+
+      if (c.high <= sw.price) continue;
+
+      // Ensure swing was untouched prior to bar j
+      let touchedBefore = false;
+      for (let k = sw.idx + 1; k < j; k++) {
+        if (candles[k].high > sw.price) {
+          touchedBefore = true;
+          break;
+        }
+      }
+      if (touchedBefore) continue;
+
+      let reclaimIdx = -1;
+      let sweepExtreme = c.high;
+      if (c.close < sw.price) {
+        const upperWick = c.high - bodyTop(c);
+        if (upperWick / cRange >= 0.25 && c.high - c.close >= atr * minRejectMult) {
+          reclaimIdx = j;
+        }
+      } else if (
+        j + 1 < n &&
+        candles[j + 1].close < sw.price &&
+        candles[j + 1].close < c.open &&
+        Math.max(c.high, candles[j + 1].high) - candles[j + 1].close >= atr * minRejectMult
+      ) {
+        reclaimIdx = j + 1;
+        sweepExtreme = Math.max(c.high, candles[j + 1].high);
+      }
+
+      if (reclaimIdx >= 0) {
+        let matchedPoi: MsnrKeyLevel | undefined;
+        if (restrictSwingToHtfPoi && hasHtfPois) {
+          matchedPoi = bearHtfPois.find(
+            (p) =>
+              isPriceInsidePoiZone(sweepExtreme, p, atr * 1.25) ||
+              isPriceInsidePoiZone(sw.price, p, atr * 1.25)
+          );
+          if (!matchedPoi) continue;
+        }
+        const mss = checkCausalMss('bear', j, reclaimIdx, sweepExtreme);
+        rawEvents.push({
+          id: `TS_bear_SWING_${j}_${sw.idx}`,
+          side: 'bear',
+          sweepIdx: j,
+          sweepTime: c.time,
+          sweepExtreme,
+          reclaimIdx,
+          reclaimTime: candles[reclaimIdx].time,
+          reclaimedLevel: sw.price, // Exact f64 prior swing high
+          sourceTf: matchedPoi?.timeframe ?? activeTimeframe,
+          sourceLabel: matchedPoi ? `SWING` : 'SWING',
+          isHtfPoiSweep: false,
+          mssConfirmed: mss.mssConfirmed,
+          mssIdx: mss.mssIdx,
+          mssTime: mss.mssTime,
+          alignedWithStoryline: primaryBias === 'bear' || Boolean(matchedPoi),
+        });
+        break;
+      }
+    }
+
+    // Check Bullish Swing Turtle Soup
+    for (let s = swings.length - 1; s >= 0; s--) {
+      const sw = swings[s];
+      if (sw.isHigh) continue;
+      if (sw.confirmIdx >= j || j - sw.idx < minSwingAge) continue;
+      if (j - sw.idx > 60) break;
+
+      if (c.low >= sw.price) continue;
+
+      let touchedBefore = false;
+      for (let k = sw.idx + 1; k < j; k++) {
+        if (candles[k].low < sw.price) {
+          touchedBefore = true;
+          break;
+        }
+      }
+      if (touchedBefore) continue;
+
+      let reclaimIdx = -1;
+      let sweepExtreme = c.low;
+      if (c.close > sw.price) {
+        const lowerWick = bodyBot(c) - c.low;
+        if (lowerWick / cRange >= 0.25 && c.close - c.low >= atr * minRejectMult) {
+          reclaimIdx = j;
+        }
+      } else if (
+        j + 1 < n &&
+        candles[j + 1].close > sw.price &&
+        candles[j + 1].close > c.open &&
+        candles[j + 1].close - Math.min(c.low, candles[j + 1].low) >= atr * minRejectMult
+      ) {
+        reclaimIdx = j + 1;
+        sweepExtreme = Math.min(c.low, candles[j + 1].low);
+      }
+
+      if (reclaimIdx >= 0) {
+        let matchedPoi: MsnrKeyLevel | undefined;
+        if (restrictSwingToHtfPoi && hasHtfPois) {
+          matchedPoi = bullHtfPois.find(
+            (p) =>
+              isPriceInsidePoiZone(sweepExtreme, p, atr * 1.25) ||
+              isPriceInsidePoiZone(sw.price, p, atr * 1.25)
+          );
+          if (!matchedPoi) continue;
+        }
+        const mss = checkCausalMss('bull', j, reclaimIdx, sweepExtreme);
+        rawEvents.push({
+          id: `TS_bull_SWING_${j}_${sw.idx}`,
+          side: 'bull',
+          sweepIdx: j,
+          sweepTime: c.time,
+          sweepExtreme,
+          reclaimIdx,
+          reclaimTime: candles[reclaimIdx].time,
+          reclaimedLevel: sw.price, // Exact f64 prior swing low
+          sourceTf: matchedPoi?.timeframe ?? activeTimeframe,
+          sourceLabel: 'SWING',
+          isHtfPoiSweep: false,
+          mssConfirmed: mss.mssConfirmed,
+          mssIdx: mss.mssIdx,
+          mssTime: mss.mssTime,
+          alignedWithStoryline: primaryBias === 'bull' || Boolean(matchedPoi),
+        });
+        break;
+      }
+    }
+  }
+
+  // Deduplicate nearby same-side events (keep HTF POI > MSS > higher TF)
+  const scoreEvent = (ev: MsnrTurtleSoupEvent): number =>
+    (ev.isHtfPoiSweep ? 100 : 0) +
+    (ev.mssConfirmed ? 40 : 0) +
+    (TF_ORDER_RANK[ev.sourceTf] ?? 0) * 3;
+
+  rawEvents.sort((a, b) => scoreEvent(b) - scoreEvent(a) || b.reclaimIdx - a.reclaimIdx);
+  const deduped: MsnrTurtleSoupEvent[] = [];
+  for (const ev of rawEvents) {
+    if (requireMss && !ev.mssConfirmed) continue;
+    const overlaps = deduped.some(
+      (d) => d.side === ev.side && Math.abs(d.sweepIdx - ev.sweepIdx) <= 3
+    );
+    if (!overlaps) deduped.push(ev);
+  }
+
+  deduped.sort((a, b) => a.reclaimIdx - b.reclaimIdx);
+  return deduped.length > maxEvents ? deduped.slice(deduped.length - maxEvents) : deduped;
+}
+
 export interface MultiTimeframeMsnrInput {
   symbol: SymbolId;
   activeTimeframe: Timeframe;
@@ -1212,10 +1735,19 @@ export interface MultiTimeframeMsnrInput {
   includeActiveTf?: boolean;
   options: MsnrKeyLevelsOptions;
   htfMaxLevelsPerTf?: number;
+  /** 'topdown' focuses on latest HTF A/V POIs + LTF refinements inside them; 'all' shows full map (default 'all'). */
+  focusMode?: MsnrFocusMode;
+  /** Enable causal zero-lookahead Turtle Soup (SFP / Liquidity Sweep + Reclaim) detection. */
+  detectTurtleSoup?: boolean;
+  /** When true, only emit Turtle Soup confirmations that also closed an LTF micro-MSS. */
+  turtleSoupRequireMss?: boolean;
+  /** Maximum number of recent Turtle Soup events to return (default 6). */
+  maxTurtleSoups?: number;
 }
 
 /**
  * Projects exact-cent MSNR Key Levels across the active timeframe + any selected higher timeframes,
+ * supports Top-Down Focus Mode (latest HTF A/V POI -> LTF Refinements + Turtle Soup confirmation),
  * annotates multi-timeframe confluence (without altering any level's exact f64 price!), and builds
  * the top-down Malaysian SNR Storyline summary.
  */
@@ -1229,10 +1761,14 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
     includeActiveTf = true,
     options,
     htfMaxLevelsPerTf = 8,
+    focusMode = 'all',
+    detectTurtleSoup = false,
+    turtleSoupRequireMss = false,
+    maxTurtleSoups = 6,
   } = input;
 
   if (activeCandles.length < 6) {
-    return { levels: [], storyline: [] };
+    return { levels: [], storyline: [], turtleSoups: [] };
   }
 
   const activeRank = TF_ORDER_RANK[activeTimeframe] ?? 0;
@@ -1240,8 +1776,18 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
     .filter((tf) => (TF_ORDER_RANK[tf] ?? 0) > activeRank)
     .sort((a, b) => (TF_ORDER_RANK[b] ?? 0) - (TF_ORDER_RANK[a] ?? 0)); // Highest TF first
 
+  const ltfAtrArr = calcATR(activeCandles, Math.min(14, Math.max(2, activeCandles.length - 2)));
+  const lastAtr = ltfAtrArr[ltfAtrArr.length - 1];
+  const lastPrice = activeCandles[activeCandles.length - 1].close;
+  const safeLtfAtr =
+    lastAtr != null && Number.isFinite(lastAtr) && lastAtr > 0
+      ? lastAtr
+      : Math.max(Math.abs(lastPrice) * 0.001, 1e-6);
+
   const combinedLevels: MsnrKeyLevel[] = [];
   const storyline: MsnrStorylineRow[] = [];
+  const htfPoiLevels: MsnrKeyLevel[] = [];
+  const poiPoolMax = Math.max(24, options.maxLevels ?? 18);
 
   // 1. Higher timeframes (exact-cent synced with active LTF candles)
   for (const htf of uniqueHigherTfs) {
@@ -1250,41 +1796,177 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
     const syncedHtf = syncHtfCandlesWithLtf(rawHtf, activeCandles, htf, symbol);
     if (syncedHtf.length < 6) continue;
 
-    const htfLevels = calcMsnrKeyLevels(syncedHtf, {
-      ...options,
-      maxLevels: Math.min(options.maxLevels ?? 18, htfMaxLevelsPerTf),
-    });
-    for (const lv of htfLevels) {
-      combinedLevels.push({
-        ...lv,
-        id: `${htf}:${lv.id}`,
-        timeframe: htf,
+    if (focusMode === 'topdown') {
+      // Query with showUnfresh: true so actively-tapped unbroken HTF POIs stay alive during LTF sweeps!
+      const pool = calcMsnrKeyLevels(syncedHtf, {
+        ...options,
+        onlyValid: true,
+        showUnfresh: true,
+        includeHistorical: false,
+        maxLevels: poiPoolMax,
       });
+      const pois = selectLatestPoiLevels(pool, syncedHtf, htf);
+      for (const p of pois) {
+        htfPoiLevels.push(p);
+        combinedLevels.push(p);
+      }
+    } else {
+      const htfLevels = calcMsnrKeyLevels(syncedHtf, {
+        ...options,
+        maxLevels: Math.min(options.maxLevels ?? 18, htfMaxLevelsPerTf),
+      });
+      // Also identify the primary latest POIs for optional POI zone / Turtle Soup detection
+      const htfPois = selectLatestPoiLevels(htfLevels, syncedHtf, htf);
+      const poiIdSet = new Set(htfPois.map((p) => p.id));
+      for (const p of htfPois) htfPoiLevels.push(p);
+      for (const lv of htfLevels) {
+        const scopedId = `${htf}:${lv.id}`;
+        const matchedPoi = poiIdSet.has(scopedId)
+          ? htfPois.find((p) => p.id === scopedId)
+          : undefined;
+        combinedLevels.push({
+          ...lv,
+          id: scopedId,
+          timeframe: htf,
+          ...(matchedPoi
+            ? {
+                isHtfPoi: true,
+                activeTap: matchedPoi.activeTap,
+                poiZoneTop: matchedPoi.poiZoneTop,
+                poiZoneBottom: matchedPoi.poiZoneBottom,
+              }
+            : {}),
+        });
+      }
     }
     storyline.push(computeMsnrStoryline(syncedHtf, htf, options));
   }
 
-  // 2. Active chart timeframe
+  // 2. Active chart timeframe (Top-Down Refinements OR Full Map)
+  const activePoiLevels: MsnrKeyLevel[] = [];
   if (includeActiveTf) {
-    const activeLevels = calcMsnrKeyLevels(activeCandles, options);
-    for (const lv of activeLevels) {
-      combinedLevels.push({
-        ...lv,
-        id: `${activeTimeframe}:${lv.id}`,
-        timeframe: activeTimeframe,
+    if (focusMode === 'topdown') {
+      const activePool = calcMsnrKeyLevels(activeCandles, {
+        ...options,
+        onlyValid: true,
+        showUnfresh: true,
+        includeHistorical: false,
+        maxLevels: poiPoolMax,
       });
+      const ownPois = selectLatestPoiLevels(activePool, activeCandles, activeTimeframe);
+      for (const p of ownPois) activePoiLevels.push(p);
+
+      // Standard active levels (respecting user's showUnfresh toggle) for LTF refinement discovery
+      const activeCandidates = calcMsnrKeyLevels(activeCandles, {
+        ...options,
+        maxLevels: Math.max(options.maxLevels ?? 12, 20),
+      });
+
+      const refinePad = Math.max(safeLtfAtr * 1.25, Math.abs(lastPrice) * 0.0005);
+      const refinedActive: MsnrKeyLevel[] = [];
+      for (const lv of activeCandidates) {
+        if (lv.invalidated) continue;
+        // Match against highest-TF POI of the same side (or inside its zone)
+        let matchedHtf: Timeframe | undefined;
+        for (const poi of htfPoiLevels) {
+          if (poi.side !== lv.side) continue;
+          if (isPriceInsidePoiZone(lv.price, poi, refinePad)) {
+            if (
+              !matchedHtf ||
+              (TF_ORDER_RANK[poi.timeframe ?? activeTimeframe] ?? 0) >
+                (TF_ORDER_RANK[matchedHtf] ?? 0)
+            ) {
+              matchedHtf = poi.timeframe;
+            }
+          }
+        }
+        if (matchedHtf) {
+          refinedActive.push({
+            ...lv,
+            id: `${activeTimeframe}:${lv.id}`,
+            timeframe: activeTimeframe,
+            isRefined: true,
+            refinedForTf: matchedHtf,
+          });
+        }
+      }
+
+      const addedIds = new Set<string>();
+      const pushUnique = (lv: MsnrKeyLevel) => {
+        if (addedIds.has(lv.id)) return;
+        addedIds.add(lv.id);
+        combinedLevels.push(lv);
+      };
+
+      // On HTF charts (>= 1H) or when no HTFs are loaded, always show this TF's own latest Bear & Bull POI
+      // so switching down to LTF carries the exact same POI area with 0.00-cent drift!
+      const showOwnPoisAsPrimary =
+        activeRank >= TF_ORDER_RANK['1H'] || htfPoiLevels.length === 0;
+      if (showOwnPoisAsPrimary) {
+        for (const p of ownPois) {
+          const refMatch = refinedActive.find((r) => r.id === p.id);
+          pushUnique(
+            refMatch
+              ? { ...p, isRefined: true, refinedForTf: refMatch.refinedForTf }
+              : p
+          );
+        }
+      }
+
+      // Add all LTF refinements inside HTF POI zones (capped cleanly per side)
+      const refinedBear = refinedActive.filter((l) => l.side === 'bear').slice(0, 3);
+      const refinedBull = refinedActive.filter((l) => l.side === 'bull').slice(0, 3);
+      for (const r of [...refinedBear, ...refinedBull]) {
+        pushUnique(r);
+      }
+
+      // On LTF charts (< 1H) when price is mid-range (0 refined levels on a side), keep 1 nearest fresh local level
+      if (!showOwnPoisAsPrimary) {
+        for (const side of ['bear', 'bull'] as const) {
+          const hasRefOnSide = refinedActive.some((r) => r.side === side);
+          if (!hasRefOnSide) {
+            const localFallback = ownPois.find((p) => p.side === side);
+            if (localFallback) {
+              pushUnique({
+                ...localFallback,
+                isHtfPoi: false, // Local LTF structure reference, not an HTF POI area
+              });
+            }
+          }
+        }
+      }
+    } else {
+      const activeLevels = calcMsnrKeyLevels(activeCandles, options);
+      const refinePad = Math.max(safeLtfAtr * 1.25, Math.abs(lastPrice) * 0.0005);
+      for (const lv of activeLevels) {
+        let matchedHtf: Timeframe | undefined;
+        if (!lv.invalidated && htfPoiLevels.length > 0) {
+          for (const poi of htfPoiLevels) {
+            if (poi.side !== lv.side) continue;
+            if (isPriceInsidePoiZone(lv.price, poi, refinePad)) {
+              if (
+                !matchedHtf ||
+                (TF_ORDER_RANK[poi.timeframe ?? activeTimeframe] ?? 0) >
+                  (TF_ORDER_RANK[matchedHtf] ?? 0)
+              ) {
+                matchedHtf = poi.timeframe;
+              }
+            }
+          }
+        }
+        combinedLevels.push({
+          ...lv,
+          id: `${activeTimeframe}:${lv.id}`,
+          timeframe: activeTimeframe,
+          ...(matchedHtf ? { isRefined: true, refinedForTf: matchedHtf } : {}),
+        });
+      }
     }
     storyline.push(computeMsnrStoryline(activeCandles, activeTimeframe, options));
   }
 
   // 3. Multi-Timeframe Confluence annotation (NEVER modifies lv.price — exact cent preserved!)
-  const ltfAtrArr = calcATR(activeCandles, Math.min(14, Math.max(2, activeCandles.length - 2)));
-  const lastAtr = ltfAtrArr[ltfAtrArr.length - 1];
-  const lastPrice = activeCandles[activeCandles.length - 1].close;
-  const confluenceTol = Math.max(
-    lastAtr != null && Number.isFinite(lastAtr) && lastAtr > 0 ? lastAtr * 0.25 : 0,
-    Math.abs(lastPrice) * 0.00035
-  );
+  const confluenceTol = Math.max(safeLtfAtr * 0.25, Math.abs(lastPrice) * 0.00035);
 
   for (let i = 0; i < combinedLevels.length; i++) {
     const a = combinedLevels[i];
@@ -1304,5 +1986,24 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
     }
   }
 
-  return { levels: combinedLevels, storyline };
+  // 4. Causal Zero-Lookahead Turtle Soup (TS / TS ✓) Confirmation Detection
+  let turtleSoups: MsnrTurtleSoupEvent[] = [];
+  if (detectTurtleSoup) {
+    const tsPois = htfPoiLevels.length > 0 ? htfPoiLevels : activePoiLevels;
+    turtleSoups = detectTurtleSoupConfirmations(
+      activeCandles,
+      activeTimeframe,
+      tsPois,
+      storyline,
+      {
+        lookbackBars: 120,
+        requireMss: turtleSoupRequireMss,
+        maxEvents: maxTurtleSoups,
+        restrictSwingToHtfPoi: focusMode === 'topdown' && htfPoiLevels.length > 0,
+      }
+    );
+  }
+
+  return { levels: combinedLevels, storyline, turtleSoups };
 }
+

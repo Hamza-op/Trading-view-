@@ -824,3 +824,290 @@ test('Multi-Timeframe MSNR guarantees 0.00-cent cross-chart parity (4H chart ===
   assert.equal(projectedLive.storyline[1].timeframe, '15m');
 });
 
+test('Top-Down Focus mode matches exact 4H POI on both 4H & 15m charts (0.00-cent) and tags LTF refinements', async () => {
+  const { calcMultiTimeframeMsnr } = await import('./priceAction');
+  const { aggregateCandlesByTimeframe } = await import('../data/replayHelpers');
+
+  const startSec = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+  const ltf15m: Candle[] = [];
+  let px = 3600.0;
+  for (let i = 0; i < 480; i++) {
+    const wave = Math.sin(i * 0.065) * 28 + Math.cos(i * 0.023) * 18;
+    const target = Number((3600 + wave).toFixed(2));
+    const open = px;
+    const close = target;
+    const high = Number((Math.max(open, close) + 2.4 + (i % 5) * 0.35).toFixed(2));
+    const low = Number((Math.min(open, close) - 2.1 - (i % 4) * 0.3).toFixed(2));
+    ltf15m.push(mkBar(startSec + i * 900, open, high, low, close));
+    px = close;
+  }
+
+  const full4H = aggregateCandlesByTimeframe(ltf15m, '4H', 'SAXO:XAUUSD');
+  const opts = {
+    swingLength: 3,
+    maxLevels: 12,
+    showSR: true,
+    showFlip: true,
+    showGap: true,
+    showOcl: true,
+    showQm: true,
+    showStrongOb: true,
+    onlyValid: true,
+    showUnfresh: false,
+  };
+
+  // Direct 4H chart in Top-Down Focus mode
+  const direct4HTopDown = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '4H',
+    activeCandles: full4H,
+    htfCandlesByTf: {},
+    higherTimeframes: [],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: true,
+  });
+
+  // 15m chart projecting 4H in Top-Down Focus mode
+  const ltf15mTopDown = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: ltf15m,
+    htfCandlesByTf: { '4H': full4H },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: true,
+  });
+
+  const direct4HPois = direct4HTopDown.levels.filter((l) => l.timeframe === '4H' && l.isHtfPoi);
+  const projected4HPois = ltf15mTopDown.levels.filter((l) => l.timeframe === '4H' && l.isHtfPoi);
+
+  assert.ok(direct4HPois.length >= 1 && direct4HPois.length <= 2, '4H Top-Down marks latest Bear/Bull POIs');
+  assert.equal(projected4HPois.length, direct4HPois.length, '15m must project the exact same 4H POIs');
+
+  for (let i = 0; i < direct4HPois.length; i++) {
+    assert.equal(projected4HPois[i].id, direct4HPois[i].id);
+    assert.equal(projected4HPois[i].price, direct4HPois[i].price, '0.00-cent POI line parity');
+    assert.equal(
+      projected4HPois[i].invalidationPrice,
+      direct4HPois[i].invalidationPrice,
+      '0.00-cent POI wick boundary parity'
+    );
+    assert.equal(projected4HPois[i].poiZoneTop, direct4HPois[i].poiZoneTop);
+    assert.equal(projected4HPois[i].poiZoneBottom, direct4HPois[i].poiZoneBottom);
+  }
+
+  // Verify Top-Down reduces clutter on 15m compared to Full Map
+  const ltf15mAll = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: ltf15m,
+    htfCandlesByTf: { '4H': full4H },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'all',
+  });
+  assert.ok(
+    ltf15mTopDown.levels.length <= ltf15mAll.levels.length,
+    'Top-Down Focus should be cleaner/more focused than Full Map'
+  );
+});
+
+test('Active-Tap HTF POI preservation + causal Bearish & Bullish Turtle Soup (TS -> TS ✓) with zero lookahead & breakout rejection', async () => {
+  const { calcMultiTimeframeMsnr } = await import('./priceAction');
+  const { aggregateCandlesByTimeframe, getUtcBucketStart } = await import('../data/replayHelpers');
+
+  // Build clean 15m candles (16 bars per exact NY-rollover 4H bucket) that create an unmistakable 4H A-level
+  // Resistance (R) at 3670.00 (wick high 3678.00) and a 4H V-level Support (S) at 3610.00 (wick low 3602.00)
+  const startSec = getUtcBucketStart(Date.UTC(2026, 0, 5, 0, 0, 0) / 1000, '4H', 'SAXO:XAUUSD');
+  const bars: Candle[] = [];
+  let t = startSec;
+
+  const push4H = (
+    open: number,
+    high: number,
+    low: number,
+    close: number,
+    wickBarIdx = 8
+  ) => {
+    for (let k = 0; k < 16; k++) {
+      const frac0 = k / 16;
+      const frac1 = (k + 1) / 16;
+      const bOpen = Number((open + (close - open) * frac0).toFixed(2));
+      const bClose = k === 15 ? close : Number((open + (close - open) * frac1).toFixed(2));
+      const bHigh = k === wickBarIdx ? high : Number((Math.max(bOpen, bClose) + 0.8).toFixed(2));
+      const bLow = k === wickBarIdx ? low : Number((Math.min(bOpen, bClose) - 0.8).toFixed(2));
+      bars.push(mkBar(t, bOpen, Math.max(bOpen, bClose, bHigh), Math.min(bOpen, bClose, bLow), bClose));
+      t += 900;
+    }
+  };
+
+  // 14 x 4H bars establishing a clean A-peak at bar 4 (close 3670.00, wick high 3678.00)
+  // and a clean V-valley at bar 9 (close 3610.00, wick low 3602.00)
+  push4H(3630, 3642, 3628, 3640); // 0
+  push4H(3640, 3652, 3638, 3650); // 1
+  push4H(3650, 3662, 3648, 3660); // 2
+  push4H(3660, 3668, 3658, 3666); // 3
+  push4H(3666, 3678, 3664, 3670); // 4 -> exact 4H A-peak R at 3670.00 (inv 3678.00)
+  push4H(3670, 3674, 3652, 3654); // 5
+  push4H(3654, 3656, 3636, 3638); // 6
+  push4H(3638, 3640, 3620, 3622); // 7
+  push4H(3622, 3624, 3612, 3614); // 8
+  push4H(3614, 3616, 3602, 3610); // 9 -> exact 4H V-valley S at 3610.00 (inv 3602.00)
+  push4H(3610, 3626, 3608, 3624); // 10
+  push4H(3624, 3640, 3622, 3638); // 11
+  push4H(3638, 3654, 3636, 3652); // 12
+  push4H(3652, 3666, 3650, 3664); // 13 (approaching 3670.00 from below!)
+
+  const opts = {
+    swingLength: 3,
+    maxLevels: 12,
+    showSR: true,
+    showFlip: false,
+    showGap: false,
+    showOcl: false,
+    showQm: false,
+    showStrongOb: false,
+    onlyValid: true,
+    showUnfresh: false,
+  };
+
+  // --- REPLAY STEP 1: Right before the Turtle Soup sweep ---
+  const beforeSweepBars = bars.slice();
+  const htfBefore = aggregateCandlesByTimeframe(beforeSweepBars, '4H', 'SAXO:XAUUSD');
+  const resBefore = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: beforeSweepBars,
+    htfCandlesByTf: { '4H': htfBefore },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: true,
+  });
+
+  const bearPoiBefore = resBefore.levels.find((l) => l.timeframe === '4H' && l.side === 'bear' && l.isHtfPoi);
+  assert.ok(bearPoiBefore, '4H A-level Resistance POI should exist before sweep');
+  assert.equal(bearPoiBefore!.price, 3670.0, 'Exact 4H A-level close = 3670.00');
+  assert.equal(bearPoiBefore!.invalidationPrice, 3678.0, 'Exact 4H A-level wick = 3678.00');
+  assert.equal(bearPoiBefore!.activeTap, false);
+  assert.equal(
+    resBefore.turtleSoups.filter((e) => e.side === 'bear' && e.isHtfPoiSweep).length,
+    0,
+    'Zero bearish HTF POI Turtle Soup before sweep occurs'
+  );
+
+  // --- REPLAY STEP 2: 15m sweeps above 3670.00 to 3675.40 (inside 3670-3678 POI) & reclaims 3668.20 ---
+  const withSweepBars = [
+    ...beforeSweepBars,
+    mkBar(t, 3664.0, 3669.2, 3663.5, 3668.8), // approach
+    mkBar(t + 900, 3668.8, 3675.4, 3667.5, 3668.2), // Bearish 1-bar Turtle Soup!
+  ];
+  const htfAtSweep = aggregateCandlesByTimeframe(withSweepBars, '4H', 'SAXO:XAUUSD');
+  const resAtSweep = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: withSweepBars,
+    htfCandlesByTf: { '4H': htfAtSweep },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: true,
+  });
+
+  const bearPoiAtSweep = resAtSweep.levels.find((l) => l.timeframe === '4H' && l.side === 'bear' && l.isHtfPoi);
+  assert.ok(bearPoiAtSweep, 'Active-Tap 4H POI MUST stay visible when tapped without invalidation');
+  assert.equal(bearPoiAtSweep!.price, 3670.0);
+  assert.equal(bearPoiAtSweep!.activeTap, true, '4H POI should be flagged activeTap === true');
+
+  const bearTsAtSweep = resAtSweep.turtleSoups.find((e) => e.side === 'bear' && e.isHtfPoiSweep);
+  assert.ok(bearTsAtSweep, 'Bearish HTF POI Turtle Soup should trigger on reclaim close');
+  assert.equal(bearTsAtSweep!.reclaimedLevel, 3670.0, 'Exact f64 reclaimed HTF level');
+  assert.equal(bearTsAtSweep!.sweepExtreme, 3675.4, 'Exact f64 sweep wick high (SL anchor)');
+  assert.equal(bearTsAtSweep!.sourceTf, '4H');
+  assert.equal(bearTsAtSweep!.mssConfirmed, false, 'Zero-lookahead: MSS must be false before break bar exists');
+
+  // --- REPLAY STEP 3: Next 15m bar closes below sweep bar low (3667.5) -> causal TS ✓ MSS confirmation! ---
+  const withMssBars = [
+    ...withSweepBars,
+    mkBar(t + 1800, 3668.2, 3668.5, 3660.0, 3661.4), // Displacement close below 3667.5 -> MSS!
+  ];
+  const htfAtMss = aggregateCandlesByTimeframe(withMssBars, '4H', 'SAXO:XAUUSD');
+  const resAtMss = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: withMssBars,
+    htfCandlesByTf: { '4H': htfAtMss },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: true,
+    turtleSoupRequireMss: true,
+  });
+
+  const bearTsConfirmed = resAtMss.turtleSoups.find((e) => e.side === 'bear' && e.isHtfPoiSweep);
+  assert.ok(bearTsConfirmed, 'Bearish HTF POI Turtle Soup should pass requireMss after MSS bar');
+  assert.equal(bearTsConfirmed!.mssConfirmed, true, 'Causal MSS upgrade to TS ✓');
+  assert.equal(bearTsConfirmed!.mssIdx, withMssBars.length - 1);
+
+  // --- REPLAY STEP 4: Real breakout (body closes strictly above 3678.00) -> NO false Bearish TS! ---
+  const breakoutBars = [
+    ...beforeSweepBars,
+    mkBar(t, 3664.0, 3684.5, 3663.5, 3682.0), // Clean breakout close above invalidation 3678!
+    mkBar(t + 900, 3682.0, 3688.0, 3680.0, 3686.5),
+  ];
+  const htfBreakout = aggregateCandlesByTimeframe(breakoutBars, '4H', 'SAXO:XAUUSD');
+  const resBreakout = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: breakoutBars,
+    htfCandlesByTf: { '4H': htfBreakout },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: true,
+  });
+  assert.equal(
+    resBreakout.turtleSoups.filter((e) => e.side === 'bear' && e.isHtfPoiSweep && e.reclaimedLevel === 3670.0).length,
+    0,
+    'Clean breakout above HTF POI must NOT emit a false Bearish Turtle Soup'
+  );
+
+  // --- BULLISH 2-BAR TURTLE SOUP AT 4H V-LEVEL SUPPORT (3610.00 / wick 3602.00) ---
+  const bullApproachBars = [
+    ...beforeSweepBars,
+    mkBar(t, 3664.0, 3665.0, 3630.0, 3632.0),
+    mkBar(t + 900, 3632.0, 3633.0, 3611.0, 3612.5), // approaching 3610.00 from above
+    mkBar(t + 1800, 3612.5, 3613.0, 3605.2, 3608.8), // Bar 1: sweeps below 3610.00 inside [3602, 3610]
+    mkBar(t + 2700, 3608.8, 3615.8, 3607.5, 3614.6), // Bar 2: reclaims strictly above 3610.00!
+    mkBar(t + 3600, 3614.6, 3622.0, 3614.0, 3620.5), // Bar 3: closes above 3615.8 -> MSS ✓!
+  ];
+  const htfBull = aggregateCandlesByTimeframe(bullApproachBars, '4H', 'SAXO:XAUUSD');
+  const resBull = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: bullApproachBars,
+    htfCandlesByTf: { '4H': htfBull },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: true,
+  });
+
+  const bullTs = resBull.turtleSoups.find((e) => e.side === 'bull' && e.isHtfPoiSweep);
+  assert.ok(bullTs, '2-bar Bullish HTF POI Turtle Soup should trigger at 4H V-level');
+  assert.equal(bullTs!.reclaimedLevel, 3610.0, 'Exact f64 reclaimed 4H V-level');
+  assert.equal(bullTs!.sweepExtreme, 3605.2, 'Exact f64 sweep wick low (SL anchor)');
+  assert.equal(bullTs!.mssConfirmed, true, 'Bullish Turtle Soup MSS confirmed');
+});
+
+

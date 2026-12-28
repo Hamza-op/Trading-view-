@@ -571,27 +571,27 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const getSummary = (type: IndicatorType): string => {
     const inst = indicators.find((i) => i.type === type);
     if (!inst) {
-      if (type === 'msnr_key_levels') return 'MTF body levels · GAP · Storyline';
+      if (type === 'msnr_key_levels') return 'HTF POI → LTF Refinements · Turtle Soup';
       if (type === 'volume_profile_nodes') return 'Gaussian-KDE HVN / LVN & VA';
       if (type === 'smc_inducement') return 'Mechanical valid pullback IDM';
       return 'All-session SMC × LIT entries';
     }
     if (type === 'msnr_key_levels') {
-      const enabledCount = [
-        inst.params.showSR !== false,
-        inst.params.showFlip !== false,
-        inst.params.showGap !== false,
-        inst.params.showOcl !== false,
-        inst.params.showQm !== false,
-        inst.params.showStrongOb !== false,
-      ].filter(Boolean).length;
+      const focusLbl =
+        String(inst.params.focusMode ?? 'topdown') === 'all' ? 'Full Map' : 'Top-Down POI';
+      const tsLbl =
+        inst.params.showTurtleSoup !== false
+          ? inst.params.turtleSoupRequireMss
+            ? 'TS ✓'
+            : 'TS'
+          : 'No TS';
       const mtfLbl =
         String(inst.params.mtfMode ?? 'auto') === 'off'
           ? 'Single TF'
           : String(inst.params.mtfMode ?? 'auto') === 'custom'
             ? 'MTF Custom'
             : 'MTF Auto';
-      return `${mtfLbl} · ${enabledCount}/6 · Max ${Number(inst.params.maxLevels ?? 12)}`;
+      return `${focusLbl} · ${mtfLbl} · ${tsLbl}`;
     }
     if (type === 'volume_profile_nodes') {
       const mode = String(inst.params.mode ?? 'rolling');
@@ -814,10 +814,10 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {selectedCatalog.type === 'msnr_key_levels' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    ['Body-Based R / S', 'A-shape & V-shape candle body peaks/troughs'],
-                    ['RBS / SBR Flips', 'Role reversals confirmed by candle close'],
-                    ['OCL Boundary', 'Open Candle Level between momentum candles'],
-                    ['QM & Strong OB', 'Quasimodo shoulder + Sweep/Engulfing OB'],
+                    ['HTF Latest A / V POIs', 'Exact body-to-wick areas synced at 0.00¢ drift'],
+                    ['LTF Refinements (REF)', 'Highlights LTF key levels inside HTF POI zones'],
+                    ['Turtle Soup (TS / TS ✓)', 'Causal liquidity sweep + reclaim & LTF MSS'],
+                    ['Full MSNR Suite + HUD', 'R/S, RBS/SBR, GAP, OCL, QM, Strong OB & Storyline'],
                   ].map(([title, sub]) => (
                     <div
                       key={title}
@@ -891,13 +891,109 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           ) : selectedInd.type === 'msnr_key_levels' ? (
             <div className="space-y-4">
-              {/* Zero-Cent MTF & Freshness callout */}
+              {/* Zero-Cent Top-Down & Turtle Soup callout */}
               <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg bg-[#089981]/10 border border-[#089981]/30">
                 <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
                 <div className="text-[11px] text-[#D1FAE5] leading-relaxed">
-                  <strong>Exact-Cent Body &amp; MTF MSNR</strong> — Anchored strictly on exact
-                  line-chart candle closes/bodies with zero-lookahead HTF→LTF sync in Live &amp;
-                  Replay.
+                  <strong>Exact-Cent Top-Down MSNR &amp; Turtle Soup</strong> — Marks latest HTF
+                  A/V POI areas (0.00¢ drift), refines LTF entries inside them, and detects causal
+                  liquidity sweeps + reclaims in Live &amp; Replay.
+                </div>
+              </div>
+
+              {/* Top-Down Focus Workflow & Turtle Soup Confirmation */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                    Workflow Mode &amp; Turtle Soup Confirmation
+                  </div>
+                  <span className="text-[10px] text-[#38BDF8] font-medium">HTF POI → LTF</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['topdown', 'Top-Down Focus', 'Latest HTF POIs + LTF Refinements'],
+                      ['all', 'Full Map', 'All active HTF & LTF key levels'],
+                    ] as const
+                  ).map(([modeId, title, sub]) => {
+                    const active = String(selectedInd.params.focusMode ?? 'topdown') === modeId;
+                    return (
+                      <button
+                        key={modeId}
+                        type="button"
+                        onClick={() =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, focusMode: modeId },
+                          })
+                        }
+                        className={`text-left py-2 px-2.5 rounded-lg border transition-colors ${
+                          active
+                            ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                            : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold">{title}</div>
+                        <div className="text-[10px] opacity-75 truncate mt-0.5">{sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5">
+                  {[
+                    {
+                      key: 'showHtfPoiZones',
+                      label: 'HTF POI Areas',
+                      hint: 'Body ↔ wick zone',
+                      defaultOn: true,
+                    },
+                    {
+                      key: 'showTurtleSoup',
+                      label: 'Turtle Soup (TS)',
+                      hint: 'Sweep + reclaim',
+                      defaultOn: true,
+                    },
+                    {
+                      key: 'turtleSoupRequireMss',
+                      label: 'Require MSS (TS ✓)',
+                      hint: 'Filter to confirmed',
+                      defaultOn: false,
+                    },
+                  ].map((opt) => {
+                    const checked =
+                      selectedInd.params[opt.key] === undefined
+                        ? opt.defaultOn
+                        : Boolean(selectedInd.params[opt.key]);
+                    const disabled =
+                      opt.key === 'turtleSoupRequireMss' &&
+                      selectedInd.params.showTurtleSoup === false;
+                    return (
+                      <div
+                        key={opt.key}
+                        className={`flex items-center justify-between gap-2 p-2 rounded-lg border transition-colors ${
+                          disabled
+                            ? 'bg-[#14171D] border-[#222630] opacity-50'
+                            : 'bg-[#1A1D24] border-[#2A2E39]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
+                            {opt.label}
+                          </div>
+                          <div className="text-[10px] text-[#9598A1] truncate">{opt.hint}</div>
+                        </div>
+                        <SwitchToggle
+                          size="sm"
+                          checked={checked}
+                          ariaLabel={opt.label}
+                          onChange={(v) =>
+                            updateIndicator(selectedInd.id, {
+                              params: { ...selectedInd.params, [opt.key]: v },
+                            })
+                          }
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
