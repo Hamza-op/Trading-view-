@@ -365,13 +365,13 @@ export const MsnrCheatSheetPage: React.FC = () => {
                 <span>Exact-Cent (0.00¢ Drift) · Zero-Lookahead · Live &amp; Bar Replay</span>
               </div>
               <h1 className="text-xl sm:text-2xl lg:text-[28px] font-bold tracking-tight text-white">
-                MSNR Top-Down &amp; Turtle Soup Cheat Sheet
+                MSNR Top-Down Key Levels Cheat Sheet
               </h1>
               <p className="text-[13px] sm:text-[13.5px] text-[#94A3B8] leading-relaxed">
                 Complete visual playbook for the <strong className="text-[#E2E8F0]">MSNR Key Levels</strong> indicator:
-                mark the latest <strong className="text-[#E2E8F0]">HTF A/V POI areas</strong> for direction, refine
-                exclusively on <strong className="text-[#38BDF8]">15m</strong>, and execute on causal{' '}
-                <strong className="text-[#34D399]">Turtle Soup (TS / TS ✓)</strong> liquidity sweeps.
+                mark <strong className="text-[#E2E8F0]">1 clean HTF swing on 4H / 1D</strong>, track{' '}
+                <strong className="text-[#38BDF8]">1–2 swings on 1H</strong> alongside exact 4H key levels, and strictly
+                refine on <strong className="text-[#34D399]">15m / 5m</strong> only when a level aligns near HTF (zero mid-range noise).
               </p>
             </div>
 
@@ -399,9 +399,9 @@ export const MsnrCheatSheetPage: React.FC = () => {
           {/* Section Quick-Jump Strip */}
           <div className="mt-5 pt-4 border-t border-white/[0.07] flex flex-wrap gap-1.5">
             {[
-              ['sec-workflow', '1. HTF → 15m Workflow'],
-              ['sec-levels', '2. 8 Body Key Levels'],
-              ['sec-ts', '3. Turtle Soup (TS / TS ✓)'],
+              ['sec-workflow', '1. 4H → 1H → LTF Refining'],
+              ['sec-levels', '2. Body Key Levels'],
+              ['sec-ts', '3. Optional Turtle Soup'],
               ['sec-decoder', '4. Tags & HUD Decoder'],
               ['sec-checklist', '5. Pre-Trade Checklist'],
             ].map(([id, label]) => (
@@ -423,11 +423,11 @@ export const MsnrCheatSheetPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-[#38BDF8]" />
               <h2 className="text-[15px] sm:text-[16px] font-bold text-white">
-                1. The 4-Step Top-Down Workflow (HTF → 15m Only)
+                1. The 4-Step Top-Down Refining Workflow (4H → 1H → 15m / 5m)
               </h2>
             </div>
             <span className="text-[11px] font-semibold text-[#38BDF8] bg-[#38BDF8]/10 border border-[#38BDF8]/25 px-2.5 py-0.5 rounded-full">
-              Default: Top-Down Focus
+              Default: Auto (Optimized)
             </span>
           </div>
 
@@ -435,34 +435,34 @@ export const MsnrCheatSheetPage: React.FC = () => {
             {[
               {
                 step: 'STEP 01',
-                tf: '1D / 4H / 1H',
-                title: 'Get Direction & Latest HTF POI',
+                tf: '4H / 1D',
+                title: 'Mark 1 Clean HTF Swing',
                 accent: '#38BDF8',
-                body: 'Higher timeframes stay ultra-clean: only the latest unbroken Bearish POI (A-level) & Bullish POI (V-level) are marked with shaded body↔wick areas. Zero REF clutter.',
-                tag: '4H POI R · 3670.78',
+                body: 'Higher timeframes stay ultra-clean: only 1 major Bearish Key Level (A-peak) & 1 Bullish Key Level (V-valley) with shaded body↔wick areas. Calibrated swing length (1D=2, 4H=3).',
+                tag: '4H KEY R · 3670.78',
               },
               {
                 step: 'STEP 02',
-                tf: '15m ONLY',
-                title: 'Refine Inside the HTF POI',
+                tf: '1H',
+                title: '1–2 Swings + 4H Anchor',
                 accent: '#AB47BC',
-                body: 'Switch to 15m. The exact same HTF POI areas stay projected at 0.00¢ drift. Any 15m key level sitting inside/near the HTF POI lights up with a ◆ diamond and 15m REF badge.',
-                tag: '15m REF Strong OB',
+                body: 'Drop to 1H. Your exact 4H Key Levels stay projected at 0.00¢ drift while 1H marks the latest 1–2 intraday swings. Any 1H level aligning near 4H lights up as refined.',
+                tag: '1H REF R · 3669.20',
               },
               {
                 step: 'STEP 03',
-                tf: '15m / 5m',
-                title: 'Wait for Turtle Soup (TS ✓)',
-                accent: '#F43F5E',
-                body: 'Price sweeps past the HTF POI body line into the wick liquidity area (POI⚡) and closes back inside (TS). A micro-MSS close upgrades it to TS ✓ with the exact SL wick.',
-                tag: 'TS ✓ 4H · SL 3675.40',
+                tf: '30m / 15m',
+                title: 'Refine Near HTF Only',
+                accent: '#10B981',
+                body: 'If a fresh 15m/30m key level sits inside or tightly near an HTF Key Level, we take it (◆ REF). If none exists nearby, zero mid-range noise is added — the HTF Key Level stays clearly marked.',
+                tag: '15m REF SBR · 3668.50',
               },
               {
                 step: 'STEP 04',
-                tf: 'EXECUTION',
-                title: 'Enter, Protect & Target',
-                accent: '#10B981',
-                body: 'Enter on the 15m REF or reclaim close. Place SL at the exact TS sweep wick. Target the next opposing fresh level shown in the HUD (→ xxxx.xx). Below 15m (5m/1m), zero sub-15m noise is plotted.',
+                tf: '5m / 1m',
+                title: 'Execute With Zero Noise',
+                accent: '#F7A600',
+                body: 'Sub-15m charts carry your exact 4H/1H Key Levels + 15m refinements with zero micro-chart clutter. Enter cleanly at HTF/REF reactions and target the next opposing fresh level.',
                 tag: '4H BEAR → 3578.13',
               },
             ].map((card) => (
@@ -500,18 +500,21 @@ export const MsnrCheatSheetPage: React.FC = () => {
             <div className="flex items-center gap-2 text-[#CBD5E1]">
               <Crosshair className="w-4 h-4 text-[#34D399] shrink-0" />
               <span>
-                <strong className="text-white">How Each Timeframe Behaves:</strong>
+                <strong className="text-white">How Each Timeframe Behaves (Auto Optimized):</strong>
               </span>
             </div>
             <div className="flex flex-wrap gap-2 text-[11px]">
               <span className="px-2.5 py-1 rounded-lg bg-[#1A1F2B] border border-white/[0.07] text-[#CBD5E1]">
-                <strong className="text-white">1D / 4H / 1H:</strong> Latest HTF POIs only
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-[#2962FF]/15 border border-[#2962FF]/35 text-[#93C5FD]">
-                <strong className="text-white">15m:</strong> HTF POIs + <strong>15m REF</strong> + TS
+                <strong className="text-white">1D / 4H:</strong> 1 clean swing (sw=2 / 3)
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-[#1A1F2B] border border-white/[0.07] text-[#CBD5E1]">
-                <strong className="text-white">5m / 3m / 1m:</strong> Projected HTF POIs + 15m REF + TS (0 sub-15m noise)
+                <strong className="text-white">1H:</strong> Exact 4H Key Levels + 1–2 swings (sw=3)
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[#2962FF]/15 border border-[#2962FF]/35 text-[#93C5FD]">
+                <strong className="text-white">15m / 30m:</strong> HTF Key Levels + <strong>REF</strong> near HTF only
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[#1A1F2B] border border-white/[0.07] text-[#CBD5E1]">
+                <strong className="text-white">5m / 1m:</strong> Projected HTF Key Levels + 15m REF (0 noise)
               </span>
             </div>
           </div>

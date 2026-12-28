@@ -4,7 +4,10 @@ import type {
   UserProfileSummary,
 } from './types';
 import type { StorageLike } from './browserStorage';
-import { sanitizeNotebookPagesForSync } from './notebookTemplates';
+import {
+  decompressNotebookPages,
+  sanitizeNotebookPagesForSync,
+} from './notebookTemplates';
 
 export const ACTIVE_PROFILE_STORAGE_KEY = 'quantreplay:active_profile:v1';
 export const PROFILES_INDEX_STORAGE_KEY = 'quantreplay:profiles_index:v1';
@@ -263,7 +266,9 @@ export function saveLocalProfile(
       return true;
     }
 
-    // Ultra-compact fallback: preserve settings, indicators, templates, and drawings
+    // Ultra-compact fallback: preserve settings, indicators, templates, and drawings.
+    // Full notebookPages are always stored safely in IndexedDB (100+ MB capacity), so if
+    // large notes push localStorage past its ~5 MB quota, omit them ONLY from the localStorage mirror.
     const minimal: UserProfileData = {
       ...compact,
       closedTrades: compact.closedTrades.slice(0, 50),
@@ -273,6 +278,18 @@ export function saveLocalProfile(
     const minimalSerialized = JSON.stringify(minimal);
     if (minimalSerialized.length <= MAX_PROFILE_LOCAL_CHARS) {
       storage.setItem(getProfileStorageKey(norm), minimalSerialized);
+      upsertLocalProfileIndex(summary, storage);
+      return true;
+    }
+
+    const { notebookPages: _omitNotesForLs, ...withoutHeavyNotes } = minimal;
+    const idbBackedMirror = {
+      ...withoutHeavyNotes,
+      notebookStoredInIdb: true,
+    };
+    const mirrorSerialized = JSON.stringify(idbBackedMirror);
+    if (mirrorSerialized.length <= MAX_PROFILE_LOCAL_CHARS) {
+      storage.setItem(getProfileStorageKey(norm), mirrorSerialized);
       upsertLocalProfileIndex(summary, storage);
       return true;
     }
@@ -321,13 +338,26 @@ export function validateProfilePayload(
   fallbackUsername?: string
 ): UserProfileData | null {
   if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Partial<UserProfileData>;
+  const obj = raw as Partial<UserProfileData> & {
+    notebookPagesCompressed?: unknown;
+    notebookStoredInIdb?: unknown;
+  };
   const uname = normalizeUsername(String(obj.username ?? fallbackUsername ?? ''));
   if (!isValidUsername(uname)) return null;
   if (!Array.isArray(obj.panes) || obj.panes.length === 0) return null;
 
+  const {
+    notebookPagesCompressed,
+    notebookStoredInIdb: _dropIdbFlag,
+    ...cleanRest
+  } = obj;
+
+  const resolvedNotebookPages = Array.isArray(obj.notebookPages)
+    ? sanitizeNotebookPagesForSync(obj.notebookPages)
+    : decompressNotebookPages(notebookPagesCompressed);
+
   return {
-    ...(obj as UserProfileData),
+    ...(cleanRest as UserProfileData),
     version: 2,
     username: uname,
     displayName: typeof obj.displayName === 'string' && obj.displayName.trim() ? obj.displayName.trim() : uname,
@@ -353,8 +383,8 @@ export function validateProfilePayload(
     replayedWindows: Array.isArray(obj.replayedWindows) ? obj.replayedWindows : [],
     checklistItems: Array.isArray(obj.checklistItems) ? obj.checklistItems : [],
     selectedChecklistIds: Array.isArray(obj.selectedChecklistIds) ? obj.selectedChecklistIds : [],
-    ...(Array.isArray(obj.notebookPages)
-      ? { notebookPages: sanitizeNotebookPagesForSync(obj.notebookPages) }
+    ...(resolvedNotebookPages
+      ? { notebookPages: resolvedNotebookPages }
       : {}),
     ...(typeof obj.activeNotebookPageId === 'string' || obj.activeNotebookPageId === null
       ? { activeNotebookPageId: obj.activeNotebookPageId }

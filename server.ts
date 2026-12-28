@@ -161,7 +161,7 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.use(compressionMiddleware);
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '50mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, timestamp: Date.now(), symbols: ALL_SYMBOLS });

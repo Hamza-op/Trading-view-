@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_CAPTURED_CANDLES,
+  NOTEBOOK_COMPRESS_THRESHOLD_CHARS,
   createBlock,
   createInitialNotebookPages,
   createPageFromTemplate,
@@ -20,7 +21,7 @@ import {
   translateCanvasShape,
 } from '../components/notebook/canvasEngine';
 import { buildCandleClipFromRange } from '../components/notebook/CandleCaptureOverlay';
-import { validateProfilePayload } from './profileStorage';
+import { loadLocalProfile, saveLocalProfile, validateProfilePayload } from './profileStorage';
 import { mergeProfileFromSupabase, splitProfileForSupabase } from './profileSyncManager';
 import type { Candle, CanvasShape, CapturedCandleClip, UserProfileData } from './types';
 
@@ -80,16 +81,16 @@ test('notebook starts completely blank without example pages and strips untouche
 
 test('sanitizeCandlesForClip caps at MAX_CAPTURED_CANDLES and enforces OHLC invariants', () => {
   const raw: Candle[] = [
-    ...makeSampleCandles(310),
+    ...makeSampleCandles(MAX_CAPTURED_CANDLES + 60),
     // Out-of-envelope candle should be clamped cleanly
-    { time: 1700500000, open: 100, high: 95, low: 105, close: 102, volume: -5 },
+    { time: 1700500000 + MAX_CAPTURED_CANDLES * 900, open: 100, high: 95, low: 105, close: 102, volume: -5 },
     // NaN candle should be dropped
-    { time: 1700500900, open: Number.NaN, high: 100, low: 90, close: 95, volume: 10 },
+    { time: 1700500900 + MAX_CAPTURED_CANDLES * 900, open: Number.NaN, high: 100, low: 90, close: 95, volume: 10 },
   ];
   const clean = sanitizeCandlesForClip(raw);
   assert.equal(clean.length, MAX_CAPTURED_CANDLES);
   const last = clean[clean.length - 1];
-  assert.equal(last.time, 1700500000);
+  assert.equal(last.time, 1700500000 + MAX_CAPTURED_CANDLES * 900);
   assert.equal(last.high, 102);
   assert.equal(last.low, 100);
   assert.equal(last.volume, 0);
@@ -314,3 +315,171 @@ test('notebookPages round-trip cleanly through profile validation and Supabase s
   assert.equal(merged.notebookPages?.[0].id, page.id);
   assert.equal(merged.activeNotebookPageId, page.id);
 });
+
+test('extended notebook storage preserves >60 pages via lossless gzip sync and never blocks localStorage past 2.4MB', () => {
+  const manyPages = Array.from({ length: 65 }, (_, i) => {
+    const p = createPageFromTemplate('blank');
+    p.title = `Session Journal #${i + 1}`;
+    p.tags = ['msnr', '4h-1h'];
+    p.blocks = [
+      createBlock('heading2', { content: `HTF Key Level Analysis ${i + 1}` }),
+      createBlock('paragraph', {
+        content: `Detailed execution breakdown for session ${i + 1}: `.repeat(45),
+      }),
+      createBlock('todo', { content: 'Respected 4H body-close key level', checked: i % 2 === 0 }),
+    ];
+    return p;
+  });
+
+  const sanitized = sanitizeNotebookPagesForSync(manyPages);
+  assert.equal(sanitized.length, 65, 'Should preserve all 65 pages past the old 40-page cap');
+
+  const rawJsonLength = JSON.stringify(sanitized).length;
+  assert.ok(
+    rawJsonLength > NOTEBOOK_COMPRESS_THRESHOLD_CHARS,
+    `Expected raw notes (${rawJsonLength}) to exceed compression threshold (${NOTEBOOK_COMPRESS_THRESHOLD_CHARS})`
+  );
+
+  const profile: UserProfileData = {
+    version: 2,
+    username: 'hamza_extended',
+    displayName: 'Hamza Extended',
+    avatarColor: '#2962FF',
+    updatedAt: Date.now(),
+    demoModeEnabled: false,
+    layoutMode: '1',
+    panes: [
+      {
+        id: 'pane-1',
+        symbol: 'OANDA:XAUUSD',
+        timeframe: '15m',
+        chartType: 'candles',
+        priceScaleMode: 'normal',
+        autoScale: true,
+        invertJpyUsd: false,
+      },
+    ],
+    activePaneId: 'pane-1',
+    syncSymbol: true,
+    syncCrosshair: true,
+    syncTime: true,
+    syncDrawings: true,
+    magnetMode: 'off',
+    stayInDrawingMode: false,
+    lockAllDrawings: false,
+    hideDrawings: false,
+    hideIndicators: false,
+    hidePositions: false,
+    showFavoritesBar: false,
+    rightSidebarOpen: true,
+    rightSidebarTab: 'watchlist',
+    bottomDrawerOpen: false,
+    bottomDrawerTab: 'positions',
+    bottomDrawerHeight: 280,
+    orderPanelOpen: false,
+    chartSettings: {} as UserProfileData['chartSettings'],
+    chartTemplates: [],
+    defaultChartTemplateId: null,
+    favoriteTimeframes: ['15m'],
+    favoriteChartTypes: ['candles'],
+    favoriteTools: [],
+    indicators: [],
+    quickOrderLotsBySymbol: {} as UserProfileData['quickOrderLotsBySymbol'],
+    quickOrderMode: 'lots',
+    orderPanelPrefs: {} as UserProfileData['orderPanelPrefs'],
+    frictions: {} as UserProfileData['frictions'],
+    checklistItems: [],
+    selectedChecklistIds: [],
+    activeSessionId: 'sess-1',
+    drawings: [],
+    drawingTemplates: [],
+    alerts: [],
+    replayActive: false,
+    replayTimestamp: null,
+    replayStartTs: null,
+    replayBarCount: 0,
+    replaySpeed: 2,
+    replayStepSize: 'chart',
+    blindMode: false,
+    blindRevealed: false,
+    replayedWindows: [],
+    startingBalance: 10000,
+    balance: 10000,
+    positions: [],
+    pendingOrders: [],
+    closedTrades: [],
+    savedRuns: [],
+    notebookPages: sanitized,
+    activeNotebookPageId: sanitized[0].id,
+  };
+
+  // 1. Supabase sync compresses >96KB notebook payload transparently
+  const { profileRow, stateRow } = splitProfileForSupabase(profile);
+  const compressed = profileRow.settings.notebookPagesCompressed;
+  assert.equal(typeof compressed, 'string');
+  assert.ok((compressed as string).startsWith('nbgz1:'));
+  assert.equal(profileRow.settings.notebookPages, undefined);
+  assert.ok(
+    (compressed as string).length < rawJsonLength * 0.4,
+    `Expected strong gzip compression: ${(compressed as string).length} vs raw ${rawJsonLength}`
+  );
+
+  // 2. Supabase merge and validateProfilePayload restore all 65 pages losslessly
+  const merged = mergeProfileFromSupabase({
+    ...profileRow,
+    profile_state: stateRow,
+  });
+  assert.ok(merged);
+  assert.equal(merged.notebookPages?.length, 65);
+  assert.equal(merged.notebookPages?.[0].title, 'Session Journal #1');
+  assert.equal(merged.notebookPages?.[64].title, 'Session Journal #65');
+  assert.equal(merged.notebookPages?.[64].blocks.length, 3);
+
+  const directValidated = validateProfilePayload({
+    ...profile,
+    notebookPages: undefined,
+    notebookPagesCompressed: compressed,
+  });
+  assert.ok(directValidated);
+  assert.equal(directValidated.notebookPages?.length, 65);
+
+  // 3. saveLocalProfile never blocks even if notes push total profile size beyond 2.4 MB
+  const hugePages = Array.from({ length: 120 }, (_, i) => {
+    const p = createPageFromTemplate('blank');
+    p.title = `Heavy Replay Case Study ${i + 1}`;
+    p.blocks = [
+      createBlock('paragraph', {
+        content: `Heavy chart study note #${i + 1} `.repeat(800),
+      }),
+    ];
+    return p;
+  });
+  const hugeProfile: UserProfileData = {
+    ...profile,
+    notebookPages: hugePages,
+  };
+  assert.ok(JSON.stringify(hugeProfile).length > 2_400_000);
+
+  const storeMap = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => storeMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storeMap.set(k, v);
+    },
+    removeItem: (k: string) => {
+      storeMap.delete(k);
+    },
+  };
+
+  const savedOk = saveLocalProfile(hugeProfile, mockStorage);
+  assert.equal(savedOk, true, 'saveLocalProfile must succeed by deferring >2.4MB notes to IndexedDB');
+  const rawStored = storeMap.get('quantreplay:profile:hamza_extended:v1');
+  assert.ok(rawStored);
+  assert.ok(JSON.parse(rawStored).notebookStoredInIdb === true);
+
+  const reloaded = loadLocalProfile('hamza_extended', mockStorage);
+  assert.ok(reloaded);
+  assert.equal(reloaded.username, 'hamza_extended');
+  assert.equal(reloaded.displayName, 'Hamza Extended');
+});
+

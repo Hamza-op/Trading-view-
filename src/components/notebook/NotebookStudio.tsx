@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ClipboardCopy,
+  Cloud,
+  Copy,
   Download,
   MoreHorizontal,
   PanelLeft,
@@ -9,12 +12,14 @@ import {
   Sparkles,
   Star,
   Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { CapturedCandleClip } from '../../data/notebookTypes';
 import {
   PAGE_COVER_ACCENTS,
   exportPageToMarkdown,
+  stripInlineHtml,
 } from '../../data/notebookTemplates';
 import { useTradingStore } from '../../store/useTradingStore';
 import { NotebookSidebar } from './NotebookSidebar';
@@ -26,12 +31,24 @@ interface NotebookStudioProps {
   onExtractVisibleCandles: () => CapturedCandleClip | null;
 }
 
+function formatUpdatedAgo(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 15) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisibleCandles }) => {
   const notebookPages = useTradingStore((s) => s.notebookPages);
   const activeNotebookPageId = useTradingStore((s) => s.activeNotebookPageId);
   const closedTrades = useTradingStore((s) => s.closedTrades);
   const activeProfileUsername = useTradingStore((s) => s.activeProfileUsername);
   const profileSyncStatus = useTradingStore((s) => s.profileSyncStatus);
+  const syncActiveProfileNow = useTradingStore((s) => s.syncActiveProfileNow);
 
   const setActiveNotebookPage = useTradingStore((s) => s.setActiveNotebookPage);
   const createNotebookPage = useTradingStore((s) => s.createNotebookPage);
@@ -58,25 +75,52 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
   const [newTagInput, setNewTagInput] = useState('');
   const [addingTag, setAddingTag] = useState(false);
   const headerMenusRef = useRef<HTMLDivElement | null>(null);
+  const iconPickerRef = useRef<HTMLDivElement | null>(null);
+  const titleRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Close header popovers on outside click
+  // Close header & icon popovers on outside click
   useEffect(() => {
-    if (!candleMenuOpen && !moreMenuOpen) return;
+    if (!candleMenuOpen && !moreMenuOpen && !iconPickerOpen) return;
     const onDown = (e: PointerEvent) => {
-      if (headerMenusRef.current && !headerMenusRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (headerMenusRef.current && !headerMenusRef.current.contains(target)) {
         setCandleMenuOpen(false);
         setMoreMenuOpen(false);
+      }
+      if (iconPickerRef.current && !iconPickerRef.current.contains(target)) {
+        setIconPickerOpen(false);
       }
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
-  }, [candleMenuOpen, moreMenuOpen]);
+  }, [candleMenuOpen, moreMenuOpen, iconPickerOpen]);
 
   const activePage = useMemo(
     () =>
       notebookPages.find((p) => p.id === activeNotebookPageId) ?? notebookPages[0] ?? null,
     [notebookPages, activeNotebookPageId]
   );
+
+  // Clean title textarea auto-resize without layout thrash on every render
+  useEffect(() => {
+    const el = titleRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [activePage?.id, activePage?.title]);
+
+  const pageStats = useMemo(() => {
+    if (!activePage) return { words: 0, blocks: 0, charts: 0 };
+    let words = 0;
+    let charts = 0;
+    for (const b of activePage.blocks) {
+      if (b.type === 'candle_board' || b.type === 'whiteboard') charts += 1;
+      const txt = stripInlineHtml(b.content || '');
+      if (txt) words += txt.split(/\s+/).filter(Boolean).length;
+      if (b.toggleBody) words += b.toggleBody.trim().split(/\s+/).filter(Boolean).length;
+    }
+    return { words, blocks: activePage.blocks.length, charts };
+  }, [activePage]);
 
   // Build breadcrumb path from root to active page
   const breadcrumbs = useMemo(() => {
@@ -124,6 +168,15 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
     showToast('Exported page as Markdown (.md)', 'success');
   };
 
+  const handleCopyMarkdown = () => {
+    if (!activePage) return;
+    const md = exportPageToMarkdown(activePage);
+    void navigator.clipboard?.writeText(md).then(
+      () => showToast('Copied page as Markdown', 'success'),
+      () => showToast('Clipboard unavailable', 'warning')
+    );
+  };
+
   const handleExportAllJson = () => {
     const payload = JSON.stringify({ version: 1, exportedAt: Date.now(), pages: notebookPages }, null, 2);
     const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
@@ -140,7 +193,7 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
     if (!activePage) return;
     const tag = newTagInput.trim();
     if (tag && !activePage.tags.includes(tag)) {
-      updateNotebookPage(activePage.id, { tags: [...activePage.tags, tag].slice(0, 8) });
+      updateNotebookPage(activePage.id, { tags: [...activePage.tags, tag].slice(0, 20) });
     }
     setNewTagInput('');
     setAddingTag(false);
@@ -173,6 +226,9 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
             activePageId={activePage?.id ?? null}
             profileUsername={activeProfileUsername}
             profileSyncStatus={profileSyncStatus}
+            onSyncNow={() => {
+              void syncActiveProfileNow({ silent: false, force: false });
+            }}
             onClose={() => setSidebarOpen(false)}
             onSelectPage={(id) => {
               setActiveNotebookPage(id);
@@ -206,7 +262,7 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
       {/* Main Document & Canvas Pane */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Clean Minimalist Notion Header Bar */}
-        <div className="h-[42px] shrink-0 px-2.5 sm:px-4 bg-[#12141A] border-b border-white/[0.06] flex items-center justify-between gap-2">
+        <div className="h-[44px] shrink-0 px-2.5 sm:px-4 bg-[#12141A] border-b border-white/[0.06] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -231,7 +287,9 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                     type="button"
                     onClick={() => setActiveNotebookPage(bc.id)}
                     className={`inline-flex items-center gap-1 truncate hover:text-white ${
-                      idx < breadcrumbs.length - 1 ? 'hidden sm:inline-flex max-w-[120px]' : 'text-[#F1F5F9] font-medium max-w-[180px] sm:max-w-[260px]'
+                      idx < breadcrumbs.length - 1
+                        ? 'hidden sm:inline-flex max-w-[120px]'
+                        : 'text-[#F1F5F9] font-medium max-w-[180px] sm:max-w-[280px]'
                     }`}
                   >
                     <span className="shrink-0">{bc.icon}</span>
@@ -242,10 +300,29 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
             </div>
           </div>
 
-          {/* Right: Clean Single "+ Candles" Action + Overflow Menu */}
+          {/* Right: Sync Badge + "+ Candles" Action + Overflow Menu */}
           <div ref={headerMenusRef} className="flex items-center gap-1.5 shrink-0 relative">
             {activePage && (
               <>
+                <span className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.03] border border-white/[0.06] text-[10.5px] text-[#8B909B]">
+                  <Cloud
+                    className={`w-3 h-3 ${
+                      activeProfileUsername && profileSyncStatus === 'synced_server'
+                        ? 'text-[#10B981]'
+                        : 'text-[#60A5FA]'
+                    }`}
+                  />
+                  <span>
+                    {activeProfileUsername
+                      ? profileSyncStatus === 'saving'
+                        ? 'Syncing…'
+                        : profileSyncStatus === 'synced_server'
+                          ? 'Cloud Synced'
+                          : 'Saved'
+                      : 'Saved'}
+                  </span>
+                </span>
+
                 <div className="relative">
                   <button
                     type="button"
@@ -261,7 +338,7 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                   </button>
 
                   {candleMenuOpen && (
-                    <div className="absolute right-0 top-full mt-1.5 z-40 w-[230px] rounded-xl bg-[#14161B] border border-white/[0.12] shadow-[0_16px_40px_rgba(0,0,0,0.8)] p-1.5 space-y-0.5">
+                    <div className="absolute right-0 top-full mt-1.5 z-40 w-[234px] rounded-xl bg-[#14161B] border border-white/[0.12] shadow-[0_16px_40px_rgba(0,0,0,0.8)] p-1.5 space-y-0.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -322,7 +399,7 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                   </button>
 
                   {moreMenuOpen && (
-                    <div className="absolute right-0 top-full mt-1.5 z-40 w-[196px] rounded-xl bg-[#14161B] border border-white/[0.12] shadow-[0_16px_40px_rgba(0,0,0,0.8)] py-1 text-[12px]">
+                    <div className="absolute right-0 top-full mt-1.5 z-40 w-[204px] rounded-xl bg-[#14161B] border border-white/[0.12] shadow-[0_16px_40px_rgba(0,0,0,0.8)] py-1 text-[12px]">
                       <button
                         type="button"
                         onClick={() => {
@@ -341,6 +418,29 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                       <button
                         type="button"
                         onClick={() => {
+                          duplicateNotebookPage(activePage.id);
+                          showToast('Page duplicated', 'info');
+                          setMoreMenuOpen(false);
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-[#E2E8F0] hover:bg-white/[0.06]"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-[#8B909B]" />
+                        Duplicate Page
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleCopyMarkdown();
+                          setMoreMenuOpen(false);
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-[#E2E8F0] hover:bg-white/[0.06]"
+                      >
+                        <ClipboardCopy className="w-3.5 h-3.5 text-[#8B909B]" />
+                        Copy Markdown
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
                           handleExportMarkdown();
                           setMoreMenuOpen(false);
                         }}
@@ -348,6 +448,19 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                       >
                         <Download className="w-3.5 h-3.5 text-[#8B909B]" />
                         Export Markdown (.md)
+                      </button>
+                      <div className="h-px bg-white/[0.07] my-1" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteNotebookPage(activePage.id);
+                          showToast('Page deleted', 'info');
+                          setMoreMenuOpen(false);
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-[#F87171] hover:bg-[#F23645]/15"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Page
                       </button>
                     </div>
                   )}
@@ -362,7 +475,7 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
           <div className="flex-1 overflow-y-auto overscroll-contain">
             {/* Slim Obsidian Cover Accent Strip */}
             <div
-              className="h-8 sm:h-12 w-full border-b border-white/[0.04] relative group"
+              className="h-8 sm:h-11 w-full border-b border-white/[0.04] relative group"
               style={{ background: activePage.coverAccent || PAGE_COVER_ACCENTS[0] }}
             >
               <div className="hidden sm:flex absolute right-4 bottom-2 opacity-0 group-hover:opacity-100 transition-opacity items-center gap-1.5">
@@ -379,9 +492,9 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
               </div>
             </div>
 
-            <div className="max-w-[840px] mx-auto px-3.5 sm:px-9 pt-3.5 sm:pt-5">
+            <div className="max-w-[860px] mx-auto px-3.5 sm:px-9 pt-4 sm:pt-6">
               {/* Page Icon + Editable Title */}
-              <div className="flex items-start gap-2.5 mb-2 relative sm:pl-[34px]">
+              <div ref={iconPickerRef} className="flex items-start gap-2.5 mb-2 relative sm:pl-[34px]">
                 <button
                   type="button"
                   onClick={() => setIconPickerOpen((v) => !v)}
@@ -409,11 +522,10 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                 )}
 
                 <textarea
+                  ref={titleRef}
                   rows={1}
                   value={activePage.title}
                   onChange={(e) => {
-                    e.target.style.height = 'auto';
-                    e.target.style.height = `${e.target.scrollHeight}px`;
                     updateNotebookPage(activePage.id, { title: e.target.value });
                   }}
                   onKeyDown={(e) => {
@@ -425,67 +537,77 @@ export const NotebookStudio: React.FC<NotebookStudioProps> = ({ onExtractVisible
                       firstField?.focus();
                     }
                   }}
-                  ref={(el) => {
-                    if (el) {
-                      el.style.height = 'auto';
-                      el.style.height = `${el.scrollHeight}px`;
-                    }
-                  }}
                   placeholder="Untitled Page"
-                  className="w-full resize-none overflow-hidden bg-transparent py-0.5 text-[21px] sm:text-[28px] font-bold tracking-tight text-[#F8FAFC] placeholder-[#3B4252] outline-none leading-normal"
+                  className="w-full resize-none overflow-hidden bg-transparent py-0.5 text-[22px] sm:text-[29px] font-bold tracking-tight text-[#F8FAFC] placeholder-[#3B4252] outline-none leading-snug"
                 />
               </div>
 
-              {/* Clean Subtle Tags Row */}
-              <div className="flex flex-wrap items-center gap-1.5 mb-6 pl-0.5 sm:pl-[34px]">
-                {activePage.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.07] text-[11px] font-medium text-[#9CA3AF]"
-                  >
-                    <Tag className="w-2.5 h-2.5 text-[#7CA8FF]" />
-                    {tag}
+              {/* Clean Tags + Compact Page Meta Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-6 pl-0.5 sm:pl-[34px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activePage.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.07] text-[11px] font-medium text-[#9CA3AF]"
+                    >
+                      <Tag className="w-2.5 h-2.5 text-[#7CA8FF]" />
+                      {tag}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateNotebookPage(activePage.id, {
+                            tags: activePage.tags.filter((t) => t !== tag),
+                          })
+                        }
+                        className="text-[#64748B] hover:text-white"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </span>
+                  ))}
+
+                  {addingTag ? (
+                    <input
+                      autoFocus
+                      type="text"
+                      value={newTagInput}
+                      onChange={(e) => setNewTagInput(e.target.value)}
+                      onBlur={handleAddTag}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleAddTag();
+                        if (e.key === 'Escape') {
+                          setNewTagInput('');
+                          setAddingTag(false);
+                        }
+                      }}
+                      placeholder="Tag..."
+                      className="w-24 px-2 py-0.5 rounded-full bg-[#14161B] border border-[#2962FF] text-[11px] text-white outline-none"
+                    />
+                  ) : (
                     <button
                       type="button"
-                      onClick={() =>
-                        updateNotebookPage(activePage.id, {
-                          tags: activePage.tags.filter((t) => t !== tag),
-                        })
-                      }
-                      className="text-[#64748B] hover:text-white"
+                      onClick={() => setAddingTag(true)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] text-[#64748B] hover:text-[#CBD5E1] hover:bg-white/[0.05] transition-colors"
                     >
-                      <X className="w-2.5 h-2.5" />
+                      <Plus className="w-3 h-3" />
+                      Tag
                     </button>
-                  </span>
-                ))}
+                  )}
+                </div>
 
-                {addingTag ? (
-                  <input
-                    autoFocus
-                    type="text"
-                    value={newTagInput}
-                    onChange={(e) => setNewTagInput(e.target.value)}
-                    onBlur={handleAddTag}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleAddTag();
-                      if (e.key === 'Escape') {
-                        setNewTagInput('');
-                        setAddingTag(false);
-                      }
-                    }}
-                    placeholder="Tag..."
-                    className="w-24 px-2 py-0.5 rounded-full bg-[#14161B] border border-[#2962FF] text-[11px] text-white outline-none"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setAddingTag(true)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] text-[#64748B] hover:text-[#CBD5E1] hover:bg-white/[0.05] transition-colors"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Tag
-                  </button>
-                )}
+                <div className="text-[10.5px] text-[#64748B] flex items-center gap-2 tabular-nums">
+                  <span>{pageStats.words} words</span>
+                  {pageStats.charts > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>
+                        {pageStats.charts} board{pageStats.charts === 1 ? '' : 's'}
+                      </span>
+                    </>
+                  )}
+                  <span>·</span>
+                  <span>Edited {formatUpdatedAgo(activePage.updatedAt)}</span>
+                </div>
               </div>
 
               {/* Notion Block Editor */}

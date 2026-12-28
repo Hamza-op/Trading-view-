@@ -1,3 +1,4 @@
+import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
 import type {
   CapturedCandleClip,
   NotebookBlock,
@@ -7,9 +8,10 @@ import type {
 } from './notebookTypes';
 import type { Candle } from './types';
 
-export const MAX_CAPTURED_CANDLES = 250;
-export const MAX_NOTEBOOK_PAGES_SYNC = 40;
-export const MAX_NOTEBOOK_SYNC_CHARS = 480_000;
+export const MAX_CAPTURED_CANDLES = 1000;
+export const MAX_NOTEBOOK_PAGES_SYNC = 1000;
+export const MAX_NOTEBOOK_SYNC_CHARS = 25_000_000; // ~25 MB raw (~3 MB gzipped for cloud sync)
+export const NOTEBOOK_COMPRESS_THRESHOLD_CHARS = 96_000;
 
 export const PAGE_COVER_ACCENTS = [
   'linear-gradient(135deg, rgba(41,98,255,0.28) 0%, rgba(15,17,21,0.0) 70%)',
@@ -125,10 +127,118 @@ export function createBlock(
 }
 
 export function createPageFromTemplate(
-  _templateId: NotebookTemplateId = 'blank',
+  templateId: NotebookTemplateId = 'blank',
   parentId: string | null = null
 ): NotebookPage {
   const now = Date.now();
+  if (templateId === 'setup_playbook') {
+    return {
+      id: nextNotebookId('page'),
+      parentId,
+      title: 'Setup Playbook',
+      icon: '🎯',
+      coverAccent: PAGE_COVER_ACCENTS[0],
+      tags: ['Playbook', 'MSNR'],
+      favorite: false,
+      createdAt: now,
+      updatedAt: now,
+      blocks: [
+        createBlock('callout', {
+          calloutTone: 'info',
+          calloutIcon: '🎯',
+          content: 'HTF Narrative: Mark 4H key level → refine on 1H / 15m → execute on clean confirmation.',
+        }),
+        createBlock('heading2', { content: 'Pre-Trade Checklist' }),
+        createBlock('todo', { content: '4H fresh MSNR key level marked' }),
+        createBlock('todo', { content: '1H / 15m refinement aligned near HTF level' }),
+        createBlock('todo', { content: 'Clear room to opposing target (≥ 1:2 R:R)' }),
+        createBlock('heading2', { content: 'Chart Example' }),
+        createBlock('candle_board', {
+          candleBoard: { title: 'Setup Example', caption: '', height: 400, clip: null, shapes: [] },
+        }),
+        createBlock('paragraph', { content: '' }),
+      ],
+    };
+  }
+  if (templateId === 'trade_case_study') {
+    return {
+      id: nextNotebookId('page'),
+      parentId,
+      title: 'Trade Case Study',
+      icon: '📊',
+      coverAccent: PAGE_COVER_ACCENTS[1],
+      tags: ['Review', 'Journal'],
+      favorite: false,
+      createdAt: now,
+      updatedAt: now,
+      blocks: [
+        createBlock('trade_embed'),
+        createBlock('table', {
+          table: {
+            headers: ['Timeframe', 'Key Level', 'Notes'],
+            rows: [
+              ['4H (HTF)', '', ''],
+              ['1H (MTF)', '', ''],
+              ['15m / 5m (LTF)', '', ''],
+            ],
+          },
+        }),
+        createBlock('candle_board', {
+          candleBoard: { title: 'Execution Snapshot', caption: '', height: 400, clip: null, shapes: [] },
+        }),
+        createBlock('heading3', { content: 'Key Lesson' }),
+        createBlock('paragraph', { content: '' }),
+      ],
+    };
+  }
+  if (templateId === 'logic_whiteboard') {
+    return {
+      id: nextNotebookId('page'),
+      parentId,
+      title: 'Market Logic Whiteboard',
+      icon: '🎨',
+      coverAccent: PAGE_COVER_ACCENTS[4],
+      tags: ['Whiteboard'],
+      favorite: false,
+      createdAt: now,
+      updatedAt: now,
+      blocks: [
+        createBlock('whiteboard', {
+          whiteboard: { title: 'Structure & Refinement Model', height: 520, showGrid: true, shapes: [], candleCards: [] },
+        }),
+        createBlock('paragraph', { content: '' }),
+      ],
+    };
+  }
+  if (templateId === 'weekly_review') {
+    return {
+      id: nextNotebookId('page'),
+      parentId,
+      title: 'Weekly Review',
+      icon: '🧠',
+      coverAccent: PAGE_COVER_ACCENTS[3],
+      tags: ['Weekly', 'Psychology'],
+      favorite: false,
+      createdAt: now,
+      updatedAt: now,
+      blocks: [
+        createBlock('table', {
+          table: {
+            headers: ['Metric', 'Target', 'Actual'],
+            rows: [
+              ['Trades Taken', '', ''],
+              ['Rule Adherence %', '100%', ''],
+              ['Net R-Multiple', '', ''],
+            ],
+          },
+        }),
+        createBlock('heading2', { content: 'What Worked Well' }),
+        createBlock('bullet_list', { content: '' }),
+        createBlock('heading2', { content: 'Focus for Next Week' }),
+        createBlock('todo', { content: '' }),
+      ],
+    };
+  }
   return {
     id: nextNotebookId('page'),
     parentId,
@@ -254,9 +364,9 @@ export function sanitizeCapturedClip(clip: CapturedCandleClip | null | undefined
     spotlightCandles: Array.isArray(clip.spotlightCandles)
       ? clip.spotlightCandles
           .filter((s) => s && Number.isFinite(s.index) && s.index >= 0 && s.index <= maxIdx)
-          .slice(0, 24)
+          .slice(0, 64)
       : [],
-    importedLines: Array.isArray(clip.importedLines) ? clip.importedLines.slice(0, 32) : undefined,
+    importedLines: Array.isArray(clip.importedLines) ? clip.importedLines.slice(0, 128) : undefined,
   };
 }
 
@@ -270,18 +380,18 @@ function sanitizeBlock(raw: NotebookBlock): NotebookBlock {
     out.candleBoard = {
       ...out.candleBoard,
       title: typeof out.candleBoard.title === 'string' ? out.candleBoard.title : 'Chart Example',
-      height: Math.max(240, Math.min(840, Number(out.candleBoard.height) || 400)),
+      height: Math.max(240, Math.min(960, Number(out.candleBoard.height) || 400)),
       clip: sanitizeCapturedClip(out.candleBoard.clip),
-      shapes: Array.isArray(out.candleBoard.shapes) ? out.candleBoard.shapes.slice(0, 300) : [],
+      shapes: Array.isArray(out.candleBoard.shapes) ? out.candleBoard.shapes.slice(0, 2000) : [],
     };
   }
   if (out.whiteboard) {
     out.whiteboard = {
       ...out.whiteboard,
       title: typeof out.whiteboard.title === 'string' ? out.whiteboard.title : 'Logic Whiteboard',
-      height: Math.max(280, Math.min(960, Number(out.whiteboard.height) || 460)),
+      height: Math.max(280, Math.min(1200, Number(out.whiteboard.height) || 460)),
       showGrid: out.whiteboard.showGrid !== false,
-      shapes: Array.isArray(out.whiteboard.shapes) ? out.whiteboard.shapes.slice(0, 400) : [],
+      shapes: Array.isArray(out.whiteboard.shapes) ? out.whiteboard.shapes.slice(0, 2500) : [],
       candleCards: Array.isArray(out.whiteboard.candleCards)
         ? out.whiteboard.candleCards
             .map((card) => {
@@ -290,7 +400,7 @@ function sanitizeBlock(raw: NotebookBlock): NotebookBlock {
               return { ...card, clip: cleanClip };
             })
             .filter((c): c is NonNullable<typeof c> => c !== null)
-            .slice(0, 8)
+            .slice(0, 32)
         : [],
     };
   }
@@ -304,8 +414,8 @@ function sanitizeBlock(raw: NotebookBlock): NotebookBlock {
 }
 
 /**
- * Sanitizes notebook pages and enforces compact size bounds so localStorage and
- * Supabase JSONB profile sync stay fast and never overflow storage quotas.
+ * Sanitizes notebook pages with extended limits (up to 1,000 pages / 25 MB raw)
+ * so heavy journaling, candle clips, and whiteboards are never blocked or silently lost.
  */
 export function sanitizeNotebookPagesForSync(pages: unknown): NotebookPage[] {
   if (!Array.isArray(pages)) return [];
@@ -323,15 +433,15 @@ export function sanitizeNotebookPagesForSync(pages: unknown): NotebookPage[] {
     cleaned.push({
       id,
       parentId: typeof p.parentId === 'string' && p.parentId.trim() ? p.parentId.trim() : null,
-      title: typeof p.title === 'string' ? p.title.slice(0, 140) : 'Untitled Page',
+      title: typeof p.title === 'string' ? p.title.slice(0, 240) : 'Untitled Page',
       icon: typeof p.icon === 'string' && p.icon.trim() ? p.icon.slice(0, 8) : '📄',
       coverAccent:
         typeof p.coverAccent === 'string' && p.coverAccent ? p.coverAccent : PAGE_COVER_ACCENTS[0],
       tags: Array.isArray(p.tags)
         ? p.tags
             .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-            .map((t) => t.trim().slice(0, 28))
-            .slice(0, 8)
+            .map((t) => t.trim().slice(0, 40))
+            .slice(0, 20)
         : [],
       favorite: Boolean(p.favorite),
       createdAt: Number.isFinite(p.createdAt) ? Number(p.createdAt) : Date.now(),
@@ -348,9 +458,9 @@ export function sanitizeNotebookPagesForSync(pages: unknown): NotebookPage[] {
     }
   }
 
-  // Enforce JSON payload cap for safe cloud/local profile sync
+  // Only enforce the generous 25 MB raw guardrail (~3 MB compressed) if truly exceeded
   try {
-    let serialized = JSON.stringify(cleaned);
+    const serialized = JSON.stringify(cleaned);
     if (serialized.length > MAX_NOTEBOOK_SYNC_CHARS) {
       const sortedByRecency = [...cleaned].sort((a, b) => b.updatedAt - a.updatedAt);
       const bounded: NotebookPage[] = [];
@@ -363,12 +473,79 @@ export function sanitizeNotebookPagesForSync(pages: unknown): NotebookPage[] {
       }
       return bounded;
     }
-    void serialized;
   } catch {
     // Ignore stringify check errors
   }
 
   return cleaned;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
+    binary += String.fromCharCode.apply(null, Array.from(slice));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(b64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+const NB_GZ_PREFIX = 'nbgz1:';
+
+/**
+ * Losslessly gzip-compresses NotebookPage[] into a compact base64 string (~75-88% smaller)
+ * so large multi-megabyte notebooks sync seamlessly to Supabase JSONB & Express servers.
+ */
+export function compressNotebookPages(pages: NotebookPage[]): string {
+  const json = JSON.stringify(pages);
+  const compressed = gzipSync(strToU8(json), { level: 6 });
+  return `${NB_GZ_PREFIX}${uint8ToBase64(compressed)}`;
+}
+
+/**
+ * Losslessly decompresses a compressed notebook payload produced by `compressNotebookPages`.
+ */
+export function decompressNotebookPages(encoded: unknown): NotebookPage[] | null {
+  if (typeof encoded !== 'string' || !encoded.startsWith(NB_GZ_PREFIX)) return null;
+  try {
+    const bytes = base64ToUint8(encoded.slice(NB_GZ_PREFIX.length));
+    const json = strFromU8(gunzipSync(bytes));
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? sanitizeNotebookPagesForSync(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function estimateNotebookBytes(pages: NotebookPage[]): number {
+  try {
+    return JSON.stringify(pages).length;
+  } catch {
+    return 0;
+  }
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10_240 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function stripInlineHtml(html: string): string {

@@ -3,6 +3,8 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   Database,
   Download,
   Eye,
@@ -14,6 +16,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -559,6 +562,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     if (indicatorModalInitialType) return indicatorModalInitialType;
     return indicators[0]?.type ?? 'msnr_key_levels';
   });
+  const [msnrAdvancedOpen, setMsnrAdvancedOpen] = useState(false);
 
   useEffect(() => {
     if (indicatorModalInitialType) setSelectedType(indicatorModalInitialType);
@@ -572,27 +576,24 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const getSummary = (type: IndicatorType): string => {
     const inst = indicators.find((i) => i.type === type);
     if (!inst) {
-      if (type === 'msnr_key_levels') return 'HTF POI → 15m Refinements · Turtle Soup';
+      if (type === 'msnr_key_levels') return 'Auto Optimized · 4H → 1H → LTF Refine';
       if (type === 'volume_profile_nodes') return 'Gaussian-KDE HVN / LVN & VA';
       if (type === 'smc_inducement') return 'Mechanical valid pullback IDM';
       return 'All-session SMC × LIT entries';
     }
     if (type === 'msnr_key_levels') {
+      const preset = String(inst.params.sensitivityPreset ?? 'auto');
+      const presetLbl =
+        preset === 'tight' ? 'Tight' : preset === 'major' ? 'Major' : 'Auto Optimized';
       const focusLbl =
-        String(inst.params.focusMode ?? 'topdown') === 'all' ? 'Full Map' : 'HTF → 15m';
-      const tsLbl =
-        inst.params.showTurtleSoup !== false
-          ? inst.params.turtleSoupRequireMss
-            ? 'TS ✓'
-            : 'TS'
-          : 'No TS';
+        String(inst.params.focusMode ?? 'topdown') === 'all' ? 'Full Map' : 'Top-Down Refine';
       const mtfLbl =
         String(inst.params.mtfMode ?? 'auto') === 'off'
           ? 'Single TF'
           : String(inst.params.mtfMode ?? 'auto') === 'custom'
-            ? 'MTF Custom'
+            ? 'Custom HTF'
             : 'MTF Auto';
-      return `${focusLbl} · ${mtfLbl} · ${tsLbl}`;
+      return `${presetLbl} · ${focusLbl} · ${mtfLbl}`;
     }
     if (type === 'volume_profile_nodes') {
       const mode = String(inst.params.mode ?? 'rolling');
@@ -654,7 +655,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         icon={<Layers className="w-4 h-4" strokeWidth={1.85} />}
         accent="blue"
         title="Indicators"
-        subtitle="Alchemist ISC 1.0"
+        subtitle="QuantReplay Suite"
         badge={`${indicators.length}/${INDICATOR_CATALOG.length} active`}
         actions={
           <StudioButton
@@ -662,7 +663,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             variant={allActive ? 'danger' : 'success'}
             onClick={toggleStackAll}
           >
-            {allActive ? 'Clear All' : '+ Load Both'}
+            {allActive ? 'Clear All' : '+ Load All'}
           </StudioButton>
         }
         onClose={onClose}
@@ -828,10 +829,10 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {selectedCatalog.type === 'msnr_key_levels' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    ['HTF Latest A / V POIs', 'Exact body-to-wick areas synced at 0.00¢ drift'],
-                    ['15m Refinements Only', 'Refines HTF POI areas strictly on 15m (0 sub-15m noise)'],
-                    ['Turtle Soup (TS / TS ✓)', 'Causal liquidity sweep + reclaim & LTF MSS'],
-                    ['Full MSNR Suite + HUD', 'R/S, RBS/SBR, GAP, OCL, QM, Strong OB & Storyline'],
+                    ['4H / 1D — 1 Clean Swing', 'Exact body-close HTF key levels (sw=2 on 1D, sw=3 on 4H)'],
+                    ['1H — 1–2 Swings + 4H', 'Tracks intraday swings while always respecting 4H key levels'],
+                    ['15m / 5m — Strict Refine', 'Refines near HTF key levels only; zero mid-range noise'],
+                    ['One-Click Auto Default', 'Empirically calibrated on Gold, EURUSD & BTC — zero setup'],
                   ].map(([title, sub]) => (
                     <div
                       key={title}
@@ -904,414 +905,535 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               </button>
             </div>
           ) : selectedInd.type === 'msnr_key_levels' ? (
-            <div className="space-y-4">
-              {/* Zero-Cent Top-Down & Turtle Soup callout */}
-              <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg bg-[#089981]/10 border border-[#089981]/30">
-                <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
-                <div className="text-[11px] text-[#D1FAE5] leading-relaxed">
-                  <strong>Exact-Cent HTF → 15m MSNR &amp; Turtle Soup</strong> — Marks latest HTF
-                  A/V POI areas (0.00¢ drift), refines exclusively on 15m (no sub-15m clutter), and
-                  detects causal liquidity sweeps + reclaims in Live &amp; Replay.
-                </div>
-              </div>
+            (() => {
+              const activePreset = String(selectedInd.params.sensitivityPreset ?? 'auto');
+              const manualSwing = Number(selectedInd.params.swingLength ?? 0);
+              const isLegacyConfig =
+                manualSwing > 0 || Boolean(selectedInd.params.showTurtleSoup);
 
-              {/* Top-Down Focus Workflow & Turtle Soup Confirmation */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                    Workflow Mode &amp; Turtle Soup Confirmation
-                  </div>
-                  <span className="text-[10px] text-[#38BDF8] font-medium">HTF → 15m Only</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      ['topdown', 'Top-Down Focus', 'HTF POIs → 15m Refinements only'],
-                      ['all', 'Full Map', 'All active HTF & LTF key levels'],
-                    ] as const
-                  ).map(([modeId, title, sub]) => {
-                    const active = String(selectedInd.params.focusMode ?? 'topdown') === modeId;
-                    return (
+              return (
+                <div className="space-y-4">
+                  {/* One-Click Banner if an older saved config still has legacy settings */}
+                  {isLegacyConfig && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-[#2962FF]/12 border border-[#2962FF]/35">
+                      <div className="text-[11px] text-[#DBEAFE]">
+                        <strong>Custom/Legacy settings active</strong> — switch back to empirically calibrated defaults anytime.
+                      </div>
                       <button
-                        key={modeId}
                         type="button"
-                        onClick={() =>
+                        onClick={resetDefaults}
+                        className="px-2.5 py-1 rounded-md bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-semibold transition-colors"
+                      >
+                        Apply Optimized Default
+                      </button>
+                    </div>
+                  )}
+
+                  {/* PRIMARY SINGLE SETTING: Calibrated Sensitivity Profile */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                        MSNR Calibration Profile
+                      </div>
+                      <span className="text-[10.5px] text-[#34D399] font-medium inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        0.00¢ Cross-Chart Parity
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        [
+                          [
+                            'auto',
+                            'Auto (Optimized)',
+                            'Default',
+                            'Researched optimal per TF: 1D(2) · 4H(3) · 1H(3) · 15m(3) · 5m(5)',
+                          ],
+                          [
+                            'tight',
+                            'Tight (Sniper)',
+                            'Faster',
+                            'Earlier swing turns for active scalping & tight stops',
+                          ],
+                          [
+                            'major',
+                            'Major Swings',
+                            'Macro',
+                            'Only the strongest structural turns with minimal lines',
+                          ],
+                        ] as const
+                      ).map(([presetId, title, badge, desc]) => {
+                        const active = activePreset === presetId && manualSwing === 0;
+                        return (
+                          <button
+                            key={presetId}
+                            type="button"
+                            onClick={() =>
+                              updateIndicator(selectedInd.id, {
+                                params: {
+                                  ...selectedInd.params,
+                                  sensitivityPreset: presetId,
+                                  swingLength: 0,
+                                  focusMode: 'topdown',
+                                  mtfMode: 'auto',
+                                },
+                              })
+                            }
+                            className={`text-left p-3 rounded-xl border transition-all ${
+                              active
+                                ? 'bg-[#2962FF]/18 border-[#2962FF] text-[#F8FAFC] shadow-[0_0_0_1px_rgba(41,98,255,0.25)]'
+                                : 'bg-[#171A22] border-[#2A2E39] text-[#B2B7C2] hover:border-[#3E4558] hover:text-white'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-[12px] font-semibold">{title}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                  active
+                                    ? 'bg-[#2962FF] text-white'
+                                    : 'bg-white/[0.06] text-[#9598A1]'
+                                }`}
+                              >
+                                {badge}
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] text-[#9598A1] mt-1 leading-snug">
+                              {desc}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Clear Top-Down Behavior Summary */}
+                    <div className="rounded-xl bg-[#14171F] border border-white/[0.07] p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                      <div>
+                        <div className="font-semibold text-[#F1F5F9]">4H / 1D (HTF)</div>
+                        <div className="text-[#8B909B] mt-0.5">
+                          Marks 1 clean major swing of own-TF key levels
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-semibold text-[#F1F5F9]">1H (Session MTF)</div>
+                        <div className="text-[#8B909B] mt-0.5">
+                          1–2 swings + exact projected 4H key levels
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-semibold text-[#F1F5F9]">15m / 5m / 1m (Refine)</div>
+                        <div className="text-[#8B909B] mt-0.5">
+                          Refines near HTF only — else marks HTF key level cleanly
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Opacity & Quick Storyline Toggle */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <StepperNumber
+                        label="Visual Opacity %"
+                        value={Number(selectedInd.params.opacity ?? 75)}
+                        min={20}
+                        max={100}
+                        step={5}
+                        onChange={(v) =>
                           updateIndicator(selectedInd.id, {
-                            params: { ...selectedInd.params, focusMode: modeId },
+                            params: { ...selectedInd.params, opacity: v },
                           })
                         }
-                        className={`text-left py-2 px-2.5 rounded-lg border transition-colors ${
-                          active
-                            ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
-                            : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
-                        }`}
-                      >
-                        <div className="text-[11px] font-semibold">{title}</div>
-                        <div className="text-[10px] opacity-75 truncate mt-0.5">{sub}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5">
-                  {[
-                    {
-                      key: 'showHtfPoiZones',
-                      label: 'HTF POI Areas',
-                      hint: 'Body ↔ wick zone',
-                      defaultOn: true,
-                    },
-                    {
-                      key: 'showTurtleSoup',
-                      label: 'Turtle Soup (TS)',
-                      hint: 'Sweep + reclaim',
-                      defaultOn: true,
-                    },
-                    {
-                      key: 'turtleSoupRequireMss',
-                      label: 'Require MSS (TS ✓)',
-                      hint: 'Filter to confirmed',
-                      defaultOn: false,
-                    },
-                  ].map((opt) => {
-                    const checked =
-                      selectedInd.params[opt.key] === undefined
-                        ? opt.defaultOn
-                        : Boolean(selectedInd.params[opt.key]);
-                    const disabled =
-                      opt.key === 'turtleSoupRequireMss' &&
-                      selectedInd.params.showTurtleSoup === false;
-                    return (
-                      <div
-                        key={opt.key}
-                        className={`flex items-center justify-between gap-2 p-2 rounded-lg border transition-colors ${
-                          disabled
-                            ? 'bg-[#14171D] border-[#222630] opacity-50'
-                            : 'bg-[#1A1D24] border-[#2A2E39]'
-                        }`}
-                      >
+                      />
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#1A1D24] border border-[#2A2E39]">
                         <div className="min-w-0">
-                          <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
-                            {opt.label}
+                          <div className="text-[11px] font-semibold text-[#F2F2F2]">
+                            Storyline HUD
                           </div>
-                          <div className="text-[10px] text-[#9598A1] truncate">{opt.hint}</div>
+                          <div className="text-[10px] text-[#9598A1] truncate">
+                            HTF bias &amp; next target
+                          </div>
                         </div>
                         <SwitchToggle
                           size="sm"
-                          checked={checked}
-                          ariaLabel={opt.label}
+                          checked={selectedInd.params.showStoryline !== false}
+                          ariaLabel="Storyline HUD"
                           onChange={(v) =>
                             updateIndicator(selectedInd.id, {
-                              params: { ...selectedInd.params, [opt.key]: v },
+                              params: { ...selectedInd.params, showStoryline: v },
                             })
                           }
                         />
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Multi-Timeframe Cross-Chart Projection */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                    Multi-Timeframe Projection (Exact-Cent HTF Sync)
+                    </div>
                   </div>
-                  <span className="text-[10px] text-[#34D399] font-medium">0.00¢ drift</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      ['auto', 'Auto Top-Down'],
-                      ['custom', 'Custom HTFs'],
-                      ['off', 'Current TF Only'],
-                    ] as const
-                  ).map(([modeId, label]) => {
-                    const active = String(selectedInd.params.mtfMode ?? 'auto') === modeId;
-                    return (
-                      <button
-                        key={modeId}
-                        type="button"
-                        onClick={() =>
-                          updateIndicator(selectedInd.id, {
-                            params: { ...selectedInd.params, mtfMode: modeId },
-                          })
-                        }
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
-                          active
-                            ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
-                            : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-                {String(selectedInd.params.mtfMode ?? 'auto') === 'custom' && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {(['1H', '4H', '1D', '1W', '1M'] as const).map((tf) => {
-                      const key = `mtf${tf}`;
-                      const on = Boolean(selectedInd.params[key]);
-                      return (
-                        <button
-                          key={tf}
-                          type="button"
-                          onClick={() =>
-                            updateIndicator(selectedInd.id, {
-                              params: { ...selectedInd.params, [key]: !on },
-                            })
-                          }
-                          className={`px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors ${
-                            on
-                              ? 'bg-[#0EA5E9]/20 border-[#0EA5E9]/60 text-[#38BDF8]'
-                              : 'bg-[#161920] border-[#2A2E39] text-[#787B86] hover:text-[#DBDBDB]'
-                          }`}
-                        >
-                          {tf}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
 
-              {/* Level Type Cards */}
-              <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                  Key Level Types &amp; Colors
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[
-                    {
-                      key: 'showSR',
-                      label: 'R / S (A & V Turns)',
-                      hint: 'Exact close/body peaks & valleys',
-                      colorKey: 'resistance',
-                      defaultCol: '#F23645',
-                    },
-                    {
-                      key: 'showFlip',
-                      label: 'RBS / SBR Flips',
-                      hint: 'Role reversal after body close break',
-                      colorKey: 'flip',
-                      defaultCol: '#29B6F6',
-                    },
-                    {
-                      key: 'showGap',
-                      label: 'GAP Levels',
-                      hint: 'Open-away-from-close price gaps',
-                      colorKey: 'gap',
-                      defaultCol: '#FF9800',
-                    },
-                    {
-                      key: 'showOcl',
-                      label: 'OCL Boundary',
-                      hint: '2-candle momentum open-close',
-                      colorKey: 'ocl',
-                      defaultCol: '#AB47BC',
-                    },
-                    {
-                      key: 'showQm',
-                      label: 'Quasimodo (QM)',
-                      hint: 'Left shoulder after head sweep',
-                      colorKey: 'qm',
-                      defaultCol: '#FBC02D',
-                    },
-                    {
-                      key: 'showStrongOb',
-                      label: 'Strong OB',
-                      hint: 'Liquidity sweep + engulfing candle',
-                      colorKey: 'ob',
-                      defaultCol: '#2962FF',
-                    },
-                  ].map((item) => {
-                    const checked = selectedInd.params[item.key] !== false;
-                    const colorVal = selectedInd.colors[item.colorKey] || item.defaultCol;
-                    const safeHex = /^#[0-9a-fA-F]{6}$/.test(colorVal) ? colorVal : item.defaultCol;
-                    return (
-                      <div
-                        key={item.key}
-                        className={`flex items-center justify-between gap-2 p-2.5 rounded-lg border transition-colors ${
-                          checked
-                            ? 'bg-[#1A1D24] border-[#343947]'
-                            : 'bg-[#161920] border-[#252934] opacity-70'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <label
-                            title={`Pick color for ${item.label}`}
-                            className="w-4 h-4 rounded-full border border-white/25 cursor-pointer shrink-0"
-                            style={{ backgroundColor: safeHex }}
-                          >
-                            <input
-                              type="color"
-                              value={safeHex}
-                              onChange={(e) =>
+                  {/* COLLAPSIBLE ADVANCED SETTINGS */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#14161D] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setMsnrAdvancedOpen((v) => !v)}
+                      className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-white/[0.03] transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold text-[#CBD5E1]">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-[#7CA8FF]" />
+                        Advanced Settings (Optional Overrides, Colors &amp; Level Filters)
+                      </span>
+                      {msnrAdvancedOpen ? (
+                        <ChevronDown className="w-4 h-4 text-[#8B909B]" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-[#8B909B]" />
+                      )}
+                    </button>
+
+                    {msnrAdvancedOpen && (
+                      <div className="p-3.5 pt-2 border-t border-white/[0.07] space-y-4">
+                        {/* Workflow Mode & MTF Projection */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                              Workflow Mode
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {(
+                                [
+                                  ['topdown', 'Top-Down Refine'],
+                                  ['all', 'Full Map'],
+                                ] as const
+                              ).map(([modeId, title]) => {
+                                const active =
+                                  String(selectedInd.params.focusMode ?? 'topdown') === modeId;
+                                return (
+                                  <button
+                                    key={modeId}
+                                    type="button"
+                                    onClick={() =>
+                                      updateIndicator(selectedInd.id, {
+                                        params: { ...selectedInd.params, focusMode: modeId },
+                                      })
+                                    }
+                                    className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
+                                      active
+                                        ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                                        : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
+                                    }`}
+                                  >
+                                    {title}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                              Multi-Timeframe Sync
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  ['auto', 'Auto'],
+                                  ['custom', 'Custom'],
+                                  ['off', 'Single TF'],
+                                ] as const
+                              ).map(([modeId, label]) => {
+                                const active =
+                                  String(selectedInd.params.mtfMode ?? 'auto') === modeId;
+                                return (
+                                  <button
+                                    key={modeId}
+                                    type="button"
+                                    onClick={() =>
+                                      updateIndicator(selectedInd.id, {
+                                        params: { ...selectedInd.params, mtfMode: modeId },
+                                      })
+                                    }
+                                    className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                                      active
+                                        ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                                        : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
+                                    }`}
+                                  >
+                                    {label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+
+                        {String(selectedInd.params.mtfMode ?? 'auto') === 'custom' && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(['1H', '4H', '1D', '1W', '1M'] as const).map((tf) => {
+                              const key = `mtf${tf}`;
+                              const on = Boolean(selectedInd.params[key]);
+                              return (
+                                <button
+                                  key={tf}
+                                  type="button"
+                                  onClick={() =>
+                                    updateIndicator(selectedInd.id, {
+                                      params: { ...selectedInd.params, [key]: !on },
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                                    on
+                                      ? 'bg-[#0EA5E9]/20 border-[#0EA5E9]/60 text-[#38BDF8]'
+                                      : 'bg-[#161920] border-[#2A2E39] text-[#787B86] hover:text-[#DBDBDB]'
+                                  }`}
+                                >
+                                  {tf}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Level Types & Colors */}
+                        <div className="space-y-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                            Key Level Types &amp; Colors
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {[
+                              {
+                                key: 'showSR',
+                                label: 'R / S (A & V Turns)',
+                                hint: 'Exact close/body peaks & valleys',
+                                colorKey: 'resistance',
+                                defaultCol: '#F23645',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showFlip',
+                                label: 'RBS / SBR Flips',
+                                hint: 'Role reversal after body break',
+                                colorKey: 'flip',
+                                defaultCol: '#29B6F6',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showGap',
+                                label: 'GAP Levels',
+                                hint: 'Open-away-from-close price gaps',
+                                colorKey: 'gap',
+                                defaultCol: '#FF9800',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showOcl',
+                                label: 'OCL Boundary',
+                                hint: '2-candle momentum open-close',
+                                colorKey: 'ocl',
+                                defaultCol: '#AB47BC',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showQm',
+                                label: 'Quasimodo (QM)',
+                                hint: 'Left shoulder after head sweep',
+                                colorKey: 'qm',
+                                defaultCol: '#FBC02D',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showStrongOb',
+                                label: 'Strong OB (Optional)',
+                                hint: 'Sweep + engulfing order block',
+                                colorKey: 'ob',
+                                defaultCol: '#2962FF',
+                                defaultOn: false,
+                              },
+                            ].map((item) => {
+                              const checked =
+                                selectedInd.params[item.key] === undefined
+                                  ? item.defaultOn
+                                  : Boolean(selectedInd.params[item.key]);
+                              const colorVal = selectedInd.colors[item.colorKey] || item.defaultCol;
+                              const safeHex = /^#[0-9a-fA-F]{6}$/.test(colorVal)
+                                ? colorVal
+                                : item.defaultCol;
+                              return (
+                                <div
+                                  key={item.key}
+                                  className={`flex items-center justify-between gap-2 p-2 rounded-lg border transition-colors ${
+                                    checked
+                                      ? 'bg-[#1A1D24] border-[#343947]'
+                                      : 'bg-[#161920] border-[#252934] opacity-70'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <label
+                                      title={`Pick color for ${item.label}`}
+                                      className="w-4 h-4 rounded-full border border-white/25 cursor-pointer shrink-0"
+                                      style={{ backgroundColor: safeHex }}
+                                    >
+                                      <input
+                                        type="color"
+                                        value={safeHex}
+                                        onChange={(e) =>
+                                          updateIndicator(selectedInd.id, {
+                                            colors: {
+                                              ...selectedInd.colors,
+                                              [item.colorKey]: e.target.value,
+                                            },
+                                          })
+                                        }
+                                        className="sr-only"
+                                      />
+                                    </label>
+                                    <div className="min-w-0">
+                                      <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
+                                        {item.label}
+                                      </div>
+                                      <div className="text-[10px] text-[#9598A1] truncate">
+                                        {item.hint}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <SwitchToggle
+                                    size="sm"
+                                    checked={checked}
+                                    ariaLabel={item.label}
+                                    onChange={(v) =>
+                                      updateIndicator(selectedInd.id, {
+                                        params: { ...selectedInd.params, [item.key]: v },
+                                      })
+                                    }
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Display & Optional Overlays */}
+                        <div className="space-y-2">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                            Display &amp; Optional Overlays
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {[
+                              {
+                                key: 'showHtfPoiZones',
+                                label: 'HTF Key Level Zones',
+                                hint: 'Shaded body ↔ wick area',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showPriceTag',
+                                label: 'Exact Price Tags',
+                                hint: 'Show e.g. 4H KEY R · 3670.78',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showMiss',
+                                label: 'MISS Liquidity Tag',
+                                hint: 'Flag near-miss untouched levels',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showUnfresh',
+                                label: 'Show Unfresh (Dashed)',
+                                hint: 'Wick-touched breakout magnets',
+                                defaultOn: false,
+                              },
+                              {
+                                key: 'showTimeframeTag',
+                                label: 'Timeframe Prefix',
+                                hint: 'Show e.g. 4H KEY / 15m REF',
+                                defaultOn: true,
+                              },
+                              {
+                                key: 'showTurtleSoup',
+                                label: 'Turtle Soup Markers (Optional)',
+                                hint: 'HTF sweep + reclaim badges',
+                                defaultOn: false,
+                              },
+                            ].map((opt) => {
+                              const checked =
+                                selectedInd.params[opt.key] === undefined
+                                  ? opt.defaultOn
+                                  : Boolean(selectedInd.params[opt.key]);
+                              return (
+                                <div
+                                  key={opt.key}
+                                  className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#1A1D24] border border-[#2A2E39]"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
+                                      {opt.label}
+                                    </div>
+                                    <div className="text-[10px] text-[#9598A1] truncate">
+                                      {opt.hint}
+                                    </div>
+                                  </div>
+                                  <SwitchToggle
+                                    size="sm"
+                                    checked={checked}
+                                    ariaLabel={opt.label}
+                                    onChange={(v) =>
+                                      updateIndicator(selectedInd.id, {
+                                        params: { ...selectedInd.params, [opt.key]: v },
+                                      })
+                                    }
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Manual Overrides & Support Color */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <StepperNumber
+                            label="Swing Override (0=Auto)"
+                            value={Number(selectedInd.params.swingLength ?? 0)}
+                            min={0}
+                            max={12}
+                            onChange={(v) =>
+                              updateIndicator(selectedInd.id, {
+                                params: { ...selectedInd.params, swingLength: v },
+                              })
+                            }
+                          />
+                          <StepperNumber
+                            label="Max Levels (Full Map)"
+                            value={Number(selectedInd.params.maxLevels ?? 12)}
+                            min={3}
+                            max={40}
+                            onChange={(v) =>
+                              updateIndicator(selectedInd.id, {
+                                params: { ...selectedInd.params, maxLevels: v },
+                              })
+                            }
+                          />
+                          <StepperNumber
+                            label="HTF / TF Cap"
+                            value={Number(selectedInd.params.mtfMaxPerTf ?? 6)}
+                            min={1}
+                            max={15}
+                            onChange={(v) =>
+                              updateIndicator(selectedInd.id, {
+                                params: { ...selectedInd.params, mtfMaxPerTf: v },
+                              })
+                            }
+                          />
+                          <div className="flex items-center bg-[#1A1D24] border border-[#2A2E39] rounded-md p-2">
+                            <ColorSwatchChip
+                              label="Support"
+                              value={selectedInd.colors.support || '#089981'}
+                              onChange={(v) =>
                                 updateIndicator(selectedInd.id, {
-                                  colors: { ...selectedInd.colors, [item.colorKey]: e.target.value },
+                                  colors: { ...selectedInd.colors, support: v },
                                 })
                               }
-                              className="sr-only"
                             />
-                          </label>
-                          <div className="min-w-0">
-                            <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
-                              {item.label}
-                            </div>
-                            <div className="text-[10px] text-[#9598A1] truncate">{item.hint}</div>
                           </div>
                         </div>
-                        <SwitchToggle
-                          size="sm"
-                          checked={checked}
-                          ariaLabel={item.label}
-                          onChange={(v) =>
-                            updateIndicator(selectedInd.id, {
-                              params: { ...selectedInd.params, [item.key]: v },
-                            })
-                          }
-                        />
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Freshness, MISS, Price Tags & Storyline Toggles */}
-              <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                  Freshness, Badges &amp; Storyline HUD
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[
-                    {
-                      key: 'showStoryline',
-                      label: 'Storyline HUD',
-                      hint: 'HTF→LTF bias & next fresh target',
-                      defaultOn: true,
-                    },
-                    {
-                      key: 'showPriceTag',
-                      label: 'Exact Price Tags',
-                      hint: 'Show e.g. 4H R · 3636.97',
-                      defaultOn: true,
-                    },
-                    {
-                      key: 'showMiss',
-                      label: 'MISS Liquidity Tag',
-                      hint: 'Flag near-miss untouched levels',
-                      defaultOn: true,
-                    },
-                    {
-                      key: 'showUnfresh',
-                      label: 'Show Unfresh (Dashed)',
-                      hint: 'Wick-touched breakout magnets',
-                      defaultOn: false,
-                    },
-                    {
-                      key: 'showTimeframeTag',
-                      label: 'Timeframe Prefix',
-                      hint: 'Show e.g. 15m QM / 4H GAP',
-                      defaultOn: true,
-                    },
-                  ].map((opt) => {
-                    const checked =
-                      selectedInd.params[opt.key] === undefined
-                        ? opt.defaultOn
-                        : Boolean(selectedInd.params[opt.key]);
-                    return (
-                      <div
-                        key={opt.key}
-                        className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
-                            {opt.label}
-                          </div>
-                          <div className="text-[10px] text-[#9598A1] truncate">{opt.hint}</div>
-                        </div>
-                        <SwitchToggle
-                          size="sm"
-                          checked={checked}
-                          ariaLabel={opt.label}
-                          onChange={(v) =>
-                            updateIndicator(selectedInd.id, {
-                              params: { ...selectedInd.params, [opt.key]: v },
-                            })
-                          }
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Precision, Opacity & Support Color */}
-              <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                  Precision &amp; Visual Weight
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <StepperNumber
-                    label="Swing Length"
-                    value={Number(selectedInd.params.swingLength ?? 4)}
-                    min={1}
-                    max={12}
-                    onChange={(v) =>
-                      updateIndicator(selectedInd.id, {
-                        params: { ...selectedInd.params, swingLength: v },
-                      })
-                    }
-                  />
-                  <StepperNumber
-                    label="Max Levels"
-                    value={Number(selectedInd.params.maxLevels ?? 12)}
-                    min={3}
-                    max={40}
-                    onChange={(v) =>
-                      updateIndicator(selectedInd.id, {
-                        params: { ...selectedInd.params, maxLevels: v },
-                      })
-                    }
-                  />
-                  <StepperNumber
-                    label="HTF / TF Cap"
-                    value={Number(selectedInd.params.mtfMaxPerTf ?? 6)}
-                    min={1}
-                    max={15}
-                    onChange={(v) =>
-                      updateIndicator(selectedInd.id, {
-                        params: { ...selectedInd.params, mtfMaxPerTf: v },
-                      })
-                    }
-                  />
-                  <StepperNumber
-                    label="Opacity %"
-                    value={Number(selectedInd.params.opacity ?? 70)}
-                    min={20}
-                    max={100}
-                    step={5}
-                    onChange={(v) =>
-                      updateIndicator(selectedInd.id, {
-                        params: { ...selectedInd.params, opacity: v },
-                      })
-                    }
-                  />
-                  <div className="flex items-center bg-[#1A1D24] border border-[#2A2E39] rounded-md p-2">
-                    <ColorSwatchChip
-                      label="Support"
-                      value={selectedInd.colors.support || '#089981'}
-                      onChange={(v) =>
-                        updateIndicator(selectedInd.id, {
-                          colors: { ...selectedInd.colors, support: v },
-                        })
-                      }
-                    />
+                    )}
                   </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()
           ) : selectedInd.type === 'volume_profile_nodes' ? (
             <div className="space-y-4">
               {/* Profile Scope Mode */}

@@ -128,12 +128,25 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const blockInputsRef = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
-  const focusBlock = (blockId: string) => {
+  useEffect(() => {
+    if (!openMenuBlockId) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-block-menu="true"]')) {
+        setOpenMenuBlockId(null);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [openMenuBlockId]);
+
+  const focusBlock = (blockId: string, toStart = false) => {
     setTimeout(() => {
       const el = blockInputsRef.current[blockId];
       if (el) {
         el.focus();
-        el.setSelectionRange(el.value.length, el.value.length);
+        const pos = toStart ? 0 : el.value.length;
+        el.setSelectionRange(pos, pos);
       }
     }, 15);
   };
@@ -229,7 +242,29 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         return; // Handled by SlashCommandMenu
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    const ta = e.currentTarget;
+    if (e.key === 'ArrowUp' && ta.selectionStart === 0 && ta.selectionEnd === 0 && blockIdx > 0) {
+      for (let i = blockIdx - 1; i >= 0; i--) {
+        if (blockInputsRef.current[blocks[i].id]) {
+          e.preventDefault();
+          focusBlock(blocks[i].id, false);
+          return;
+        }
+      }
+    } else if (
+      e.key === 'ArrowDown' &&
+      ta.selectionStart === ta.value.length &&
+      ta.selectionEnd === ta.value.length &&
+      blockIdx < blocks.length - 1
+    ) {
+      for (let i = blockIdx + 1; i < blocks.length; i++) {
+        if (blockInputsRef.current[blocks[i].id]) {
+          e.preventDefault();
+          focusBlock(blocks[i].id, true);
+          return;
+        }
+      }
+    } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       const continueType: NotebookBlockType =
         block.type === 'bullet_list' || block.type === 'numbered_list' || block.type === 'todo'
@@ -323,7 +358,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
-              <div className="relative">
+              <div className="relative" data-block-menu="true">
                 <button
                   type="button"
                   onClick={() =>
@@ -1082,6 +1117,29 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         >
           <Plus className="w-3.5 h-3.5" />
           Add Block
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const nb = createBlock('todo');
+            onInsertBlock(nb, blocks[blocks.length - 1]?.id ?? null);
+            focusBlock(nb.id);
+          }}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11.5px] font-medium text-[#CBD5E1] hover:text-white transition-colors"
+        >
+          <Check className="w-3 h-3 text-[#34D399]" />
+          Checklist
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const nb = createBlock('callout');
+            onInsertBlock(nb, blocks[blocks.length - 1]?.id ?? null);
+            focusBlock(nb.id);
+          }}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11.5px] font-medium text-[#CBD5E1] hover:text-white transition-colors"
+        >
+          Callout
         </button>
         <button
           type="button"

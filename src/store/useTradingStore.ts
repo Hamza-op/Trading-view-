@@ -5868,13 +5868,10 @@ if (typeof window !== 'undefined') {
         const latest = useTradingStore.getState();
         if (!latest.activeProfileUsername) return;
         const profile = buildUserProfileSnapshot(latest, latest.activeProfileUsername);
-        const savedLocally = saveProfileLocally(profile);
+        saveProfileLocally(profile);
         if (!latest.replayPlaying) {
           useTradingStore.setState({
             profileLastSavedAt: profile.updatedAt,
-            ...(savedLocally
-              ? {}
-              : { profileSyncError: 'Browser storage is full — export JSON backup' }),
           });
         }
       }, state.replayPlaying ? 1500 : 220);

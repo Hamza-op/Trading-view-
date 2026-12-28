@@ -1110,15 +1110,30 @@ test('Active-Tap HTF POI preservation + causal Bearish & Bullish Turtle Soup (TS
   assert.equal(bullTs!.mssConfirmed, true, 'Bullish Turtle Soup MSS confirmed');
 });
 
-test('Top-Down Focus refines strictly from HTF to 15m only (0 REF clutter on 4H, 0 sub-15m levels on 5m, 0.00-cent 15m REF parity)', async () => {
-  const { calcMultiTimeframeMsnr, getAutoMsnrHigherTimeframes } = await import('./priceAction');
+test('Top-Down Focus respects HTF hierarchy (4H 1-swing -> 1H 1-2 swings + 4H -> 15m/5m strict HTF refine with 0 mid-range noise)', async () => {
+  const {
+    calcMultiTimeframeMsnr,
+    getAutoMsnrHigherTimeframes,
+    getOptimalMsnrSwingLength,
+  } = await import('./priceAction');
   const { aggregateCandlesByTimeframe, getUtcBucketStart } = await import('../data/replayHelpers');
 
-  // Verify auto MTF map includes 15m on 5m/3m/1m
-  assert.deepEqual(getAutoMsnrHigherTimeframes('5m'), ['15m', '1H', '4H']);
-  assert.deepEqual(getAutoMsnrHigherTimeframes('15m'), ['1H', '4H', '1D']);
+  // Verify calibrated swing lengths & clean auto MTF map
+  assert.equal(getOptimalMsnrSwingLength('1D', 'auto'), 2);
+  assert.equal(getOptimalMsnrSwingLength('4H', 'auto'), 3);
+  assert.equal(getOptimalMsnrSwingLength('1H', 'auto'), 3);
+  assert.equal(getOptimalMsnrSwingLength('15m', 'auto'), 3);
+  assert.equal(getOptimalMsnrSwingLength('5m', 'auto'), 5);
+  assert.equal(getOptimalMsnrSwingLength('4H', 'tight'), 2);
+  assert.equal(getOptimalMsnrSwingLength('4H', 'major'), 4);
 
-  // Build 1440 x 5m bars (5 full days = 480 x 15m bars = 30 x 4H bars)
+  assert.deepEqual(getAutoMsnrHigherTimeframes('1D'), []);
+  assert.deepEqual(getAutoMsnrHigherTimeframes('4H'), []);
+  assert.deepEqual(getAutoMsnrHigherTimeframes('1H'), ['4H']);
+  assert.deepEqual(getAutoMsnrHigherTimeframes('15m'), ['1H', '4H']);
+  assert.deepEqual(getAutoMsnrHigherTimeframes('5m'), ['15m', '1H', '4H']);
+
+  // Build 1440 x 5m bars (5 full days = 480 x 15m bars = 120 x 1H bars = 30 x 4H bars)
   const startSec = getUtcBucketStart(Date.UTC(2026, 0, 5, 0, 0, 0) / 1000, '4H', 'SAXO:XAUUSD');
   const bars5m: Candle[] = [];
   let px = 3600.0;
@@ -1134,68 +1149,91 @@ test('Top-Down Focus refines strictly from HTF to 15m only (0 REF clutter on 4H,
   }
 
   const bars15m = aggregateCandlesByTimeframe(bars5m, '15m', 'SAXO:XAUUSD');
+  const bars1H = aggregateCandlesByTimeframe(bars5m, '1H', 'SAXO:XAUUSD');
   const bars4H = aggregateCandlesByTimeframe(bars5m, '4H', 'SAXO:XAUUSD');
-  const bars1D = aggregateCandlesByTimeframe(bars5m, '1D', 'SAXO:XAUUSD');
 
   const opts = {
-    swingLength: 3,
     maxLevels: 12,
     showSR: true,
     showFlip: true,
     showGap: true,
     showOcl: true,
     showQm: true,
-    showStrongOb: true,
+    showStrongOb: false,
     onlyValid: true,
     showUnfresh: false,
   };
 
-  // 1. On 4H (with 1D HTF): ONLY clean HTF POIs, zero 4H REF clutter!
+  // 1. On 4H: pure 4H key levels, 1 major swing per side (<= 2 total), zero REF clutter
   const res4H = calcMultiTimeframeMsnr({
     symbol: 'SAXO:XAUUSD',
     activeTimeframe: '4H',
     activeCandles: bars4H,
-    htfCandlesByTf: { '1D': bars1D },
-    higherTimeframes: ['1D'],
+    htfCandlesByTf: {},
+    higherTimeframes: getAutoMsnrHigherTimeframes('4H'),
     includeActiveTf: true,
     options: opts,
     focusMode: 'topdown',
-    detectTurtleSoup: true,
+    sensitivityPreset: 'auto',
+    detectTurtleSoup: false,
   });
-  assert.equal(
-    res4H.levels.filter((l) => l.isRefined).length,
-    0,
-    'HTF chart (4H) should stay pure POIs with zero REF clutter'
-  );
-  assert.ok(
-    res4H.levels.every((l) => l.isHtfPoi),
-    'Every level on 4H Top-Down should be a clean latest POI'
-  );
+  assert.ok(res4H.levels.length >= 1 && res4H.levels.length <= 2, '4H marks 1 clean swing (<= 2 levels)');
+  assert.equal(res4H.levels.filter((l) => l.isRefined).length, 0, '4H has zero REF clutter');
+  assert.ok(res4H.levels.every((l) => l.timeframe === '4H' && l.isHtfPoi));
 
-  // 2. On 15m (with 4H HTF): projects exact 4H POIs + 15m refinements
+  // 2. On 1H: projects exact 4H key levels (0.00c parity) + marks 1-2 swings of 1H key levels
+  const res1H = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '1H',
+    activeCandles: bars1H,
+    htfCandlesByTf: { '4H': bars4H },
+    higherTimeframes: getAutoMsnrHigherTimeframes('1H'),
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    sensitivityPreset: 'auto',
+    detectTurtleSoup: false,
+  });
+  const proj4HOn1H = res1H.levels.filter((l) => l.timeframe === '4H');
+  assert.equal(proj4HOn1H.length, res4H.levels.length, '1H projects exact 4H key levels');
+  for (let i = 0; i < res4H.levels.length; i++) {
+    assert.equal(proj4HOn1H[i].price, res4H.levels[i].price, '0.00-cent 4H parity on 1H');
+  }
+  const own1HBear = res1H.levels.filter((l) => l.timeframe === '1H' && l.side === 'bear');
+  const own1HBull = res1H.levels.filter((l) => l.timeframe === '1H' && l.side === 'bull');
+  assert.ok(own1HBear.length <= 2 && own1HBull.length <= 2, '1H caps at 1-2 swings per side');
+
+  // 3. On 15m (with 1H + 4H): any 15m level MUST be a genuine refinement near HTF (zero mid-range noise!)
   const res15m = calcMultiTimeframeMsnr({
     symbol: 'SAXO:XAUUSD',
     activeTimeframe: '15m',
     activeCandles: bars15m,
-    htfCandlesByTf: { '4H': bars4H },
-    higherTimeframes: ['4H'],
+    htfCandlesByTf: { '1H': bars1H, '4H': bars4H },
+    higherTimeframes: getAutoMsnrHigherTimeframes('15m'),
     includeActiveTf: true,
     options: opts,
     focusMode: 'topdown',
-    detectTurtleSoup: true,
+    sensitivityPreset: 'auto',
+    detectTurtleSoup: false,
   });
+  const lv15On15 = res15m.levels.filter((l) => l.timeframe === '15m');
+  assert.ok(
+    lv15On15.every((l) => l.isRefined === true && Boolean(l.refinedForTf)),
+    'Every 15m level on 15m Top-Down must strictly refine an HTF key level (zero mid-range fallback noise)'
+  );
 
-  // 3. On 5m (with 15m + 4H): projects exact 4H POIs + exact 15m refinements (0.00-cent parity) and ZERO 5m levels!
+  // 4. On 5m (with 15m + 1H + 4H): exact 0.00c parity for 4H & 15m refinements and ZERO 5m levels!
   const res5m = calcMultiTimeframeMsnr({
     symbol: 'SAXO:XAUUSD',
     activeTimeframe: '5m',
     activeCandles: bars5m,
-    htfCandlesByTf: { '15m': bars15m, '4H': bars4H },
-    higherTimeframes: ['15m', '4H'],
+    htfCandlesByTf: { '15m': bars15m, '1H': bars1H, '4H': bars4H },
+    higherTimeframes: getAutoMsnrHigherTimeframes('5m'),
     includeActiveTf: true,
     options: opts,
     focusMode: 'topdown',
-    detectTurtleSoup: true,
+    sensitivityPreset: 'auto',
+    detectTurtleSoup: false,
   });
 
   assert.equal(
@@ -1204,7 +1242,6 @@ test('Top-Down Focus refines strictly from HTF to 15m only (0 REF clutter on 4H,
     'Sub-15m chart (5m) must emit ZERO 5m MSNR levels when HTF/15m context is active'
   );
 
-  const lv15On15 = res15m.levels.filter((l) => l.timeframe === '15m');
   const lv15On5 = res5m.levels.filter((l) => l.timeframe === '15m');
   assert.equal(lv15On5.length, lv15On15.length, '5m must project exact same 15m refinement set as 15m chart');
   for (let i = 0; i < lv15On15.length; i++) {

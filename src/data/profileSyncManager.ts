@@ -3,7 +3,13 @@ import type {
   UserProfileSummary,
 } from './types';
 import { persistence } from './db';
+import { requestPersistentBrowserStorage } from './browserStorage';
 import { isStaticHostingMode } from './marketClient';
+import {
+  NOTEBOOK_COMPRESS_THRESHOLD_CHARS,
+  compressNotebookPages,
+  decompressNotebookPages,
+} from './notebookTemplates';
 import {
   computeProfileContentSignature,
   deleteLocalProfile,
@@ -179,6 +185,19 @@ export function splitProfileForSupabase(profile: UserProfileData): {
     ...settings
   } = profile;
 
+  const settingsObj: Record<string, unknown> = { ...(settings as Record<string, unknown>) };
+  if (Array.isArray(profile.notebookPages) && profile.notebookPages.length > 0) {
+    try {
+      const rawLen = JSON.stringify(profile.notebookPages).length;
+      if (rawLen >= NOTEBOOK_COMPRESS_THRESHOLD_CHARS) {
+        settingsObj.notebookPagesCompressed = compressNotebookPages(profile.notebookPages);
+        delete settingsObj.notebookPages;
+      }
+    } catch {
+      // Keep raw notebookPages if compression unexpectedly fails
+    }
+  }
+
   return {
     profileRow: {
       username: norm,
@@ -186,7 +205,7 @@ export function splitProfileForSupabase(profile: UserProfileData): {
       avatar_color: avatarColor || getAvatarColor(norm),
       version: Number.isFinite(version) && version >= 1 ? Math.trunc(version) : 2,
       updated_at: updatedAt,
-      settings: settings as Record<string, unknown>,
+      settings: settingsObj,
     },
     stateRow: {
       username: norm,
@@ -209,14 +228,20 @@ export function mergeProfileFromSupabase(
   const stateRaw = Array.isArray(row.profile_state)
     ? row.profile_state[0]
     : row.profile_state;
-  const settingsObj =
+  const rawSettingsObj =
     row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings)
       ? row.settings
       : {};
+  const { notebookPagesCompressed, ...settingsObj } = rawSettingsObj;
+  const decompressedNotebook =
+    !Array.isArray(settingsObj.notebookPages) && notebookPagesCompressed
+      ? decompressNotebookPages(notebookPagesCompressed)
+      : null;
   const parsedUpdatedAt = Number(row.updated_at);
 
   const candidate = {
     ...settingsObj,
+    ...(decompressedNotebook ? { notebookPages: decompressedNotebook } : {}),
     version: typeof row.version === 'number' ? row.version : 2,
     username: row.username ?? fallbackUsername ?? '',
     displayName: row.display_name,
@@ -592,9 +617,11 @@ export async function loadFreshestProfile(
 
   let best: UserProfileData | null =
     localLs && localIdb
-      ? localIdb.updatedAt > localLs.updatedAt
+      ? localIdb.updatedAt >= localLs.updatedAt
         ? localIdb
-        : localLs
+        : !localLs.notebookPages && localIdb.notebookPages
+          ? { ...localLs, notebookPages: localIdb.notebookPages }
+          : localLs
       : localLs ?? localIdb;
   let bestSource: 'local' | 'server' | null = best ? 'local' : null;
 
@@ -652,10 +679,11 @@ export async function loadFreshestProfile(
 }
 
 /**
- * Persists a profile immediately to browser localStorage + IndexedDB.
- * Returns whether localStorage accepted the payload (IndexedDB always attempts full write).
+ * Persists a profile immediately to browser localStorage + IndexedDB (full extended storage).
+ * Returns whether localStorage accepted the payload (IndexedDB always writes the full profile).
  */
 export function saveProfileLocally(profile: UserProfileData): boolean {
+  void requestPersistentBrowserStorage();
   const lsOk = saveLocalProfile(profile);
   void persistence.saveProfile(profile.username, profile);
   return lsOk;

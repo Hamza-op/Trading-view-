@@ -1219,15 +1219,19 @@ function renderMsnrKeyLevelsOverlay(
   msnrMtfCandles: Partial<Record<Timeframe, Candle[]>> | null | undefined,
   layout: PAOverlayLayout
 ) {
-  const swingLength = Math.max(1, Math.min(12, Math.round(Number(ind.params.swingLength) || 4)));
+  const rawSwing = Number(ind.params.swingLength ?? 0);
+  const swingLength = Number.isFinite(rawSwing) && rawSwing > 0 ? Math.max(1, Math.min(12, Math.round(rawSwing))) : 0;
+  const rawPreset = String(ind.params.sensitivityPreset ?? 'auto');
+  const sensitivityPreset: 'auto' | 'tight' | 'major' =
+    rawPreset === 'tight' || rawPreset === 'major' ? rawPreset : 'auto';
   const maxLevels = Math.max(1, Math.min(60, Math.round(Number(ind.params.maxLevels) || 12)));
-  const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 70) / 100));
+  const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 75) / 100));
   const showSR = ind.params.showSR !== false;
   const showFlip = ind.params.showFlip !== false;
   const showGap = ind.params.showGap !== false;
   const showOcl = ind.params.showOcl !== false;
   const showQm = ind.params.showQm !== false;
-  const showStrongOb = ind.params.showStrongOb !== false;
+  const showStrongOb = Boolean(ind.params.showStrongOb);
   const showUnfresh = Boolean(ind.params.showUnfresh);
   const showMiss = ind.params.showMiss !== false;
   const showPriceTag = ind.params.showPriceTag !== false;
@@ -1236,8 +1240,8 @@ function renderMsnrKeyLevelsOverlay(
   const focusMode: MsnrFocusMode =
     String(ind.params.focusMode ?? 'topdown') === 'all' ? 'all' : 'topdown';
   const showHtfPoiZones = ind.params.showHtfPoiZones !== false;
-  const showTurtleSoup = ind.params.showTurtleSoup !== false;
-  const turtleSoupRequireMss = Boolean(ind.params.turtleSoupRequireMss);
+  const showTurtleSoup = Boolean(ind.params.showTurtleSoup);
+  const turtleSoupRequireMss = ind.params.turtleSoupRequireMss !== false;
   const mtfMaxPerTf = Math.max(1, Math.min(20, Math.round(Number(ind.params.mtfMaxPerTf ?? 6))));
 
   const higherTfs = resolveMsnrHigherTimeframes(ind.params, timeframe);
@@ -1252,7 +1256,7 @@ function renderMsnrKeyLevelsOverlay(
     .join('|');
 
   const opts = {
-    swingLength,
+    ...(swingLength > 0 ? { swingLength } : {}),
     maxLevels,
     showSR,
     showFlip,
@@ -1267,7 +1271,7 @@ function renderMsnrKeyLevelsOverlay(
 
   const result = memoizeCandleCalc(
     mapper.candles,
-    `${mapper.symbol}:msnr_mtf:${timeframe}:${focusMode}:${showTurtleSoup}:${turtleSoupRequireMss}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showGap}:${showOcl}:${showQm}:${showStrongOb}:${showUnfresh}:${mtfMaxPerTf}:${mtfSig}`,
+    `${mapper.symbol}:msnr_mtf:${timeframe}:${focusMode}:${sensitivityPreset}:${showTurtleSoup}:${turtleSoupRequireMss}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showGap}:${showOcl}:${showQm}:${showStrongOb}:${showUnfresh}:${mtfMaxPerTf}:${mtfSig}`,
     () =>
       calcMultiTimeframeMsnr({
         symbol: mapper.symbol,
@@ -1279,6 +1283,7 @@ function renderMsnrKeyLevelsOverlay(
         options: opts,
         htfMaxLevelsPerTf: mtfMaxPerTf,
         focusMode,
+        sensitivityPreset,
         detectTurtleSoup: showTurtleSoup,
         turtleSoupRequireMss,
         maxTurtleSoups: 6,
@@ -1467,13 +1472,13 @@ function renderMsnrKeyLevelsOverlay(
       }
     }
 
-    // 4. Crisp right-edge label with TF, POI/REF role, level type, confluence/MISS, and exact price
+    // 4. Crisp right-edge label with TF, KEY/REF role, level type, confluence/MISS, and exact price
     const parts: string[] = [];
     if (showTimeframeTag || isHtf || isActivePoi) {
       parts.push(lvTf);
     }
     if (isActivePoi) {
-      parts.push(isActiveTap ? 'POI⚡' : 'POI');
+      parts.push(isActiveTap ? 'KEY⚡' : 'KEY');
     } else if (isRefined) {
       parts.push('REF');
     }
