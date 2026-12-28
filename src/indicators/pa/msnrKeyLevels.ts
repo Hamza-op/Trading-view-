@@ -1297,20 +1297,20 @@ const STRUCTURAL_POI_KINDS = new Set<MsnrKeyLevelKind>([
 ]);
 
 /**
- * Deterministically selects the latest active Bearish POI (A-level / Supply) and Bullish POI
- * (V-level / Demand) for a single timeframe.
+ * Deterministically selects the latest fresh, unused Bearish Key Level (A-level / Supply) and
+ * Bullish Key Level (V-level / Demand) for a single timeframe.
  *
  * Uses the exact same rules whether called on the HTF chart directly or on synced HTF candles
- * inside an LTF chart, guaranteeing 0.00-cent cross-chart POI parity.
+ * inside an LTF chart, guaranteeing 0.00-cent cross-chart parity.
  *
- * Preserves "Actively Tapped" (unbroken) POIs (`used && !invalidated && firstTapIdx >= lastIdx - 2`)
- * so that an HTF A/V level never vanishes at the exact moment LTF sweeps it for a Turtle Soup!
+ * Strictly filters to unused (`!lv.used && !lv.invalidated`) levels by default.
  */
 export function selectLatestPoiLevels(
   levels: MsnrKeyLevel[],
   candles: Candle[],
   timeframe: Timeframe,
-  swingsPerSide = 1
+  swingsPerSide = 1,
+  allowActiveTaps = false
 ): MsnrKeyLevel[] {
   const n = candles.length;
   if (n < 6 || levels.length === 0) return [];
@@ -1338,7 +1338,8 @@ export function selectLatestPoiLevels(
     for (const lv of levels) {
       if (lv.invalidated || lv.side !== side) continue;
       const isFresh = !lv.used;
-      const isActiveTap = lv.used && lv.firstTapIdx != null && lv.firstTapIdx >= lastIdx - 2;
+      const isActiveTap =
+        allowActiveTaps && lv.used && lv.firstTapIdx != null && lv.firstTapIdx >= lastIdx - 2;
       if (!isFresh && !isActiveTap) continue;
       if (isFresh) {
         if (side === 'bear' && lv.price < lastClose) continue;
@@ -1353,8 +1354,8 @@ export function selectLatestPoiLevels(
     }
     if (eligible.length === 0) continue;
 
-    // 1. Prefer authentic structural A/V/Flip/QM/GAP POIs over minor OCL/OB when within reasonable range
-    const activeTaps = eligible.filter((e) => e.isActiveTap);
+    // 1. Prefer authentic structural A/V/Flip/QM/GAP key levels over minor OCL/OB when within reasonable range
+    const activeTaps = allowActiveTaps ? eligible.filter((e) => e.isActiveTap) : [];
     const basePool = activeTaps.length > 0 && maxSwings === 1 ? activeTaps : eligible;
 
     let minDist = Infinity;
@@ -1368,7 +1369,7 @@ export function selectLatestPoiLevels(
     );
     const pool = structuralNear.length > 0 ? structuralNear : basePool;
 
-    // 2. Deterministic ranking: active taps first, then closest & freshest recent swing
+    // 2. Deterministic ranking: closest & freshest recent unused swing
     const tieTol = Math.max(refAtr * 0.12, Math.abs(lastClose) * 0.00012);
     pool.sort((a, b) => {
       if (a.isActiveTap !== b.isActiveTap) return a.isActiveTap ? -1 : 1;
@@ -1834,7 +1835,8 @@ function extractLtfRefinements(
   ltfTf: Timeframe,
   htfPoiLevels: MsnrKeyLevel[],
   options: MsnrKeyLevelsOptions,
-  poiPoolMax: number
+  poiPoolMax: number,
+  allowActiveTaps = false
 ): { refined: MsnrKeyLevel[]; ownPois: MsnrKeyLevel[] } {
   if (ltfCandles.length < 6) return { refined: [], ownPois: [] };
 
@@ -1849,11 +1851,11 @@ function extractLtfRefinements(
   const pool = calcMsnrKeyLevels(ltfCandles, {
     ...options,
     onlyValid: true,
-    showUnfresh: true,
+    showUnfresh: allowActiveTaps,
     includeHistorical: false,
     maxLevels: poiPoolMax,
   });
-  const ownPois = selectLatestPoiLevels(pool, ltfCandles, ltfTf, 1);
+  const ownPois = selectLatestPoiLevels(pool, ltfCandles, ltfTf, 1, allowActiveTaps);
 
   if (htfPoiLevels.length === 0) {
     return { refined: [], ownPois };
@@ -1931,10 +1933,10 @@ function extractLtfRefinements(
 
 /**
  * Projects exact-cent MSNR Key Levels across the active timeframe + higher timeframes:
- *   - 4H / 1D / 1W / 1M: marks 1 clean major swing of own HTF key levels
- *   - 1H: projects exact 4H key levels (0.00c parity) + marks 1-2 swings of 1H MSNR key levels
- *   - 30m / 15m: respects HTF key levels and refines ONLY near them (if none nearby, clearly marks HTF key level)
- *   - 5m / 3m / 1m: projects exact HTF key levels + 15m refinements near HTF (zero micro-noise)
+ *   - 4H / 1D / 1W / 1M: marks 1 clean major swing of own unused HTF key levels
+ *   - 1H: projects exact unused 4H key levels (0.00c parity) + marks 1-2 swings of unused 1H MSNR key levels
+ *   - 30m / 15m: respects unused HTF key levels and refines ONLY near them (if none nearby, clearly marks HTF key level)
+ *   - 5m / 3m / 1m: projects exact unused HTF key levels + 15m refinements near HTF (zero micro-noise)
  */
 export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTimeframeMsnrResult {
   const {
@@ -1956,6 +1958,9 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
   if (activeCandles.length < 6) {
     return { levels: [], storyline: [], turtleSoups: [] };
   }
+
+  // Strictly unused levels only unless explicit Turtle Soup confirmation mode requests active-tap preservation
+  const allowActiveTaps = Boolean(detectTurtleSoup);
 
   const manualSwingOverride =
     options.swingLength != null && Number.isFinite(options.swingLength) && options.swingLength > 0
@@ -2017,7 +2022,8 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
             '15m',
             htfPoiLevels,
             htfOpts,
-            poiPoolMax
+            poiPoolMax,
+            allowActiveTaps
           );
           for (const r of refined) {
             projected15mRefinements.push(r);
@@ -2025,30 +2031,30 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
           }
           // When no 15m refinement exists near an HTF key level, keep the HTF key level cleanly with ZERO mid-range fallback!
         } else {
-          // If only 15m was loaded above 5m/1m, expose latest 15m POIs cleanly
+          // If only 15m was loaded above 5m/1m, expose latest fresh 15m key levels cleanly
           const pool15 = calcMsnrKeyLevels(syncedHtf, {
             ...htfOpts,
             onlyValid: true,
-            showUnfresh: true,
+            showUnfresh: allowActiveTaps,
             includeHistorical: false,
             maxLevels: poiPoolMax,
           });
-          for (const p of selectLatestPoiLevels(pool15, syncedHtf, '15m', 1)) {
+          for (const p of selectLatestPoiLevels(pool15, syncedHtf, '15m', 1, allowActiveTaps)) {
             htfPoiLevels.push(p);
             pushUnique(p);
           }
         }
       } else {
-        // Strict HTF (> 15m): query with showUnfresh: true so actively-tapped unbroken HTF Key Levels stay alive!
+        // Strict HTF (> 15m): strictly unused levels only unless active-tap Turtle Soup mode is enabled
         const pool = calcMsnrKeyLevels(syncedHtf, {
           ...htfOpts,
           onlyValid: true,
-          showUnfresh: true,
+          showUnfresh: allowActiveTaps,
           includeHistorical: false,
           maxLevels: poiPoolMax,
         });
         // Always project 1 clean primary swing per HTF onto lower charts to keep higher-TF reference crystal clear
-        const pois = selectLatestPoiLevels(pool, syncedHtf, htf, 1);
+        const pois = selectLatestPoiLevels(pool, syncedHtf, htf, 1, allowActiveTaps);
         for (const p of pois) {
           htfPoiLevels.push(p);
           pushUnique(p);
@@ -2059,7 +2065,7 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
         ...htfOpts,
         maxLevels: Math.min(htfOpts.maxLevels ?? 18, htfMaxLevelsPerTf),
       });
-      const htfPois = selectLatestPoiLevels(htfLevels, syncedHtf, htf, 1);
+      const htfPois = selectLatestPoiLevels(htfLevels, syncedHtf, htf, 1, allowActiveTaps);
       const poiIdSet = new Set(htfPois.map((p) => p.id));
       for (const p of htfPois) htfPoiLevels.push(p);
       for (const lv of htfLevels) {
@@ -2096,7 +2102,7 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
         const activePool = calcMsnrKeyLevels(activeCandles, {
           ...activeOpts,
           onlyValid: true,
-          showUnfresh: true,
+          showUnfresh: allowActiveTaps,
           includeHistorical: false,
           maxLevels: poiPoolMax,
         });
@@ -2104,7 +2110,8 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
           activePool,
           activeCandles,
           activeTimeframe,
-          swingsForActive
+          swingsForActive,
+          allowActiveTaps
         );
         const refinePad1H = Math.max(safeLtfAtr * 1.15, Math.abs(lastPrice) * 0.00045);
 
@@ -2132,12 +2139,13 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
           activeTimeframe,
           htfPoiLevels,
           activeOpts,
-          poiPoolMax
+          poiPoolMax,
+          allowActiveTaps
         );
         for (const p of ownPois) activePoiLevels.push(p);
 
         if (htfPoiLevels.length === 0) {
-          // Single-TF mode (MTF off): show latest own-TF key levels cleanly
+          // Single-TF mode (MTF off): show latest unused own-TF key levels cleanly
           for (const p of ownPois) pushUnique(p);
         } else {
           // Strict Top-Down Refining: ONLY take LTF refinements near HTF Key Levels;
@@ -2150,11 +2158,17 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
           const activePool = calcMsnrKeyLevels(activeCandles, {
             ...activeOpts,
             onlyValid: true,
-            showUnfresh: true,
+            showUnfresh: allowActiveTaps,
             includeHistorical: false,
             maxLevels: poiPoolMax,
           });
-          for (const p of selectLatestPoiLevels(activePool, activeCandles, activeTimeframe, 1)) {
+          for (const p of selectLatestPoiLevels(
+            activePool,
+            activeCandles,
+            activeTimeframe,
+            1,
+            allowActiveTaps
+          )) {
             activePoiLevels.push(p);
             pushUnique(p);
           }

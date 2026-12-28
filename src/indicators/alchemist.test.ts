@@ -1022,9 +1022,31 @@ test('Active-Tap HTF POI preservation + causal Bearish & Bullish Turtle Soup (TS
   });
 
   const bearPoiAtSweep = resAtSweep.levels.find((l) => l.timeframe === '4H' && l.side === 'bear' && l.isHtfPoi);
-  assert.ok(bearPoiAtSweep, 'Active-Tap 4H POI MUST stay visible when tapped without invalidation');
+  assert.ok(bearPoiAtSweep, 'Active-Tap 4H POI stays visible when explicit Turtle Soup mode is enabled');
   assert.equal(bearPoiAtSweep!.price, 3670.0);
   assert.equal(bearPoiAtSweep!.activeTap, true, '4H POI should be flagged activeTap === true');
+
+  // In standard unused-only MSNR mode (detectTurtleSoup: false), the tapped/used 3670.0 level MUST vanish immediately!
+  const resUnusedOnlyAtSweep = calcMultiTimeframeMsnr({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: withSweepBars,
+    htfCandlesByTf: { '4H': htfAtSweep },
+    higherTimeframes: ['4H'],
+    includeActiveTf: true,
+    options: opts,
+    focusMode: 'topdown',
+    detectTurtleSoup: false,
+  });
+  assert.ok(
+    resUnusedOnlyAtSweep.levels.every((l) => !l.used && !l.invalidated),
+    'Standard MSNR Key Levels must strictly emit unused levels only'
+  );
+  assert.equal(
+    resUnusedOnlyAtSweep.levels.some((l) => l.timeframe === '4H' && l.price === 3670.0),
+    false,
+    'Tapped/used 4H level 3670.0 must immediately disappear in unused-only MSNR mode'
+  );
 
   const bearTsAtSweep = resAtSweep.turtleSoups.find((e) => e.side === 'bear' && e.isHtfPoiSweep);
   assert.ok(bearTsAtSweep, 'Bearish HTF POI Turtle Soup should trigger on reclaim close');
@@ -1247,6 +1269,19 @@ test('Top-Down Focus respects HTF hierarchy (4H 1-swing -> 1H 1-2 swings + 4H ->
   for (let i = 0; i < lv15On15.length; i++) {
     assert.equal(lv15On5[i].id, lv15On15[i].id);
     assert.equal(lv15On5[i].price, lv15On15[i].price, '0.00-cent 15m refinement parity on 5m');
+  }
+
+  // 5. Every marked MSNR key level across ALL timeframes MUST be strictly unused (!used && !invalidated)
+  for (const [label, res] of [
+    ['4H', res4H],
+    ['1H', res1H],
+    ['15m', res15m],
+    ['5m', res5m],
+  ] as const) {
+    assert.ok(
+      res.levels.every((l) => !l.used && !l.invalidated),
+      `${label} Top-Down MSNR must strictly emit unused levels only`
+    );
   }
 });
 

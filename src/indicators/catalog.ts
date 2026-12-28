@@ -20,19 +20,19 @@ export interface IndicatorCatalogItem {
 export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
   {
     type: 'msnr_key_levels',
-    name: 'MSNR Key Level Marker (Top-Down)',
+    name: 'MSNR Key Level Marker (Unused Only)',
     shortName: 'MSNR Key Levels',
     category: 'Smart Money & Sessions',
     pane: 'overlay',
     description:
-      'Exact-cent top-down Malaysian SNR calibrated on real market data: marks 1 clean swing on 4H/1D, 1–2 swings on 1H alongside exact 4H key levels, and strictly refines inside HTF key levels on 15m/5m (zero mid-range noise).',
+      'Strictly marks fresh, unused Malaysian SNR key levels only (0.00¢ cross-chart parity): 1 clean swing on 4H/1D, 1–2 swings on 1H alongside exact 4H key levels, and strict HTF refinements on 15m/5m.',
     defaultParams: {
       sensitivityPreset: 'auto',
       swingLength: 0, // 0 = Auto optimal per timeframe (1D:2, 4H:3, 1H:3, 15m:3, 5m/1m:5)
       maxLevels: 12,
       opacity: 75,
       focusMode: 'topdown',
-      showHtfPoiZones: true,
+      showHtfPoiZones: false,
       showTurtleSoup: false,
       turtleSoupRequireMss: true,
       showSR: true,
@@ -42,10 +42,10 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
       showQm: true,
       showStrongOb: false,
       showUnfresh: false,
-      showMiss: true,
+      showMiss: false,
       showPriceTag: true,
       showTimeframeTag: true,
-      showStoryline: true,
+      showStoryline: false,
       mtfMode: 'auto',
       mtf1H: true,
       mtf4H: true,

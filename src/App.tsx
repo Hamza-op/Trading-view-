@@ -49,9 +49,6 @@ const ProfileModal = lazyWithRetry(() =>
 const NotebookStudio = lazyWithRetry(() =>
   import('./components/notebook/NotebookStudio').then((m) => ({ default: m.NotebookStudio }))
 );
-const MsnrCheatSheetPage = lazyWithRetry(() =>
-  import('./components/MsnrCheatSheetPage').then((m) => ({ default: m.MsnrCheatSheetPage }))
-);
 import type { CapturedCandleClip } from './data/types';
 
 export default function App() {
@@ -67,8 +64,7 @@ export default function App() {
   const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
   const workspaceView = useTradingStore((s) => s.workspaceView);
   const isNotebook = workspaceView === 'notebook';
-  const isCheatSheet = workspaceView === 'cheatsheet';
-  const isNonChart = isNotebook || isCheatSheet;
+  const isNonChart = isNotebook;
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickIntervalValue, setQuickIntervalValue] = useState<string | null>(null);
@@ -349,7 +345,7 @@ export default function App() {
 
       const insideNonChart =
         st.workspaceView !== 'chart' ||
-        Boolean(target?.closest?.('[data-notebook-studio="true"], [data-cheatsheet-page="true"]'));
+        Boolean(target?.closest?.('[data-notebook-studio="true"]'));
       if (isEditable || hasOverlayOpen || insideNonChart) return;
 
       // Ctrl+Alt+H -> Hide / Show all drawings (official TradingView shortcut!)
@@ -877,7 +873,7 @@ export default function App() {
         isNonChart ? 'bg-[#0F1115]' : 'bg-[#2E2E2E] gap-[2px] md:gap-[4px]'
       }`}
     >
-      {/* Clean Dedicated Top-Level Tabs: Chart | Notebook | Cheat Sheet */}
+      {/* Clean Dedicated Top-Level Tabs: Chart | Notebook */}
       <WorkspaceTabBar />
 
       {/* Chart Tab: Top Toolbar + Full TradingView Chart Workspace (kept mounted hidden on other tabs for 0ms switching) */}
@@ -951,23 +947,6 @@ export default function App() {
               }
             >
               <NotebookStudio onExtractVisibleCandles={extractActiveChartCandles} />
-            </Suspense>
-          </ErrorBoundary>
-        </section>
-      )}
-
-      {/* Cheat Sheet Tab: Dedicated Visual MSNR Top-Down & Turtle Soup Guide */}
-      {isCheatSheet && (
-        <section aria-label="MSNR Cheat Sheet" className="flex-1 flex min-w-0 min-h-0 h-full">
-          <ErrorBoundary scope="MSNR Cheat Sheet" compact>
-            <Suspense
-              fallback={
-                <div className="flex-1 flex items-center justify-center bg-[#0B0D11] text-[12.5px] text-[#8B909B]">
-                  Loading Cheat Sheet...
-                </div>
-              }
-            >
-              <MsnrCheatSheetPage />
             </Suspense>
           </ErrorBoundary>
         </section>

@@ -1,6 +1,6 @@
 import type { Candle, SymbolId, Timeframe } from './types';
 
-export type WorkspaceViewMode = 'chart' | 'split' | 'notebook' | 'cheatsheet';
+export type WorkspaceViewMode = 'chart' | 'split' | 'notebook';
 
 export type NotebookBlockType =
   | 'paragraph'

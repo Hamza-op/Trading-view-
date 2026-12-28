@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
-  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
@@ -808,19 +807,6 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   <span>Add to Chart</span>
                 </button>
               )}
-              {selectedCatalog.type === 'msnr_key_levels' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    useTradingStore.getState().setWorkspaceView('cheatsheet');
-                    useTradingStore.getState().setActiveModal(null);
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#089981]/15 hover:bg-[#089981]/25 border border-[#089981]/40 text-[#34D399] text-[11px] font-semibold transition-colors"
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Cheat Sheet</span>
-                </button>
-              )}
             </div>
           </div>
 
@@ -829,10 +815,10 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {selectedCatalog.type === 'msnr_key_levels' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
+                    ['Unused Key Levels Only', 'Fresh, untouched body-close levels — disappears the instant price taps it'],
                     ['4H / 1D — 1 Clean Swing', 'Exact body-close HTF key levels (sw=2 on 1D, sw=3 on 4H)'],
                     ['1H — 1–2 Swings + 4H', 'Tracks intraday swings while always respecting 4H key levels'],
                     ['15m / 5m — Strict Refine', 'Refines near HTF key levels only; zero mid-range noise'],
-                    ['One-Click Auto Default', 'Empirically calibrated on Gold, EURUSD & BTC — zero setup'],
                   ].map(([title, sub]) => (
                     <div
                       key={title}
@@ -908,16 +894,15 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             (() => {
               const activePreset = String(selectedInd.params.sensitivityPreset ?? 'auto');
               const manualSwing = Number(selectedInd.params.swingLength ?? 0);
-              const isLegacyConfig =
-                manualSwing > 0 || Boolean(selectedInd.params.showTurtleSoup);
+              const isLegacyConfig = manualSwing > 0;
 
               return (
                 <div className="space-y-4">
-                  {/* One-Click Banner if an older saved config still has legacy settings */}
+                  {/* One-Click Banner if an older saved config still has a manual swing override */}
                   {isLegacyConfig && (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-[#2962FF]/12 border border-[#2962FF]/35">
                       <div className="text-[11px] text-[#DBEAFE]">
-                        <strong>Custom/Legacy settings active</strong> — switch back to empirically calibrated defaults anytime.
+                        <strong>Custom swing override active</strong> — switch back to empirically calibrated defaults anytime.
                       </div>
                       <button
                         type="button"
@@ -937,7 +922,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       </div>
                       <span className="text-[10.5px] text-[#34D399] font-medium inline-flex items-center gap-1">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        0.00¢ Cross-Chart Parity
+                        Unused Levels Only · 0.00¢ Parity
                       </span>
                     </div>
 
@@ -1011,24 +996,24 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       <div>
                         <div className="font-semibold text-[#F1F5F9]">4H / 1D (HTF)</div>
                         <div className="text-[#8B909B] mt-0.5">
-                          Marks 1 clean major swing of own-TF key levels
+                          Marks 1 clean major swing of unused key levels
                         </div>
                       </div>
                       <div>
                         <div className="font-semibold text-[#F1F5F9]">1H (Session MTF)</div>
                         <div className="text-[#8B909B] mt-0.5">
-                          1–2 swings + exact projected 4H key levels
+                          1–2 unused swings + exact projected 4H key levels
                         </div>
                       </div>
                       <div>
                         <div className="font-semibold text-[#F1F5F9]">15m / 5m / 1m (Refine)</div>
                         <div className="text-[#8B909B] mt-0.5">
-                          Refines near HTF only — else marks HTF key level cleanly
+                          Refines unused levels near HTF only — else marks HTF cleanly
                         </div>
                       </div>
                     </div>
 
-                    {/* Opacity & Quick Storyline Toggle */}
+                    {/* Visual Opacity */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <StepperNumber
                         label="Visual Opacity %"
@@ -1045,19 +1030,19 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#1A1D24] border border-[#2A2E39]">
                         <div className="min-w-0">
                           <div className="text-[11px] font-semibold text-[#F2F2F2]">
-                            Storyline HUD
+                            Exact Price Tags
                           </div>
                           <div className="text-[10px] text-[#9598A1] truncate">
-                            HTF bias &amp; next target
+                            Show e.g. 4H KEY R · 3670.78
                           </div>
                         </div>
                         <SwitchToggle
                           size="sm"
-                          checked={selectedInd.params.showStoryline !== false}
-                          ariaLabel="Storyline HUD"
+                          checked={selectedInd.params.showPriceTag !== false}
+                          ariaLabel="Exact Price Tags"
                           onChange={(v) =>
                             updateIndicator(selectedInd.id, {
-                              params: { ...selectedInd.params, showStoryline: v },
+                              params: { ...selectedInd.params, showPriceTag: v },
                             })
                           }
                         />
@@ -1189,7 +1174,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                         {/* Level Types & Colors */}
                         <div className="space-y-2">
                           <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                            Key Level Types &amp; Colors
+                            Unused Key Level Types &amp; Colors
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {[
@@ -1232,14 +1217,6 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                                 colorKey: 'qm',
                                 defaultCol: '#FBC02D',
                                 defaultOn: true,
-                              },
-                              {
-                                key: 'showStrongOb',
-                                label: 'Strong OB (Optional)',
-                                hint: 'Sweep + engulfing order block',
-                                colorKey: 'ob',
-                                defaultCol: '#2962FF',
-                                defaultOn: false,
                               },
                             ].map((item) => {
                               const checked =
@@ -1301,83 +1278,26 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                                 </div>
                               );
                             })}
-                          </div>
-                        </div>
-
-                        {/* Display & Optional Overlays */}
-                        <div className="space-y-2">
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                            Display &amp; Optional Overlays
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {[
-                              {
-                                key: 'showHtfPoiZones',
-                                label: 'HTF Key Level Zones',
-                                hint: 'Shaded body ↔ wick area',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showPriceTag',
-                                label: 'Exact Price Tags',
-                                hint: 'Show e.g. 4H KEY R · 3670.78',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showMiss',
-                                label: 'MISS Liquidity Tag',
-                                hint: 'Flag near-miss untouched levels',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showUnfresh',
-                                label: 'Show Unfresh (Dashed)',
-                                hint: 'Wick-touched breakout magnets',
-                                defaultOn: false,
-                              },
-                              {
-                                key: 'showTimeframeTag',
-                                label: 'Timeframe Prefix',
-                                hint: 'Show e.g. 4H KEY / 15m REF',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showTurtleSoup',
-                                label: 'Turtle Soup Markers (Optional)',
-                                hint: 'HTF sweep + reclaim badges',
-                                defaultOn: false,
-                              },
-                            ].map((opt) => {
-                              const checked =
-                                selectedInd.params[opt.key] === undefined
-                                  ? opt.defaultOn
-                                  : Boolean(selectedInd.params[opt.key]);
-                              return (
-                                <div
-                                  key={opt.key}
-                                  className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#1A1D24] border border-[#2A2E39]"
-                                >
-                                  <div className="min-w-0">
-                                    <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
-                                      {opt.label}
-                                    </div>
-                                    <div className="text-[10px] text-[#9598A1] truncate">
-                                      {opt.hint}
-                                    </div>
-                                  </div>
-                                  <SwitchToggle
-                                    size="sm"
-                                    checked={checked}
-                                    ariaLabel={opt.label}
-                                    onChange={(v) =>
-                                      updateIndicator(selectedInd.id, {
-                                        params: { ...selectedInd.params, [opt.key]: v },
-                                      })
-                                    }
-                                  />
+                            <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
+                                  Timeframe Prefix
                                 </div>
-                              );
-                            })}
+                                <div className="text-[10px] text-[#9598A1] truncate">
+                                  Show e.g. 4H KEY / 15m REF
+                                </div>
+                              </div>
+                              <SwitchToggle
+                                size="sm"
+                                checked={selectedInd.params.showTimeframeTag !== false}
+                                ariaLabel="Timeframe Prefix"
+                                onChange={(v) =>
+                                  updateIndicator(selectedInd.id, {
+                                    params: { ...selectedInd.params, showTimeframeTag: v },
+                                  })
+                                }
+                              />
+                            </div>
                           </div>
                         </div>
 

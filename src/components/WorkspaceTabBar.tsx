@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  BookOpen,
   CandlestickChart,
   Cloud,
   CloudOff,
@@ -24,16 +23,13 @@ export const WorkspaceTabBar: React.FC = () => {
   const candleCaptureRequest = useTradingStore((s) => s.candleCaptureRequest);
 
   const isNotebook = workspaceView === 'notebook';
-  const isCheatSheet = workspaceView === 'cheatsheet';
-  const isChart = !isNotebook && !isCheatSheet;
+  const isChart = !isNotebook;
 
-  const handleOpenInNewBrowserTab = (targetTab: 'chart' | 'notebook' | 'cheatsheet') => {
+  const handleOpenInNewBrowserTab = (targetTab: 'chart' | 'notebook') => {
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
     if (targetTab === 'notebook') {
       url.searchParams.set('tab', 'notebook');
-    } else if (targetTab === 'cheatsheet') {
-      url.searchParams.set('tab', 'cheatsheet');
     } else {
       url.searchParams.delete('tab');
     }
@@ -101,49 +97,18 @@ export const WorkspaceTabBar: React.FC = () => {
               <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[#2962FF]" />
             )}
           </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isCheatSheet}
-            data-testid="workspace-mode-cheatsheet"
-            onClick={() => setWorkspaceView('cheatsheet')}
-            className={`relative h-full inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 text-[12px] sm:text-[12.5px] font-semibold transition-colors ${
-              isCheatSheet
-                ? 'text-white bg-[#141720]/90'
-                : 'text-[#8B909B] hover:text-[#E2E8F0] hover:bg-white/[0.03]'
-            }`}
-          >
-            <BookOpen
-              className={`w-3.5 h-3.5 ${isCheatSheet ? 'text-[#34D399]' : 'text-current'}`}
-              strokeWidth={1.85}
-            />
-            <span className="hidden sm:inline">Cheat Sheet</span>
-            <span className="inline sm:hidden">Guide</span>
-            {isCheatSheet && (
-              <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[#10B981]" />
-            )}
-          </button>
         </div>
 
         <button
           type="button"
-          onClick={() =>
-            handleOpenInNewBrowserTab(
-              isCheatSheet ? 'cheatsheet' : isNotebook ? 'chart' : 'notebook'
-            )
-          }
+          onClick={() => handleOpenInNewBrowserTab(isNotebook ? 'chart' : 'notebook')}
           title={
-            isCheatSheet
-              ? 'Open Cheat Sheet in a new browser tab'
-              : isNotebook
+            isNotebook
               ? 'Open Chart in a new browser tab'
               : 'Open Notebook in a new browser tab'
           }
           aria-label={
-            isCheatSheet
-              ? 'Open Cheat Sheet in a new browser tab'
-              : isNotebook
+            isNotebook
               ? 'Open Chart in a new browser tab'
               : 'Open Notebook in a new browser tab'
           }

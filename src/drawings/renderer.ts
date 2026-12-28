@@ -8,8 +8,6 @@ import {
 import {
   HtfPoiContext,
   MsnrFocusMode,
-  MsnrStorylineRow,
-  MsnrTurtleSoupEvent,
   SmtContext,
   VolumeProfileMode,
   calcAlchemistEntries,
@@ -971,246 +969,6 @@ function renderInducementOverlay(
   ctx.restore();
 }
 
-function renderMsnrStorylineHud(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  storyline: MsnrStorylineRow[],
-  plotRight: number,
-  opacity: number,
-  focusMode: MsnrFocusMode,
-  latestTs: MsnrTurtleSoupEvent | null
-) {
-  if (storyline.length === 0) return;
-  const rows = storyline.slice(0, 4);
-  const padX = 9;
-  const padY = 6;
-  const headerH = 15;
-  const rowH = 16;
-  const tsFooterH = latestTs ? 19 : 0;
-  const boxH = padY * 2 + headerH + rows.length * rowH + tsFooterH;
-
-  ctx.save();
-  ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-  const headerTitle = focusMode === 'topdown' ? 'MSNR TOP-DOWN' : 'MSNR STORYLINE';
-  let maxTextW = ctx.measureText(headerTitle).width + 24;
-
-  const formattedRows = rows.map((r) => {
-    const biasTxt = r.bias === 'bull' ? 'BULL' : r.bias === 'bear' ? 'BEAR' : 'NEUT';
-    const tgtTxt =
-      r.targetPrice != null
-        ? `→ ${formatPrice(r.targetPrice, mapper.symbol, mapper.invertJpyUsd)}`
-        : r.sourcePrice != null
-          ? `@ ${formatPrice(r.sourcePrice, mapper.symbol, mapper.invertJpyUsd)}`
-          : `${r.freshCount} fresh`;
-    const fullLine = `${r.timeframe}  ${biasTxt}  ${tgtTxt}`;
-    const w = ctx.measureText(fullLine).width + 18;
-    if (w > maxTextW) maxTextW = w;
-    return { row: r, biasTxt, tgtTxt };
-  });
-
-  let tsLeftTxt = '';
-  let tsRightTxt = '';
-  if (latestTs) {
-    const dirLbl = latestTs.side === 'bull' ? 'BULL' : 'BEAR';
-    tsLeftTxt = `${latestTs.mssConfirmed ? 'TS ✓' : 'TS'} ${latestTs.sourceTf} ${dirLbl}`;
-    tsRightTxt = `SL ${formatPrice(latestTs.sweepExtreme, mapper.symbol, mapper.invertJpyUsd)}`;
-    const tsW = ctx.measureText(`${tsLeftTxt}  ${tsRightTxt}`).width + 14;
-    if (tsW > maxTextW) maxTextW = tsW;
-  }
-
-  const boxW = Math.min(252, Math.max(162, Math.ceil(maxTextW + padX * 2)));
-  const x = Math.max(10, plotRight - boxW - 10);
-  const y = 10;
-
-  ctx.fillStyle = `rgba(13, 15, 20, ${Math.min(0.88, 0.82 * opacity + 0.12).toFixed(3)})`;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(x, y, boxW, boxH, 6);
-  ctx.fill();
-  ctx.stroke();
-
-  // Header
-  ctx.fillStyle = '#9598A1';
-  ctx.font = '700 8.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(headerTitle, x + padX, y + padY + 6);
-
-  if (focusMode === 'topdown') {
-    ctx.fillStyle = '#38BDF8';
-    ctx.font = '700 8px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText('HTF → 15m', x + boxW - padX, y + padY + 6);
-  }
-
-  // Rows
-  let ry = y + padY + headerH + rowH / 2;
-  for (const item of formattedRows) {
-    const { row, biasTxt, tgtTxt } = item;
-    const biasColor =
-      row.bias === 'bull' ? '#26A69A' : row.bias === 'bear' ? '#F23645' : '#9598A1';
-
-    // Timeframe tag
-    ctx.fillStyle = '#D1D4DC';
-    ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(row.timeframe, x + padX, ry);
-
-    // Bias pill
-    ctx.fillStyle = biasColor;
-    ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-    ctx.fillText(biasTxt, x + padX + 34, ry);
-
-    // Next fresh target / source price (right-aligned, tabular)
-    ctx.fillStyle = '#E5E7EB';
-    ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(tgtTxt, x + boxW - padX, ry);
-
-    ry += rowH;
-  }
-
-  // Recent Turtle Soup confirmation footer
-  if (latestTs) {
-    const divY = y + padY + headerH + rows.length * rowH + 2;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x + padX, divY);
-    ctx.lineTo(x + boxW - padX, divY);
-    ctx.stroke();
-
-    const tsColor = latestTs.side === 'bull' ? '#10B981' : '#F43F5E';
-    const tsY = divY + 10;
-    ctx.fillStyle = tsColor;
-    ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(tsLeftTxt, x + padX, tsY);
-
-    ctx.fillStyle = '#D1D4DC';
-    ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(tsRightTxt, x + boxW - padX, tsY);
-  }
-
-  ctx.restore();
-}
-
-function renderMsnrTurtleSoups(
-  ctx: CanvasRenderingContext2D,
-  mapper: CanvasMapper,
-  turtleSoups: MsnrTurtleSoupEvent[],
-  plotRight: number,
-  plotH: number,
-  opacity: number,
-  isCompact: boolean,
-  bullColor: string,
-  bearColor: string
-) {
-  if (turtleSoups.length === 0) return;
-
-  ctx.save();
-  ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  const placed: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-
-  for (const ts of turtleSoups) {
-    const xSweep = mapper.timeToX(ts.sweepTime);
-    const yExt = mapper.priceToY(ts.sweepExtreme);
-    const yLvl = mapper.priceToY(ts.reclaimedLevel);
-    if (xSweep == null || yExt == null) continue;
-    if (xSweep < 6 || xSweep > plotRight - 6 || yExt < 4 || yExt > plotH - 4) continue;
-
-    const isBear = ts.side === 'bear';
-    const color = isBear ? bearColor : bullColor;
-    const alpha = Math.min(0.96, 0.85 * opacity + 0.14);
-
-    // Subtle liquidity-sweep bracket at exact swept & reclaimed level
-    if (yLvl != null && yLvl >= 6 && yLvl <= plotH - 6) {
-      ctx.strokeStyle = hexToRgba(color, alpha * 0.55);
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 2]);
-      ctx.beginPath();
-      ctx.moveTo(Math.max(4, xSweep - 16), yLvl);
-      ctx.lineTo(Math.min(plotRight - 4, xSweep + 14), yLvl);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Crisp dot right on the exact sweep wick extreme (SL anchor)
-    ctx.fillStyle = hexToRgba(color, alpha);
-    ctx.beginPath();
-    ctx.arc(xSweep, yExt, ts.mssConfirmed ? 2.8 : 2.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Label text
-    const label = isCompact
-      ? ts.mssConfirmed
-        ? 'TS✓'
-        : 'TS'
-      : ts.isHtfPoiSweep
-        ? `${ts.mssConfirmed ? 'TS ✓' : 'TS'} ${ts.sourceTf}`
-        : ts.mssConfirmed
-          ? 'TS ✓'
-          : 'TS';
-
-    const padX = isCompact ? 4.5 : 6;
-    const pillH = 15;
-    const textW = ctx.measureText(label).width;
-    const pillW = Math.ceil(textW + padX * 2);
-
-    const cx = Math.max(pillW / 2 + 4, Math.min(plotRight - pillW / 2 - 4, xSweep));
-    let cy = isBear ? Math.max(12, yExt - 17) : Math.min(plotH - 12, yExt + 17);
-
-    // Avoid pill overlap if two sweeps cluster tightly
-    for (let tries = 0; tries < 4; tries++) {
-      const hit = placed.some(
-        (b) =>
-          !(
-            cx + pillW / 2 + 2 < b.x1 ||
-            cx - pillW / 2 - 2 > b.x2 ||
-            cy + pillH / 2 + 2 < b.y1 ||
-            cy - pillH / 2 - 2 > b.y2
-          )
-      );
-      if (!hit) break;
-      cy = isBear ? Math.max(12, cy - 17) : Math.min(plotH - 12, cy + 17);
-    }
-    placed.push({
-      x1: cx - pillW / 2,
-      y1: cy - pillH / 2,
-      x2: cx + pillW / 2,
-      y2: cy + pillH / 2,
-    });
-
-    // Stem connecting sweep extreme to pill
-    ctx.strokeStyle = hexToRgba(color, alpha * 0.65);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(xSweep, yExt);
-    ctx.lineTo(cx, isBear ? cy + pillH / 2 : cy - pillH / 2);
-    ctx.stroke();
-
-    // Pill background & border
-    ctx.fillStyle = `rgba(13, 16, 23, ${(0.92 * alpha).toFixed(3)})`;
-    ctx.strokeStyle = hexToRgba(color, ts.mssConfirmed ? alpha : alpha * 0.72);
-    ctx.lineWidth = ts.mssConfirmed ? 1.35 : 1;
-    ctx.beginPath();
-    ctx.roundRect(cx - pillW / 2, cy - pillH / 2, pillW, pillH, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    // Pill text
-    ctx.fillStyle = hexToRgba(color, alpha);
-    ctx.fillText(label, cx, cy + 0.5);
-  }
-
-  ctx.restore();
-}
-
 function renderMsnrKeyLevelsOverlay(
   ctx: CanvasRenderingContext2D,
   mapper: CanvasMapper,
@@ -1231,17 +989,13 @@ function renderMsnrKeyLevelsOverlay(
   const showGap = ind.params.showGap !== false;
   const showOcl = ind.params.showOcl !== false;
   const showQm = ind.params.showQm !== false;
-  const showStrongOb = Boolean(ind.params.showStrongOb);
-  const showUnfresh = Boolean(ind.params.showUnfresh);
-  const showMiss = ind.params.showMiss !== false;
+  const showStrongOb = false;
+  // Strictly unused MSNR key levels only (never show tapped/used/unfresh levels, Turtle Soup, or HUD clutter)
+  const showUnfresh = false;
   const showPriceTag = ind.params.showPriceTag !== false;
   const showTimeframeTag = ind.params.showTimeframeTag !== false;
-  const showStoryline = ind.params.showStoryline !== false;
   const focusMode: MsnrFocusMode =
     String(ind.params.focusMode ?? 'topdown') === 'all' ? 'all' : 'topdown';
-  const showHtfPoiZones = ind.params.showHtfPoiZones !== false;
-  const showTurtleSoup = Boolean(ind.params.showTurtleSoup);
-  const turtleSoupRequireMss = ind.params.turtleSoupRequireMss !== false;
   const mtfMaxPerTf = Math.max(1, Math.min(20, Math.round(Number(ind.params.mtfMaxPerTf ?? 6))));
 
   const higherTfs = resolveMsnrHigherTimeframes(ind.params, timeframe);
@@ -1271,7 +1025,7 @@ function renderMsnrKeyLevelsOverlay(
 
   const result = memoizeCandleCalc(
     mapper.candles,
-    `${mapper.symbol}:msnr_mtf:${timeframe}:${focusMode}:${sensitivityPreset}:${showTurtleSoup}:${turtleSoupRequireMss}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showGap}:${showOcl}:${showQm}:${showStrongOb}:${showUnfresh}:${mtfMaxPerTf}:${mtfSig}`,
+    `${mapper.symbol}:msnr_mtf_unused:${timeframe}:${focusMode}:${sensitivityPreset}:${swingLength}:${maxLevels}:${showSR}:${showFlip}:${showGap}:${showOcl}:${showQm}:${mtfMaxPerTf}:${mtfSig}`,
     () =>
       calcMultiTimeframeMsnr({
         symbol: mapper.symbol,
@@ -1284,27 +1038,12 @@ function renderMsnrKeyLevelsOverlay(
         htfMaxLevelsPerTf: mtfMaxPerTf,
         focusMode,
         sensitivityPreset,
-        detectTurtleSoup: showTurtleSoup,
-        turtleSoupRequireMss,
-        maxTurtleSoups: 6,
+        detectTurtleSoup: false,
       })
   );
 
-  const { levels, storyline, turtleSoups } = result;
-  const { placer, plotRight, plotH, fillScale, isCompact } = layout;
-
-  // Pick most recent Turtle Soup within last 30 bars for HUD highlight
-  const nBars = mapper.candles.length;
-  const latestRecentTs =
-    showTurtleSoup && turtleSoups.length > 0 && nBars - 1 - turtleSoups[turtleSoups.length - 1].reclaimIdx <= 30
-      ? turtleSoups[turtleSoups.length - 1]
-      : null;
-
-  const hasStorylineHud = showStoryline && !isCompact && storyline.length > 0;
-  const hudRowsCount = Math.min(4, storyline.length);
-  const hudBoxH = hasStorylineHud ? 12 + 15 + hudRowsCount * 16 + (latestRecentTs ? 19 : 0) : 0;
-  const hudBottomY = hasStorylineHud ? 10 + hudBoxH + 22 : 0;
-  const hudAvoidX = hasStorylineHud ? Math.max(80, plotRight - 266) : plotRight - 2;
+  const unusedLevels = result.levels.filter((lv) => !lv.used && !lv.invalidated);
+  const { placer, plotRight, plotH, isCompact } = layout;
 
   const colRes = ind.colors.resistance || '#F23645';
   const colSup = ind.colors.support || '#089981';
@@ -1312,21 +1051,14 @@ function renderMsnrKeyLevelsOverlay(
   const colGap = ind.colors.gap || '#FF9800';
   const colOcl = ind.colors.ocl || '#AB47BC';
   const colQm = ind.colors.qm || '#FBC02D';
-  const colOb = ind.colors.ob || '#2962FF';
 
-  if (levels.length === 0) {
-    if (showTurtleSoup && turtleSoups.length > 0) {
-      renderMsnrTurtleSoups(ctx, mapper, turtleSoups, plotRight, plotH, opacity, isCompact, colSup, colRes);
-    }
-    if (hasStorylineHud) {
-      renderMsnrStorylineHud(ctx, mapper, storyline, plotRight, opacity, focusMode, latestRecentTs);
-    }
+  if (unusedLevels.length === 0) {
     return;
   }
 
   ctx.save();
 
-  for (const lv of levels) {
+  for (const lv of unusedLevels) {
     const y = mapper.priceToY(lv.price);
     if (y == null || y < 8 || y > plotH - 8) continue;
 
@@ -1334,10 +1066,7 @@ function renderMsnrKeyLevelsOverlay(
     const isHtf = lvTf !== timeframe;
     const isMacroHtf = lvTf === '1D' || lvTf === '1W' || lvTf === '1M';
     const isActivePoi = Boolean(lv.isHtfPoi);
-    const isActiveTap = Boolean(lv.activeTap);
     const isRefined = Boolean(lv.isRefined) && !isActivePoi;
-    // Do NOT dim an actively tapped HTF POI — it's literally in play for Turtle Soup!
-    const isUnfresh = lv.used && !lv.invalidated && !isActiveTap;
 
     const rawStartX = mapper.timeToX(lv.originTime);
     // If an HTF level originated before the visible LTF window, span from the left edge cleanly
@@ -1365,72 +1094,14 @@ function renderMsnrKeyLevelsOverlay(
     } else if (lv.kind === 'QM_BULL' || lv.kind === 'QM_BEAR') {
       color = colQm;
       lineWidth = Math.max(lineWidth, 1.2);
-    } else if (lv.kind === 'OB_BULL' || lv.kind === 'OB_BEAR') {
-      color = colOb;
-      lineWidth = Math.max(lineWidth, 1.05);
     }
 
-    // Authentic MSNR convention: Fresh = solid, Unfresh (wick-touched, non-active) = dashed & softer alpha
-    if (isUnfresh) {
-      dash = [3, 4];
-    }
-
-    const freshnessScale = isUnfresh ? 0.58 : 1.0;
     const htfAlphaBoost = isActivePoi ? 1.15 : isRefined ? 1.08 : isMacroHtf ? 1.1 : isHtf ? 1.04 : 0.92;
-    const lineAlpha = Math.min(0.95, 0.8 * opacity * freshnessScale * htfAlphaBoost);
-    const tagTextAlpha = Math.max(0.5, Math.min(0.96, 0.96 * opacity * freshnessScale));
-    const tagBorderAlpha = (isActivePoi ? 0.42 : isRefined ? 0.34 : 0.24) * opacity * freshnessScale;
+    const lineAlpha = Math.min(0.95, 0.8 * opacity * htfAlphaBoost);
+    const tagTextAlpha = Math.max(0.55, Math.min(0.96, 0.96 * opacity));
+    const tagBorderAlpha = (isActivePoi ? 0.42 : isRefined ? 0.34 : 0.24) * opacity;
 
-    // 1. Shaded HTF POI Liquidity Area (exact body close <-> exact wick invalidation)
-    if (showHtfPoiZones && isActivePoi && lv.poiZoneTop != null && lv.poiZoneBottom != null) {
-      const yTop = mapper.priceToY(lv.poiZoneTop);
-      const yBot = mapper.priceToY(lv.poiZoneBottom);
-      if (yTop != null && yBot != null) {
-        const rawTop = Math.min(yTop, yBot);
-        const rawBot = Math.max(yTop, yBot);
-        const rawH = rawBot - rawTop;
-        const maxPoiBandPx = plotH * 0.28;
-        if (rawH >= 2 && rawH <= maxPoiBandPx) {
-          const poiFillAlpha = (isActiveTap ? 0.135 : isHtf ? 0.095 : 0.075) * opacity * fillScale;
-          ctx.fillStyle = hexToRgba(color, poiFillAlpha);
-          ctx.fillRect(startX, rawTop, endX - startX, rawH);
-
-          // Dashed outer wick liquidity boundary at exact invalidationPrice
-          const yInv = mapper.priceToY(lv.invalidationPrice);
-          if (yInv != null && Math.abs(yInv - y) >= 2 && yInv >= 6 && yInv <= plotH - 6) {
-            ctx.strokeStyle = hexToRgba(color, Math.min(0.45, 0.42 * opacity));
-            ctx.lineWidth = 0.85;
-            ctx.setLineDash([2, 3]);
-            ctx.beginPath();
-            ctx.moveTo(startX, yInv);
-            ctx.lineTo(endX, yInv);
-            ctx.stroke();
-            ctx.setLineDash([]);
-          }
-        }
-      }
-    } else if (
-      lv.kind === 'OB_BULL' ||
-      lv.kind === 'OB_BEAR' ||
-      lv.kind === 'GAP_BULL' ||
-      lv.kind === 'GAP_BEAR'
-    ) {
-      // Subtle zone shading for Strong OB and GAP pockets
-      const yTop = mapper.priceToY(lv.zoneTop);
-      const yBot = mapper.priceToY(lv.zoneBottom);
-      if (yTop != null && yBot != null) {
-        const zTop = Math.min(yTop, yBot);
-        const zH = Math.max(2, Math.abs(yBot - yTop));
-        const zoneAlpha =
-          lv.kind === 'GAP_BULL' || lv.kind === 'GAP_BEAR'
-            ? 0.1 * opacity * fillScale * freshnessScale
-            : 0.08 * opacity * fillScale * freshnessScale;
-        ctx.fillStyle = hexToRgba(color, zoneAlpha);
-        ctx.fillRect(startX, zTop, endX - startX, zH);
-      }
-    }
-
-    // 2. Crisp horizontal MSNR level line at exact f64 price
+    // 1. Crisp horizontal unused MSNR key level line at exact f64 price
     ctx.strokeStyle = hexToRgba(color, lineAlpha);
     ctx.lineWidth = lineWidth;
     ctx.setLineDash(dash);
@@ -1440,10 +1111,9 @@ function renderMsnrKeyLevelsOverlay(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 3. Origin anchor markers for QM, OCL, GAP, and Refined LTF levels
+    // 2. Origin anchor markers for Refined LTF, QM, OCL, and GAP levels
     if (rawStartX != null && rawStartX >= 2 && rawStartX <= plotRight - 6) {
       if (isRefined) {
-        // Crisp diamond anchor marking an LTF refinement inside an HTF POI
         ctx.fillStyle = hexToRgba(color, lineAlpha);
         ctx.beginPath();
         ctx.moveTo(rawStartX, y - 3.2);
@@ -1472,13 +1142,13 @@ function renderMsnrKeyLevelsOverlay(
       }
     }
 
-    // 4. Crisp right-edge label with TF, KEY/REF role, level type, confluence/MISS, and exact price
+    // 3. Crisp right-edge label with TF, KEY/REF role, level type, and exact price
     const parts: string[] = [];
     if (showTimeframeTag || isHtf || isActivePoi) {
       parts.push(lvTf);
     }
     if (isActivePoi) {
-      parts.push(isActiveTap ? 'KEY⚡' : 'KEY');
+      parts.push('KEY');
     } else if (isRefined) {
       parts.push('REF');
     }
@@ -1486,42 +1156,17 @@ function renderMsnrKeyLevelsOverlay(
     if (lv.confluenceTfs && lv.confluenceTfs.length > 0 && !isCompact && !isActivePoi) {
       parts.push(`+${lv.confluenceTfs[0]}`);
     }
-    if (showMiss && lv.isMiss && !isUnfresh && !isActiveTap) {
-      parts.push('MISS');
-    } else if (isUnfresh) {
-      parts.push('U');
-    }
     const baseTag = parts.join(' ');
     const priceStr =
       showPriceTag && (!isCompact || isHtf || isActivePoi)
         ? ` · ${formatPrice(lv.price, mapper.symbol, mapper.invertJpyUsd)}`
         : '';
     const tagText = `${baseTag}${priceStr}`;
-    const tagRightX = hasStorylineHud && y <= hudBottomY ? hudAvoidX : plotRight - 2;
 
-    placer.drawRightTag(ctx, tagText, color, tagRightX, y - 3, plotH, tagBorderAlpha, tagTextAlpha);
+    placer.drawRightTag(ctx, tagText, color, plotRight - 2, y - 3, plotH, tagBorderAlpha, tagTextAlpha);
   }
 
   ctx.restore();
-
-  // 5. Render causal Turtle Soup (TS / TS ✓) confirmation markers
-  if (showTurtleSoup && turtleSoups.length > 0) {
-    renderMsnrTurtleSoups(
-      ctx,
-      mapper,
-      turtleSoups,
-      plotRight,
-      plotH,
-      opacity,
-      isCompact,
-      colSup,
-      colRes
-    );
-  }
-
-  if (hasStorylineHud) {
-    renderMsnrStorylineHud(ctx, mapper, storyline, plotRight, opacity, focusMode, latestRecentTs);
-  }
 }
 
 function renderAlchemistEntriesOverlay(
