@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookOpen,
   CandlestickChart,
   Cloud,
   CloudOff,
@@ -23,12 +24,16 @@ export const WorkspaceTabBar: React.FC = () => {
   const candleCaptureRequest = useTradingStore((s) => s.candleCaptureRequest);
 
   const isNotebook = workspaceView === 'notebook';
+  const isCheatSheet = workspaceView === 'cheatsheet';
+  const isChart = !isNotebook && !isCheatSheet;
 
-  const handleOpenInNewBrowserTab = (targetTab: 'chart' | 'notebook') => {
+  const handleOpenInNewBrowserTab = (targetTab: 'chart' | 'notebook' | 'cheatsheet') => {
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
     if (targetTab === 'notebook') {
       url.searchParams.set('tab', 'notebook');
+    } else if (targetTab === 'cheatsheet') {
+      url.searchParams.set('tab', 'cheatsheet');
     } else {
       url.searchParams.delete('tab');
     }
@@ -53,24 +58,24 @@ export const WorkspaceTabBar: React.FC = () => {
           <button
             type="button"
             role="tab"
-            aria-selected={!isNotebook}
+            aria-selected={isChart}
             data-testid="workspace-mode-chart"
             onClick={() => setWorkspaceView('chart')}
-            className={`relative h-full inline-flex items-center gap-1.5 px-3 sm:px-3.5 text-[12.5px] font-semibold transition-colors ${
-              !isNotebook
+            className={`relative h-full inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 text-[12px] sm:text-[12.5px] font-semibold transition-colors ${
+              isChart
                 ? 'text-white bg-[#141720]/90'
                 : 'text-[#8B909B] hover:text-[#E2E8F0] hover:bg-white/[0.03]'
             }`}
           >
             <CandlestickChart
-              className={`w-3.5 h-3.5 ${!isNotebook ? 'text-[#7CA8FF]' : 'text-current'}`}
+              className={`w-3.5 h-3.5 ${isChart ? 'text-[#7CA8FF]' : 'text-current'}`}
               strokeWidth={1.85}
             />
             <span>Chart</span>
-            {candleCaptureRequest?.active && !isNotebook && (
+            {candleCaptureRequest?.active && isChart && (
               <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-[#2962FF] animate-pulse" />
             )}
-            {!isNotebook && (
+            {isChart && (
               <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[#2962FF]" />
             )}
           </button>
@@ -81,7 +86,7 @@ export const WorkspaceTabBar: React.FC = () => {
             aria-selected={isNotebook}
             data-testid="workspace-mode-notebook"
             onClick={() => setWorkspaceView('notebook')}
-            className={`relative h-full inline-flex items-center gap-1.5 px-3 sm:px-3.5 text-[12.5px] font-semibold transition-colors ${
+            className={`relative h-full inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 text-[12px] sm:text-[12.5px] font-semibold transition-colors ${
               isNotebook
                 ? 'text-white bg-[#141720]/90'
                 : 'text-[#8B909B] hover:text-[#E2E8F0] hover:bg-white/[0.03]'
@@ -96,18 +101,49 @@ export const WorkspaceTabBar: React.FC = () => {
               <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[#2962FF]" />
             )}
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isCheatSheet}
+            data-testid="workspace-mode-cheatsheet"
+            onClick={() => setWorkspaceView('cheatsheet')}
+            className={`relative h-full inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 text-[12px] sm:text-[12.5px] font-semibold transition-colors ${
+              isCheatSheet
+                ? 'text-white bg-[#141720]/90'
+                : 'text-[#8B909B] hover:text-[#E2E8F0] hover:bg-white/[0.03]'
+            }`}
+          >
+            <BookOpen
+              className={`w-3.5 h-3.5 ${isCheatSheet ? 'text-[#34D399]' : 'text-current'}`}
+              strokeWidth={1.85}
+            />
+            <span className="hidden sm:inline">Cheat Sheet</span>
+            <span className="inline sm:hidden">Guide</span>
+            {isCheatSheet && (
+              <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[#10B981]" />
+            )}
+          </button>
         </div>
 
         <button
           type="button"
-          onClick={() => handleOpenInNewBrowserTab(isNotebook ? 'chart' : 'notebook')}
+          onClick={() =>
+            handleOpenInNewBrowserTab(
+              isCheatSheet ? 'cheatsheet' : isNotebook ? 'chart' : 'notebook'
+            )
+          }
           title={
-            isNotebook
+            isCheatSheet
+              ? 'Open Cheat Sheet in a new browser tab'
+              : isNotebook
               ? 'Open Chart in a new browser tab'
               : 'Open Notebook in a new browser tab'
           }
           aria-label={
-            isNotebook
+            isCheatSheet
+              ? 'Open Cheat Sheet in a new browser tab'
+              : isNotebook
               ? 'Open Chart in a new browser tab'
               : 'Open Notebook in a new browser tab'
           }

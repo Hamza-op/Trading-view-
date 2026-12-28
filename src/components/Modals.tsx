@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Check,
   Database,
   Download,
@@ -804,6 +805,19 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add to Chart</span>
+                </button>
+              )}
+              {selectedCatalog.type === 'msnr_key_levels' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    useTradingStore.getState().setWorkspaceView('cheatsheet');
+                    useTradingStore.getState().setActiveModal(null);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#089981]/15 hover:bg-[#089981]/25 border border-[#089981]/40 text-[#34D399] text-[11px] font-semibold transition-colors"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Cheat Sheet</span>
                 </button>
               )}
             </div>

@@ -49,6 +49,9 @@ const ProfileModal = lazyWithRetry(() =>
 const NotebookStudio = lazyWithRetry(() =>
   import('./components/notebook/NotebookStudio').then((m) => ({ default: m.NotebookStudio }))
 );
+const MsnrCheatSheetPage = lazyWithRetry(() =>
+  import('./components/MsnrCheatSheetPage').then((m) => ({ default: m.MsnrCheatSheetPage }))
+);
 import type { CapturedCandleClip } from './data/types';
 
 export default function App() {
@@ -64,6 +67,8 @@ export default function App() {
   const rightSidebarOpen = useTradingStore((s) => s.rightSidebarOpen);
   const workspaceView = useTradingStore((s) => s.workspaceView);
   const isNotebook = workspaceView === 'notebook';
+  const isCheatSheet = workspaceView === 'cheatsheet';
+  const isNonChart = isNotebook || isCheatSheet;
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickIntervalValue, setQuickIntervalValue] = useState<string | null>(null);
@@ -342,10 +347,10 @@ export default function App() {
         return;
       }
 
-      const insideNotebook =
-        st.workspaceView === 'notebook' ||
-        Boolean(target?.closest?.('[data-notebook-studio="true"]'));
-      if (isEditable || hasOverlayOpen || insideNotebook) return;
+      const insideNonChart =
+        st.workspaceView !== 'chart' ||
+        Boolean(target?.closest?.('[data-notebook-studio="true"], [data-cheatsheet-page="true"]'));
+      if (isEditable || hasOverlayOpen || insideNonChart) return;
 
       // Ctrl+Alt+H -> Hide / Show all drawings (official TradingView shortcut!)
       if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'h') {
@@ -480,7 +485,7 @@ export default function App() {
 
       // Shift+S -> Instant PNG chart snapshot download
       if (e.shiftKey && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (st.candleCaptureRequest?.active || st.workspaceView === 'notebook') return;
+        if (st.candleCaptureRequest?.active || st.workspaceView !== 'chart') return;
         e.preventDefault();
         void handleSnapshot('download');
         return;
@@ -869,14 +874,14 @@ export default function App() {
     <ErrorBoundary scope="QuantReplay Workspace">
     <div
       className={`h-[100dvh] w-full flex flex-col overflow-hidden text-[#DBDBDB] ${
-        isNotebook ? 'bg-[#0F1115]' : 'bg-[#2E2E2E] gap-[2px] md:gap-[4px]'
+        isNonChart ? 'bg-[#0F1115]' : 'bg-[#2E2E2E] gap-[2px] md:gap-[4px]'
       }`}
     >
-      {/* Clean Dedicated Top-Level Tabs: Chart | Notebook */}
+      {/* Clean Dedicated Top-Level Tabs: Chart | Notebook | Cheat Sheet */}
       <WorkspaceTabBar />
 
-      {/* Chart Tab: Top Toolbar + Full TradingView Chart Workspace (kept mounted hidden on Notebook for 0ms switching & Capture Visible) */}
-      <div className={isNotebook ? 'hidden' : 'flex-1 flex flex-col min-h-0 min-w-0 gap-[2px] md:gap-[4px]'}>
+      {/* Chart Tab: Top Toolbar + Full TradingView Chart Workspace (kept mounted hidden on other tabs for 0ms switching) */}
+      <div className={isNonChart ? 'hidden' : 'flex-1 flex flex-col min-h-0 min-w-0 gap-[2px] md:gap-[4px]'}>
         <TopToolbar onSnapshot={handleSnapshot} />
 
         <div className="flex-1 flex min-h-0 min-w-0 relative gap-[4px]">
@@ -951,10 +956,27 @@ export default function App() {
         </section>
       )}
 
+      {/* Cheat Sheet Tab: Dedicated Visual MSNR Top-Down & Turtle Soup Guide */}
+      {isCheatSheet && (
+        <section aria-label="MSNR Cheat Sheet" className="flex-1 flex min-w-0 min-h-0 h-full">
+          <ErrorBoundary scope="MSNR Cheat Sheet" compact>
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center bg-[#0B0D11] text-[12.5px] text-[#8B909B]">
+                  Loading Cheat Sheet...
+                </div>
+              }
+            >
+              <MsnrCheatSheetPage />
+            </Suspense>
+          </ErrorBoundary>
+        </section>
+      )}
+
       {/* Chart-Only Floating Overlays */}
-      {!isNotebook && <FloatingFavoritesBar />}
-      {!isNotebook && <FloatingPropertiesBar />}
-      {!isNotebook && <ReplayBar />}
+      {!isNonChart && <FloatingFavoritesBar />}
+      {!isNonChart && <FloatingPropertiesBar />}
+      {!isNonChart && <ReplayBar />}
       <ErrorBoundary scope="Modal Dialog" compact onResetExtra={() => setActiveModal(null)} resetExtraLabel="Close Modal">
         {activeModal &&
           activeModal !== 'data_manager' &&

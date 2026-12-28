@@ -1453,7 +1453,9 @@ function getInitialWorkspaceViewFromUrl(): WorkspaceViewMode {
   if (typeof window === 'undefined') return 'chart';
   try {
     const tab = new URLSearchParams(window.location.search).get('tab');
-    return tab === 'notebook' ? 'notebook' : 'chart';
+    if (tab === 'notebook') return 'notebook';
+    if (tab === 'cheatsheet' || tab === 'guide') return 'cheatsheet';
+    return 'chart';
   } catch {
     return 'chart';
   }
@@ -1465,6 +1467,8 @@ function syncWorkspaceTabUrl(mode: WorkspaceViewMode): void {
     const url = new URL(window.location.href);
     if (mode === 'notebook') {
       url.searchParams.set('tab', 'notebook');
+    } else if (mode === 'cheatsheet') {
+      url.searchParams.set('tab', 'cheatsheet');
     } else {
       url.searchParams.delete('tab');
     }
@@ -5324,13 +5328,18 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       resetChartSeq: state.resetChartSeq + 1,
     })),
 
-  // --- STUDIO NOTEBOOK & EXACT CHART CANDLE CAPTURE ---
+  // --- STUDIO NOTEBOOK, CHEAT SHEET & EXACT CHART CANDLE CAPTURE ---
   setWorkspaceView: (mode) => {
-    const resolved: WorkspaceViewMode = mode === 'notebook' || mode === 'split' ? 'notebook' : 'chart';
+    const resolved: WorkspaceViewMode =
+      mode === 'cheatsheet'
+        ? 'cheatsheet'
+        : mode === 'notebook' || mode === 'split'
+        ? 'notebook'
+        : 'chart';
     syncWorkspaceTabUrl(resolved);
     set((state) => ({
       workspaceView: resolved,
-      candleCaptureRequest: resolved === 'notebook' ? null : state.candleCaptureRequest,
+      candleCaptureRequest: resolved !== 'chart' ? null : state.candleCaptureRequest,
     }));
   },
 
