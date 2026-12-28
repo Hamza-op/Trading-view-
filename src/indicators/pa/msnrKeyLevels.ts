@@ -161,15 +161,14 @@ export function getAutoMsnrHigherTimeframes(tf: Timeframe): Timeframe[] {
   switch (tf) {
     case '1m':
     case '3m':
-      return ['15m', '1H', '4H'];
     case '5m':
-      return ['1H', '4H', '1D'];
+      return ['15m', '1H', '4H'];
     case '15m':
       return ['1H', '4H', '1D'];
     case '30m':
-      return ['4H', '1D'];
+      return ['1H', '4H', '1D'];
     case '1H':
-      return ['4H', '1D', '1W'];
+      return ['4H', '1D'];
     case '4H':
       return ['1D', '1W'];
     case '1D':
@@ -1745,9 +1744,79 @@ export interface MultiTimeframeMsnrInput {
   maxTurtleSoups?: number;
 }
 
+const REFINE_TF_RANK = TF_ORDER_RANK['15m'];
+
+/**
+ * Extracts exact 15m refinement levels strictly inside/near the active HTF POI areas.
+ * Runs identically whether viewing the 15m chart directly or projecting synced 15m candles
+ * onto a sub-15m chart (5m/3m/1m), guaranteeing 0.00-cent cross-chart parity.
+ */
+function extract15mRefinements(
+  candles15m: Candle[],
+  htfPoiLevels: MsnrKeyLevel[],
+  options: MsnrKeyLevelsOptions,
+  poiPoolMax: number
+): { refined: MsnrKeyLevel[]; ownPois: MsnrKeyLevel[] } {
+  if (candles15m.length < 6) return { refined: [], ownPois: [] };
+
+  const atr15Arr = calcATR(candles15m, Math.min(14, Math.max(2, candles15m.length - 2)));
+  const lastAtr15 = atr15Arr[atr15Arr.length - 1];
+  const lastClose15 = candles15m[candles15m.length - 1].close;
+  const safe15Atr =
+    lastAtr15 != null && Number.isFinite(lastAtr15) && lastAtr15 > 0
+      ? lastAtr15
+      : Math.max(Math.abs(lastClose15) * 0.001, 1e-6);
+
+  const pool15 = calcMsnrKeyLevels(candles15m, {
+    ...options,
+    onlyValid: true,
+    showUnfresh: true,
+    includeHistorical: false,
+    maxLevels: poiPoolMax,
+  });
+  const ownPois = selectLatestPoiLevels(pool15, candles15m, '15m');
+
+  const candidates15 = calcMsnrKeyLevels(candles15m, {
+    ...options,
+    maxLevels: Math.max(options.maxLevels ?? 12, 20),
+  });
+
+  const refinePad = Math.max(safe15Atr * 1.25, Math.abs(lastClose15) * 0.0005);
+  const refinedAll: MsnrKeyLevel[] = [];
+
+  for (const lv of candidates15) {
+    if (lv.invalidated) continue;
+    let matchedHtf: Timeframe | undefined;
+    for (const poi of htfPoiLevels) {
+      if (poi.side !== lv.side) continue;
+      if (isPriceInsidePoiZone(lv.price, poi, refinePad)) {
+        if (
+          !matchedHtf ||
+          (TF_ORDER_RANK[poi.timeframe ?? '15m'] ?? 0) > (TF_ORDER_RANK[matchedHtf] ?? 0)
+        ) {
+          matchedHtf = poi.timeframe;
+        }
+      }
+    }
+    if (matchedHtf) {
+      refinedAll.push({
+        ...lv,
+        id: `15m:${lv.id}`,
+        timeframe: '15m',
+        isRefined: true,
+        refinedForTf: matchedHtf,
+      });
+    }
+  }
+
+  const refinedBear = refinedAll.filter((l) => l.side === 'bear').slice(0, 3);
+  const refinedBull = refinedAll.filter((l) => l.side === 'bull').slice(0, 3);
+  return { refined: [...refinedBear, ...refinedBull], ownPois };
+}
+
 /**
  * Projects exact-cent MSNR Key Levels across the active timeframe + any selected higher timeframes,
- * supports Top-Down Focus Mode (latest HTF A/V POI -> LTF Refinements + Turtle Soup confirmation),
+ * supports Top-Down Focus Mode (latest HTF A/V POI -> 15m Refinements only + Turtle Soup confirmation),
  * annotates multi-timeframe confluence (without altering any level's exact f64 price!), and builds
  * the top-down Malaysian SNR Storyline summary.
  */
@@ -1787,7 +1856,15 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
   const combinedLevels: MsnrKeyLevel[] = [];
   const storyline: MsnrStorylineRow[] = [];
   const htfPoiLevels: MsnrKeyLevel[] = [];
+  const projected15mRefinements: MsnrKeyLevel[] = [];
   const poiPoolMax = Math.max(24, options.maxLevels ?? 18);
+
+  const addedIds = new Set<string>();
+  const pushUnique = (lv: MsnrKeyLevel) => {
+    if (addedIds.has(lv.id)) return;
+    addedIds.add(lv.id);
+    combinedLevels.push(lv);
+  };
 
   // 1. Higher timeframes (exact-cent synced with active LTF candles)
   for (const htf of uniqueHigherTfs) {
@@ -1797,18 +1874,57 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
     if (syncedHtf.length < 6) continue;
 
     if (focusMode === 'topdown') {
-      // Query with showUnfresh: true so actively-tapped unbroken HTF POIs stay alive during LTF sweeps!
-      const pool = calcMsnrKeyLevels(syncedHtf, {
-        ...options,
-        onlyValid: true,
-        showUnfresh: true,
-        includeHistorical: false,
-        maxLevels: poiPoolMax,
-      });
-      const pois = selectLatestPoiLevels(pool, syncedHtf, htf);
-      for (const p of pois) {
-        htfPoiLevels.push(p);
-        combinedLevels.push(p);
+      if (htf === '15m') {
+        // On sub-15m charts (5m/3m/1m), 15m acts strictly as the HTF -> 15m refinement layer (0.00c parity with 15m chart!)
+        if (htfPoiLevels.length > 0) {
+          const { refined, ownPois } = extract15mRefinements(
+            syncedHtf,
+            htfPoiLevels,
+            options,
+            poiPoolMax
+          );
+          for (const r of refined) {
+            projected15mRefinements.push(r);
+            pushUnique(r);
+          }
+          for (const side of ['bear', 'bull'] as const) {
+            if (!refined.some((r) => r.side === side)) {
+              const fb = ownPois.find((p) => p.side === side);
+              if (fb) {
+                const refFb: MsnrKeyLevel = { ...fb, isHtfPoi: false };
+                projected15mRefinements.push(refFb);
+                pushUnique(refFb);
+              }
+            }
+          }
+        } else {
+          // If only 15m was loaded above 5m/1m, expose latest 15m POIs cleanly
+          const pool15 = calcMsnrKeyLevels(syncedHtf, {
+            ...options,
+            onlyValid: true,
+            showUnfresh: true,
+            includeHistorical: false,
+            maxLevels: poiPoolMax,
+          });
+          for (const p of selectLatestPoiLevels(pool15, syncedHtf, '15m')) {
+            htfPoiLevels.push(p);
+            pushUnique(p);
+          }
+        }
+      } else {
+        // Strict HTF (> 15m): query with showUnfresh: true so actively-tapped unbroken HTF POIs stay alive during sweeps!
+        const pool = calcMsnrKeyLevels(syncedHtf, {
+          ...options,
+          onlyValid: true,
+          showUnfresh: true,
+          includeHistorical: false,
+          maxLevels: poiPoolMax,
+        });
+        const pois = selectLatestPoiLevels(pool, syncedHtf, htf);
+        for (const p of pois) {
+          htfPoiLevels.push(p);
+          pushUnique(p);
+        }
       }
     } else {
       const htfLevels = calcMsnrKeyLevels(syncedHtf, {
@@ -1824,7 +1940,7 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
         const matchedPoi = poiIdSet.has(scopedId)
           ? htfPois.find((p) => p.id === scopedId)
           : undefined;
-        combinedLevels.push({
+        pushUnique({
           ...lv,
           id: scopedId,
           timeframe: htf,
@@ -1842,96 +1958,67 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
     storyline.push(computeMsnrStoryline(syncedHtf, htf, options));
   }
 
-  // 2. Active chart timeframe (Top-Down Refinements OR Full Map)
+  // 2. Active chart timeframe (Strict HTF -> 15m Top-Down OR Full Map)
   const activePoiLevels: MsnrKeyLevel[] = [];
   if (includeActiveTf) {
     if (focusMode === 'topdown') {
-      const activePool = calcMsnrKeyLevels(activeCandles, {
-        ...options,
-        onlyValid: true,
-        showUnfresh: true,
-        includeHistorical: false,
-        maxLevels: poiPoolMax,
-      });
-      const ownPois = selectLatestPoiLevels(activePool, activeCandles, activeTimeframe);
-      for (const p of ownPois) activePoiLevels.push(p);
+      if (activeRank > REFINE_TF_RANK) {
+        // HTF charts (30m, 1H, 4H, 1D, 1W, 1M): mark ONLY clean latest POIs (no REF clutter on HTF!)
+        const activePool = calcMsnrKeyLevels(activeCandles, {
+          ...options,
+          onlyValid: true,
+          showUnfresh: true,
+          includeHistorical: false,
+          maxLevels: poiPoolMax,
+        });
+        const ownPois = selectLatestPoiLevels(activePool, activeCandles, activeTimeframe);
+        for (const p of ownPois) {
+          activePoiLevels.push(p);
+          pushUnique(p);
+        }
+      } else if (activeRank === REFINE_TF_RANK) {
+        // 15m chart: dedicated refinement timeframe for HTF POIs!
+        const { refined, ownPois } = extract15mRefinements(
+          activeCandles,
+          htfPoiLevels,
+          options,
+          poiPoolMax
+        );
+        for (const p of ownPois) activePoiLevels.push(p);
 
-      // Standard active levels (respecting user's showUnfresh toggle) for LTF refinement discovery
-      const activeCandidates = calcMsnrKeyLevels(activeCandles, {
-        ...options,
-        maxLevels: Math.max(options.maxLevels ?? 12, 20),
-      });
-
-      const refinePad = Math.max(safeLtfAtr * 1.25, Math.abs(lastPrice) * 0.0005);
-      const refinedActive: MsnrKeyLevel[] = [];
-      for (const lv of activeCandidates) {
-        if (lv.invalidated) continue;
-        // Match against highest-TF POI of the same side (or inside its zone)
-        let matchedHtf: Timeframe | undefined;
-        for (const poi of htfPoiLevels) {
-          if (poi.side !== lv.side) continue;
-          if (isPriceInsidePoiZone(lv.price, poi, refinePad)) {
-            if (
-              !matchedHtf ||
-              (TF_ORDER_RANK[poi.timeframe ?? activeTimeframe] ?? 0) >
-                (TF_ORDER_RANK[matchedHtf] ?? 0)
-            ) {
-              matchedHtf = poi.timeframe;
+        if (htfPoiLevels.length === 0) {
+          // Single-TF mode on 15m: show latest 15m POIs cleanly
+          for (const p of ownPois) pushUnique(p);
+        } else {
+          for (const r of refined) pushUnique(r);
+          // If price is mid-range (0 refined 15m levels on a side), keep 1 nearest fresh 15m local level
+          for (const side of ['bear', 'bull'] as const) {
+            if (!refined.some((r) => r.side === side)) {
+              const localFallback = ownPois.find((p) => p.side === side);
+              if (localFallback) {
+                pushUnique({
+                  ...localFallback,
+                  isHtfPoi: false,
+                });
+              }
             }
           }
         }
-        if (matchedHtf) {
-          refinedActive.push({
-            ...lv,
-            id: `${activeTimeframe}:${lv.id}`,
-            timeframe: activeTimeframe,
-            isRefined: true,
-            refinedForTf: matchedHtf,
+      } else {
+        // Sub-15m charts (5m, 3m, 1m): refine ONLY from HTF -> 15m!
+        // Do NOT generate noisy 5m/3m/1m levels when HTF/15m context is present.
+        if (htfPoiLevels.length === 0 && projected15mRefinements.length === 0) {
+          // Only fall back to current TF if user explicitly turned MTF off (Single TF mode)
+          const activePool = calcMsnrKeyLevels(activeCandles, {
+            ...options,
+            onlyValid: true,
+            showUnfresh: true,
+            includeHistorical: false,
+            maxLevels: poiPoolMax,
           });
-        }
-      }
-
-      const addedIds = new Set<string>();
-      const pushUnique = (lv: MsnrKeyLevel) => {
-        if (addedIds.has(lv.id)) return;
-        addedIds.add(lv.id);
-        combinedLevels.push(lv);
-      };
-
-      // On HTF charts (>= 1H) or when no HTFs are loaded, always show this TF's own latest Bear & Bull POI
-      // so switching down to LTF carries the exact same POI area with 0.00-cent drift!
-      const showOwnPoisAsPrimary =
-        activeRank >= TF_ORDER_RANK['1H'] || htfPoiLevels.length === 0;
-      if (showOwnPoisAsPrimary) {
-        for (const p of ownPois) {
-          const refMatch = refinedActive.find((r) => r.id === p.id);
-          pushUnique(
-            refMatch
-              ? { ...p, isRefined: true, refinedForTf: refMatch.refinedForTf }
-              : p
-          );
-        }
-      }
-
-      // Add all LTF refinements inside HTF POI zones (capped cleanly per side)
-      const refinedBear = refinedActive.filter((l) => l.side === 'bear').slice(0, 3);
-      const refinedBull = refinedActive.filter((l) => l.side === 'bull').slice(0, 3);
-      for (const r of [...refinedBear, ...refinedBull]) {
-        pushUnique(r);
-      }
-
-      // On LTF charts (< 1H) when price is mid-range (0 refined levels on a side), keep 1 nearest fresh local level
-      if (!showOwnPoisAsPrimary) {
-        for (const side of ['bear', 'bull'] as const) {
-          const hasRefOnSide = refinedActive.some((r) => r.side === side);
-          if (!hasRefOnSide) {
-            const localFallback = ownPois.find((p) => p.side === side);
-            if (localFallback) {
-              pushUnique({
-                ...localFallback,
-                isHtfPoi: false, // Local LTF structure reference, not an HTF POI area
-              });
-            }
+          for (const p of selectLatestPoiLevels(activePool, activeCandles, activeTimeframe)) {
+            activePoiLevels.push(p);
+            pushUnique(p);
           }
         }
       }
@@ -1940,7 +2027,7 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
       const refinePad = Math.max(safeLtfAtr * 1.25, Math.abs(lastPrice) * 0.0005);
       for (const lv of activeLevels) {
         let matchedHtf: Timeframe | undefined;
-        if (!lv.invalidated && htfPoiLevels.length > 0) {
+        if (!lv.invalidated && htfPoiLevels.length > 0 && activeTimeframe === '15m') {
           for (const poi of htfPoiLevels) {
             if (poi.side !== lv.side) continue;
             if (isPriceInsidePoiZone(lv.price, poi, refinePad)) {
@@ -1954,7 +2041,7 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
             }
           }
         }
-        combinedLevels.push({
+        pushUnique({
           ...lv,
           id: `${activeTimeframe}:${lv.id}`,
           timeframe: activeTimeframe,
@@ -1989,7 +2076,10 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
   // 4. Causal Zero-Lookahead Turtle Soup (TS / TS ✓) Confirmation Detection
   let turtleSoups: MsnrTurtleSoupEvent[] = [];
   if (detectTurtleSoup) {
-    const tsPois = htfPoiLevels.length > 0 ? htfPoiLevels : activePoiLevels;
+    const tsPois =
+      htfPoiLevels.length > 0 || projected15mRefinements.length > 0
+        ? [...htfPoiLevels, ...projected15mRefinements]
+        : activePoiLevels;
     turtleSoups = detectTurtleSoupConfirmations(
       activeCandles,
       activeTimeframe,
@@ -1999,7 +2089,7 @@ export function calcMultiTimeframeMsnr(input: MultiTimeframeMsnrInput): MultiTim
         lookbackBars: 120,
         requireMss: turtleSoupRequireMss,
         maxEvents: maxTurtleSoups,
-        restrictSwingToHtfPoi: focusMode === 'topdown' && htfPoiLevels.length > 0,
+        restrictSwingToHtfPoi: focusMode === 'topdown' && tsPois.length > 0,
       }
     );
   }

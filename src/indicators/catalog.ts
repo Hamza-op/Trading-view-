@@ -25,7 +25,7 @@ export const INDICATOR_CATALOG: IndicatorCatalogItem[] = [
     category: 'Smart Money & Sessions',
     pane: 'overlay',
     description:
-      'Zero-cent top-down Malaysian SNR: marks latest HTF A/V POI areas, projects them onto LTF for exact refinements, detects causal Turtle Soup (TS / TS ✓) liquidity sweeps + reclaims, plus RBS/SBR flips, GAP, OCL, QM, Strong OB, MISS badges, and live Storyline HUD.',
+      'Zero-cent top-down Malaysian SNR: marks latest HTF A/V POI areas, refines exclusively on 15m (projected cleanly to lower TFs with zero sub-15m noise), detects causal Turtle Soup (TS / TS ✓) liquidity sweeps + reclaims, plus RBS/SBR flips, GAP, OCL, QM, Strong OB, MISS badges, and live Storyline HUD.',
     defaultParams: {
       swingLength: 4,
       maxLevels: 12,

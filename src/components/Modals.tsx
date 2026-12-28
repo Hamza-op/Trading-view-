@@ -571,14 +571,14 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const getSummary = (type: IndicatorType): string => {
     const inst = indicators.find((i) => i.type === type);
     if (!inst) {
-      if (type === 'msnr_key_levels') return 'HTF POI → LTF Refinements · Turtle Soup';
+      if (type === 'msnr_key_levels') return 'HTF POI → 15m Refinements · Turtle Soup';
       if (type === 'volume_profile_nodes') return 'Gaussian-KDE HVN / LVN & VA';
       if (type === 'smc_inducement') return 'Mechanical valid pullback IDM';
       return 'All-session SMC × LIT entries';
     }
     if (type === 'msnr_key_levels') {
       const focusLbl =
-        String(inst.params.focusMode ?? 'topdown') === 'all' ? 'Full Map' : 'Top-Down POI';
+        String(inst.params.focusMode ?? 'topdown') === 'all' ? 'Full Map' : 'HTF → 15m';
       const tsLbl =
         inst.params.showTurtleSoup !== false
           ? inst.params.turtleSoupRequireMss
@@ -815,7 +815,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
                     ['HTF Latest A / V POIs', 'Exact body-to-wick areas synced at 0.00¢ drift'],
-                    ['LTF Refinements (REF)', 'Highlights LTF key levels inside HTF POI zones'],
+                    ['15m Refinements Only', 'Refines HTF POI areas strictly on 15m (0 sub-15m noise)'],
                     ['Turtle Soup (TS / TS ✓)', 'Causal liquidity sweep + reclaim & LTF MSS'],
                     ['Full MSNR Suite + HUD', 'R/S, RBS/SBR, GAP, OCL, QM, Strong OB & Storyline'],
                   ].map(([title, sub]) => (
@@ -895,9 +895,9 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg bg-[#089981]/10 border border-[#089981]/30">
                 <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
                 <div className="text-[11px] text-[#D1FAE5] leading-relaxed">
-                  <strong>Exact-Cent Top-Down MSNR &amp; Turtle Soup</strong> — Marks latest HTF
-                  A/V POI areas (0.00¢ drift), refines LTF entries inside them, and detects causal
-                  liquidity sweeps + reclaims in Live &amp; Replay.
+                  <strong>Exact-Cent HTF → 15m MSNR &amp; Turtle Soup</strong> — Marks latest HTF
+                  A/V POI areas (0.00¢ drift), refines exclusively on 15m (no sub-15m clutter), and
+                  detects causal liquidity sweeps + reclaims in Live &amp; Replay.
                 </div>
               </div>
 
@@ -907,12 +907,12 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
                     Workflow Mode &amp; Turtle Soup Confirmation
                   </div>
-                  <span className="text-[10px] text-[#38BDF8] font-medium">HTF POI → LTF</span>
+                  <span className="text-[10px] text-[#38BDF8] font-medium">HTF → 15m Only</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {(
                     [
-                      ['topdown', 'Top-Down Focus', 'Latest HTF POIs + LTF Refinements'],
+                      ['topdown', 'Top-Down Focus', 'HTF POIs → 15m Refinements only'],
                       ['all', 'Full Map', 'All active HTF & LTF key levels'],
                     ] as const
                   ).map(([modeId, title, sub]) => {

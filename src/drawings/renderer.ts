@@ -1041,7 +1041,7 @@ function renderMsnrStorylineHud(
     ctx.fillStyle = '#38BDF8';
     ctx.font = '700 8px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText('POI → LTF', x + boxW - padX, y + padY + 6);
+    ctx.fillText('HTF → 15m', x + boxW - padX, y + padY + 6);
   }
 
   // Rows
