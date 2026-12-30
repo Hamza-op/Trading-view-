@@ -162,9 +162,14 @@ export interface MarketTick {
 
 export type IndicatorType =
   | 'msnr_key_levels'
+  | 'fvg_mtf'
+  | 'ict_killzones_pivots'
+  | 'aura_liquidity_crt'
+  | 'smt_divergence'
+  | 'aura_entry_confirm'
+  | 'smc_inducement'
   | 'alchemist_entries'
-  | 'volume_profile_nodes'
-  | 'smc_inducement';
+  | 'volume_profile_nodes';
 
 export interface IndicatorInstance {
   id: string;

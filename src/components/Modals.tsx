@@ -575,24 +575,41 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const getSummary = (type: IndicatorType): string => {
     const inst = indicators.find((i) => i.type === type);
     if (!inst) {
-      if (type === 'msnr_key_levels') return 'Auto Optimized · 4H → 1H → LTF Refine';
+      if (type === 'msnr_key_levels') return 'Aura 12-Lecture · Unused Only · 50% Filter';
+      if (type === 'fvg_mtf') return 'MTF Fair Value Gaps + iFVG · Auto-Delete';
+      if (type === 'ict_killzones_pivots') return 'Asia · London · NY AM/PM · PDH/PDL · IDR';
+      if (type === 'aura_liquidity_crt') return 'EQH/EQL · SH X · IDM Void · 4H/1D/1W CRT';
+      if (type === 'smt_divergence') return 'Gold ↔ Silver & Correlated Twin Sweeps';
+      if (type === 'aura_entry_confirm') return 'Auto 50% Fib · Tap → Rej/Eng → Body MSS';
       if (type === 'volume_profile_nodes') return 'Gaussian-KDE HVN / LVN & VA';
-      if (type === 'smc_inducement') return 'Mechanical valid pullback IDM';
+      if (type === 'smc_inducement') return 'IDM · Body BOS/CHoCH · OB+FVG · 50% EQ';
       return 'All-session SMC × LIT entries';
     }
     if (type === 'msnr_key_levels') {
-      const preset = String(inst.params.sensitivityPreset ?? 'auto');
-      const presetLbl =
-        preset === 'tight' ? 'Tight' : preset === 'major' ? 'Major' : 'Auto Optimized';
-      const focusLbl =
-        String(inst.params.focusMode ?? 'topdown') === 'all' ? 'Full Map' : 'Top-Down Refine';
-      const mtfLbl =
-        String(inst.params.mtfMode ?? 'auto') === 'off'
-          ? 'Single TF'
-          : String(inst.params.mtfMode ?? 'auto') === 'custom'
-            ? 'Custom HTF'
-            : 'MTF Auto';
-      return `${presetLbl} · ${focusLbl} · ${mtfLbl}`;
+      const sel = String(inst.params.selectionMode ?? 'first_last');
+      const selLbl = sel === 'best_one' ? 'Best 1' : sel === 'all' ? 'All Unused' : 'First & Last';
+      const colLbl = String(inst.params.colorMode ?? 'timeframe') === 'type' ? 'Type Colors' : 'TF Colors';
+      const mtfLbl = String(inst.params.mtfMode ?? 'auto') === 'off' ? 'Single TF' : 'Skip-1-TF';
+      return `${selLbl} · ${colLbl} · ${mtfLbl}`;
+    }
+    if (type === 'fvg_mtf') {
+      const fill = String(inst.params.fillMode ?? 'close').toUpperCase();
+      const ifvg = inst.params.showIfvg !== false ? ' + iFVG' : '';
+      return `MTF ${String(inst.params.mtfMode ?? 'auto')} · ${fill} fill${ifvg}`;
+    }
+    if (type === 'ict_killzones_pivots') {
+      const idr = inst.params.showIdr2575 !== false ? ' · IDR 25/75' : '';
+      return `${Number(inst.params.maxDays ?? 2)}D Sessions · PDH/PWH${idr}`;
+    }
+    if (type === 'aura_liquidity_crt') {
+      return `EQH/EQL · SH X · IDM · HTF CRT · ${Number(inst.params.opacity ?? 75)}%`;
+    }
+    if (type === 'smt_divergence') {
+      return `Swing ${Number(inst.params.swingLength ?? 3)} · Last ${Number(inst.params.maxSignals ?? 4)} SMTs`;
+    }
+    if (type === 'aura_entry_confirm') {
+      const f50 = inst.params.require50Filter !== false ? '50% P/D' : 'All';
+      return `${f50} · 3-Step Body MSS · ${Number(inst.params.opacity ?? 80)}%`;
     }
     if (type === 'volume_profile_nodes') {
       const mode = String(inst.params.mode ?? 'rolling');
@@ -606,8 +623,8 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     }
     if (type === 'smc_inducement') {
       const modeLabel = String(inst.params.mode ?? 'mechanical') === 'swing' ? 'Swing Pivot' : 'Mechanical';
-      const brkLabel = String(inst.params.bosBreakMode ?? 'close') === 'wick' ? 'Wick' : 'Close';
-      return `${modeLabel} · ${brkLabel} BOS · Last ${Number(inst.params.maxHistory ?? 4)} · ${Number(inst.params.opacity ?? 75)}%`;
+      const obTag = inst.params.showObFvg !== false ? ' · OB+FVG' : '';
+      return `${modeLabel} · Close BOS${obTag} · ${Number(inst.params.opacity ?? 75)}%`;
     }
     const sessCount = [
       inst.params.allowAsia !== false,
@@ -815,15 +832,82 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {selectedCatalog.type === 'msnr_key_levels' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    ['Unused Key Levels Only', 'Fresh, untouched body-close levels — disappears the instant price taps it'],
-                    ['4H / 1D — 1 Clean Swing', 'Exact body-close HTF key levels (sw=2 on 1D, sw=3 on 4H)'],
-                    ['1H — 1–2 Swings + 4H', 'Tracks intraday swings while always respecting 4H key levels'],
-                    ['15m / 5m — Strict Refine', 'Refines near HTF key levels only; zero mid-range noise'],
+                    ['7 Unused Aura Key Levels', 'A/V (mandatory Turtle Soup), same-color OCL (+FVG), RBS/SBR, QML & 0.5 CE'],
+                    ['50% Filter + First & Last', 'Discards middle clutter — marks First & Last/Apex beyond 50% (or Best 1)'],
+                    ['Skip-1-TF & Direction Refine', '1W→4H, 1D→1H, 4H→30m, 1H→15m, 30m→5m (below HTF for Buy, above for Sell)'],
+                    ['Per-TF Color Coding', 'Lecture 4 fixed TF colors (or Type colors) with 0.00¢ cross-chart parity'],
                   ].map(([title, sub]) => (
-                    <div
-                      key={title}
-                      className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3"
-                    >
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
+                      <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
+                      <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : selectedCatalog.type === 'fvg_mtf' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ['Nephew_Sam_ MTF FVGs', 'Projects 4H, 1H & 15m Fair Value Gaps cleanly onto lower charts'],
+                    ['Auto-Deletes Filled Gaps', 'Removes mitigated gaps on Body Close (Lecture 12) or Wick fill'],
+                    ['Inversion FVG (iFVG)', 'Automatically flips broken FVGs into Support ↔ Resistance zones'],
+                    ['50% CE Midline', 'Subtle midpoint guide inside every active imbalance'],
+                  ].map(([title, sub]) => (
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
+                      <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
+                      <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : selectedCatalog.type === 'ict_killzones_pivots' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ['ICT Killzones (TFO Style)', 'DST-aware NY Asia, London, NY AM, NY Lunch & NY PM windows'],
+                    ['Live Session High / Low', 'Extends active session H/L liquidity rails right until swept'],
+                    ['Daily & Weekly Pivots', 'PDH, PDL, DO, PWH, PWL & Weekly Open at exact 0.00¢'],
+                    ['Aura Lecture 6 IDR 25/75', 'Previous Day 25% Buy bias & 75% Sell bias zones'],
+                  ].map(([title, sub]) => (
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
+                      <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
+                      <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : selectedCatalog.type === 'aura_liquidity_crt' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ['Same-Structure EQH / EQL', 'Matches candle structure & highlights same-color pools (★)'],
+                    ['Stop Hunt Liquidity (SH X)', 'Sweep + body-to-body MSS on ≥15m (wick sweeps ★)'],
+                    ['IDM Liquidity Voids', 'Clean displacement origins lacking internal pullbacks'],
+                    ['4H / 1D / 1W HTF CRT', 'Candle Range Theory targets with Lecture 12 FVG confirmation'],
+                  ].map(([title, sub]) => (
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
+                      <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
+                      <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : selectedCatalog.type === 'smt_divergence' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ['Gold ↔ Silver (XAU/XAG)', 'Aura Lecture 4 correlated twin sweep divergence'],
+                    ['Protected vs Swept Swings', 'Flags Bearish HH/LH and Bullish LL/HL divergence live'],
+                    ['Auto Twin Loading', 'Supports XAU↔XAG, EUR↔GBP, NAS↔SPX & inverse pairs'],
+                    ['Zero Lookahead', 'Strictly causal swing confirmation safe in Bar Replay'],
+                  ].map(([title, sub]) => (
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
+                      <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
+                      <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : selectedCatalog.type === 'aura_entry_confirm' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ['Auto External 50% Fib', 'Plots active leg 0 / 0.50 / 1.0 Premium & Discount divider'],
+                    ['3-Step Lecture 2 Trigger', 'Fresh Key Level Tap → Rejection/Engulfing → Body-to-Body MSS'],
+                    ['Strict Body MSS', 'Line-Chart close breaks only (never wick-to-wick fakeouts)'],
+                    ['Auto SL & Target Ticks', 'Clean SL beyond sweep wick + 2.5R structural target'],
+                  ].map(([title, sub]) => (
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
                       <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
                       <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
                     </div>
@@ -837,10 +921,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     ['POC & 70% Value Area', 'Standard CBOT/TV VAH, VAL & Point of Control'],
                     ['Gaussian-KDE · Zero Lookahead', 'Smooth, bin-bias-free & Bar Replay safe'],
                   ].map(([title, sub]) => (
-                    <div
-                      key={title}
-                      className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3"
-                    >
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
                       <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
                       <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
                     </div>
@@ -850,14 +931,11 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
                     ['Valid Pullback IDM', 'Mechanical candle-break pullbacks (inside bars ignored)'],
-                    ['IDM-Confirmed Structure', 'BOS only prints after intervening IDM is swept'],
-                    ['CHoCH & Liquidity Sweeps', 'Protected Strong L/H breaks + wick-only × sweeps'],
-                    ['Zero Lookahead · Low Noise', '100% Bar Replay safe with history cap & opacity'],
+                    ['Body-Close BOS & CHoCH', 'Protected Strong L/H breaks + wick-only × sweeps'],
+                    ['Lecture 7 OB + FVG', 'Strictly unmitigated OB adjacent to FVG + OCL boundary'],
+                    ['50% Premium / Discount', 'Active dealing-range 50% equilibrium filter'],
                   ].map(([title, sub]) => (
-                    <div
-                      key={title}
-                      className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3"
-                    >
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
                       <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
                       <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
                     </div>
@@ -871,10 +949,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     ['Optional Boosters', 'QT, Session Sweep, SMT, HTF & HVN Chop Filter'],
                     ['Synced Backtester', 'Mirrors directly with Strategy Tester'],
                   ].map(([title, sub]) => (
-                    <div
-                      key={title}
-                      className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3"
-                    >
+                    <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
                       <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
                       <div className="text-[11px] text-[#9598A1] mt-0.5">{sub}</div>
                     </div>
@@ -892,82 +967,60 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           ) : selectedInd.type === 'msnr_key_levels' ? (
             (() => {
-              const activePreset = String(selectedInd.params.sensitivityPreset ?? 'auto');
+              const activeSel = String(selectedInd.params.selectionMode ?? 'first_last');
+              const activeColorMode = String(selectedInd.params.colorMode ?? 'timeframe');
               const manualSwing = Number(selectedInd.params.swingLength ?? 0);
-              const isLegacyConfig = manualSwing > 0;
 
               return (
                 <div className="space-y-4">
-                  {/* One-Click Banner if an older saved config still has a manual swing override */}
-                  {isLegacyConfig && (
+                  {manualSwing > 0 && (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-[#2962FF]/12 border border-[#2962FF]/35">
                       <div className="text-[11px] text-[#DBEAFE]">
-                        <strong>Custom swing override active</strong> — switch back to empirically calibrated defaults anytime.
+                        <strong>Custom swing override active</strong> — switch back to Aura Auto defaults anytime.
                       </div>
                       <button
                         type="button"
                         onClick={resetDefaults}
                         className="px-2.5 py-1 rounded-md bg-[#2962FF] hover:bg-[#1E53E5] text-white text-[11px] font-semibold transition-colors"
                       >
-                        Apply Optimized Default
+                        Apply Aura Default
                       </button>
                     </div>
                   )}
 
-                  {/* PRIMARY SINGLE SETTING: Calibrated Sensitivity Profile */}
+                  {/* PRIMARY: Selection Mode (Lecture 1 & 10) */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                        MSNR Calibration Profile
+                        Key Level Selection (Lectures 1 &amp; 10)
                       </div>
                       <span className="text-[10.5px] text-[#34D399] font-medium inline-flex items-center gap-1">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        Unused Levels Only · 0.00¢ Parity
+                        Unused Only · 0.00¢ Parity
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {(
                         [
-                          [
-                            'auto',
-                            'Auto (Optimized)',
-                            'Default',
-                            'Researched optimal per TF: 1D(2) · 4H(3) · 1H(3) · 15m(3) · 5m(5)',
-                          ],
-                          [
-                            'tight',
-                            'Tight (Sniper)',
-                            'Faster',
-                            'Earlier swing turns for active scalping & tight stops',
-                          ],
-                          [
-                            'major',
-                            'Major Swings',
-                            'Macro',
-                            'Only the strongest structural turns with minimal lines',
-                          ],
+                          ['first_last', 'First & Last', 'Course Default', 'Marks First + Extreme/Apex beyond 50% (drops middle)'],
+                          ['best_one', 'Best 1 Only', 'Lecture 10', 'Single strongest unused level per side (QML+OCL / FVG)'],
+                          ['all', 'All Unused', 'Expanded', 'Up to 4 unused levels beyond 50% per side'],
                         ] as const
-                      ).map(([presetId, title, badge, desc]) => {
-                        const active = activePreset === presetId && manualSwing === 0;
+                      ).map(([selId, title, badge, desc]) => {
+                        const active = activeSel === selId;
                         return (
                           <button
-                            key={presetId}
+                            key={selId}
                             type="button"
                             onClick={() =>
                               updateIndicator(selectedInd.id, {
-                                params: {
-                                  ...selectedInd.params,
-                                  sensitivityPreset: presetId,
-                                  swingLength: 0,
-                                  focusMode: 'topdown',
-                                  mtfMode: 'auto',
-                                },
+                                params: { ...selectedInd.params, selectionMode: selId },
                               })
                             }
                             className={`text-left p-3 rounded-xl border transition-all ${
                               active
-                                ? 'bg-[#2962FF]/18 border-[#2962FF] text-[#F8FAFC] shadow-[0_0_0_1px_rgba(41,98,255,0.25)]'
+                                ? 'bg-[#2962FF]/18 border-[#2962FF] text-[#F8FAFC]'
                                 : 'bg-[#171A22] border-[#2A2E39] text-[#B2B7C2] hover:border-[#3E4558] hover:text-white'
                             }`}
                           >
@@ -975,49 +1028,53 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                               <span className="text-[12px] font-semibold">{title}</span>
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
-                                  active
-                                    ? 'bg-[#2962FF] text-white'
-                                    : 'bg-white/[0.06] text-[#9598A1]'
+                                  active ? 'bg-[#2962FF] text-white' : 'bg-white/[0.06] text-[#9598A1]'
                                 }`}
                               >
                                 {badge}
                               </span>
                             </div>
-                            <div className="text-[10.5px] text-[#9598A1] mt-1 leading-snug">
-                              {desc}
-                            </div>
+                            <div className="text-[10.5px] text-[#9598A1] mt-1 leading-snug">{desc}</div>
                           </button>
                         );
                       })}
                     </div>
 
-                    {/* Clear Top-Down Behavior Summary */}
-                    <div className="rounded-xl bg-[#14171F] border border-white/[0.07] p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-                      <div>
-                        <div className="font-semibold text-[#F1F5F9]">4H / 1D (HTF)</div>
-                        <div className="text-[#8B909B] mt-0.5">
-                          Marks 1 clean major swing of unused key levels
-                        </div>
-                      </div>
-                      <div>
-                        <div className="font-semibold text-[#F1F5F9]">1H (Session MTF)</div>
-                        <div className="text-[#8B909B] mt-0.5">
-                          1–2 unused swings + exact projected 4H key levels
-                        </div>
-                      </div>
-                      <div>
-                        <div className="font-semibold text-[#F1F5F9]">15m / 5m / 1m (Refine)</div>
-                        <div className="text-[#8B909B] mt-0.5">
-                          Refines unused levels near HTF only — else marks HTF cleanly
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Visual Opacity */}
+                    {/* Color Coding Mode (Lecture 4) + Opacity */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="p-2 rounded-md bg-[#1A1D24] border border-[#2A2E39] space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                          Color Coding (Lecture 4)
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              ['timeframe', 'Per Timeframe'],
+                              ['type', 'By Level Type'],
+                            ] as const
+                          ).map(([cm, lbl]) => (
+                            <button
+                              key={cm}
+                              type="button"
+                              onClick={() =>
+                                updateIndicator(selectedInd.id, {
+                                  params: { ...selectedInd.params, colorMode: cm },
+                                })
+                              }
+                              className={`py-1 rounded text-[11px] font-semibold border transition-colors ${
+                                activeColorMode === cm
+                                  ? 'bg-[#2962FF]/20 border-[#2962FF] text-white'
+                                  : 'bg-[#14171F] border-[#2A2E39] text-[#9598A1] hover:text-white'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <StepperNumber
                         label="Visual Opacity %"
-                        value={Number(selectedInd.params.opacity ?? 75)}
+                        value={Number(selectedInd.params.opacity ?? 80)}
                         min={20}
                         max={100}
                         step={5}
@@ -1027,26 +1084,6 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                           })
                         }
                       />
-                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#1A1D24] border border-[#2A2E39]">
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold text-[#F2F2F2]">
-                            Exact Price Tags
-                          </div>
-                          <div className="text-[10px] text-[#9598A1] truncate">
-                            Show e.g. 4H KEY R · 3670.78
-                          </div>
-                        </div>
-                        <SwitchToggle
-                          size="sm"
-                          checked={selectedInd.params.showPriceTag !== false}
-                          ariaLabel="Exact Price Tags"
-                          onChange={(v) =>
-                            updateIndicator(selectedInd.id, {
-                              params: { ...selectedInd.params, showPriceTag: v },
-                            })
-                          }
-                        />
-                      </div>
                     </div>
                   </div>
 
@@ -1059,7 +1096,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     >
                       <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold text-[#CBD5E1]">
                         <SlidersHorizontal className="w-3.5 h-3.5 text-[#7CA8FF]" />
-                        Advanced Settings (Optional Overrides, Colors &amp; Level Filters)
+                        Advanced Aura Rules, Level Filters &amp; Timeframes
                       </span>
                       {msnrAdvancedOpen ? (
                         <ChevronDown className="w-4 h-4 text-[#8B909B]" />
@@ -1070,239 +1107,84 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
                     {msnrAdvancedOpen && (
                       <div className="p-3.5 pt-2 border-t border-white/[0.07] space-y-4">
-                        {/* Workflow Mode & MTF Projection */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-1.5">
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                              Workflow Mode
-                            </div>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {(
-                                [
-                                  ['topdown', 'Top-Down Refine'],
-                                  ['all', 'Full Map'],
-                                ] as const
-                              ).map(([modeId, title]) => {
-                                const active =
-                                  String(selectedInd.params.focusMode ?? 'topdown') === modeId;
-                                return (
-                                  <button
-                                    key={modeId}
-                                    type="button"
-                                    onClick={() =>
-                                      updateIndicator(selectedInd.id, {
-                                        params: { ...selectedInd.params, focusMode: modeId },
-                                      })
-                                    }
-                                    className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
-                                      active
-                                        ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
-                                        : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
-                                    }`}
-                                  >
-                                    {title}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                              Multi-Timeframe Sync
-                            </div>
-                            <div className="grid grid-cols-3 gap-1">
-                              {(
-                                [
-                                  ['auto', 'Auto'],
-                                  ['custom', 'Custom'],
-                                  ['off', 'Single TF'],
-                                ] as const
-                              ).map(([modeId, label]) => {
-                                const active =
-                                  String(selectedInd.params.mtfMode ?? 'auto') === modeId;
-                                return (
-                                  <button
-                                    key={modeId}
-                                    type="button"
-                                    onClick={() =>
-                                      updateIndicator(selectedInd.id, {
-                                        params: { ...selectedInd.params, mtfMode: modeId },
-                                      })
-                                    }
-                                    className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold border transition-colors ${
-                                      active
-                                        ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
-                                        : 'bg-[#161920] border-[#2A2E39] text-[#9598A1] hover:text-[#DBDBDB]'
-                                    }`}
-                                  >
-                                    {label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-
-                        {String(selectedInd.params.mtfMode ?? 'auto') === 'custom' && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {(['1H', '4H', '1D', '1W', '1M'] as const).map((tf) => {
-                              const key = `mtf${tf}`;
-                              const on = Boolean(selectedInd.params[key]);
-                              return (
-                                <button
-                                  key={tf}
-                                  type="button"
-                                  onClick={() =>
-                                    updateIndicator(selectedInd.id, {
-                                      params: { ...selectedInd.params, [key]: !on },
-                                    })
-                                  }
-                                  className={`px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors ${
-                                    on
-                                      ? 'bg-[#0EA5E9]/20 border-[#0EA5E9]/60 text-[#38BDF8]'
-                                      : 'bg-[#161920] border-[#2A2E39] text-[#787B86] hover:text-[#DBDBDB]'
-                                  }`}
-                                >
-                                  {tf}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Level Types & Colors */}
-                        <div className="space-y-2">
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
-                            Unused Key Level Types &amp; Colors
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {[
-                              {
-                                key: 'showSR',
-                                label: 'R / S (A & V Turns)',
-                                hint: 'Exact close/body peaks & valleys',
-                                colorKey: 'resistance',
-                                defaultCol: '#F23645',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showFlip',
-                                label: 'RBS / SBR Flips',
-                                hint: 'Role reversal after body break',
-                                colorKey: 'flip',
-                                defaultCol: '#29B6F6',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showGap',
-                                label: 'GAP Levels',
-                                hint: 'Open-away-from-close price gaps',
-                                colorKey: 'gap',
-                                defaultCol: '#FF9800',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showOcl',
-                                label: 'OCL Boundary',
-                                hint: '2-candle momentum open-close',
-                                colorKey: 'ocl',
-                                defaultCol: '#AB47BC',
-                                defaultOn: true,
-                              },
-                              {
-                                key: 'showQm',
-                                label: 'Quasimodo (QM)',
-                                hint: 'Left shoulder after head sweep',
-                                colorKey: 'qm',
-                                defaultCol: '#FBC02D',
-                                defaultOn: true,
-                              },
-                            ].map((item) => {
-                              const checked =
-                                selectedInd.params[item.key] === undefined
-                                  ? item.defaultOn
-                                  : Boolean(selectedInd.params[item.key]);
-                              const colorVal = selectedInd.colors[item.colorKey] || item.defaultCol;
-                              const safeHex = /^#[0-9a-fA-F]{6}$/.test(colorVal)
-                                ? colorVal
-                                : item.defaultCol;
-                              return (
-                                <div
-                                  key={item.key}
-                                  className={`flex items-center justify-between gap-2 p-2 rounded-lg border transition-colors ${
-                                    checked
-                                      ? 'bg-[#1A1D24] border-[#343947]'
-                                      : 'bg-[#161920] border-[#252934] opacity-70'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <label
-                                      title={`Pick color for ${item.label}`}
-                                      className="w-4 h-4 rounded-full border border-white/25 cursor-pointer shrink-0"
-                                      style={{ backgroundColor: safeHex }}
-                                    >
-                                      <input
-                                        type="color"
-                                        value={safeHex}
-                                        onChange={(e) =>
-                                          updateIndicator(selectedInd.id, {
-                                            colors: {
-                                              ...selectedInd.colors,
-                                              [item.colorKey]: e.target.value,
-                                            },
-                                          })
-                                        }
-                                        className="sr-only"
-                                      />
-                                    </label>
-                                    <div className="min-w-0">
-                                      <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
-                                        {item.label}
-                                      </div>
-                                      <div className="text-[10px] text-[#9598A1] truncate">
-                                        {item.hint}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <SwitchToggle
-                                    size="sm"
-                                    checked={checked}
-                                    ariaLabel={item.label}
-                                    onChange={(v) =>
-                                      updateIndicator(selectedInd.id, {
-                                        params: { ...selectedInd.params, [item.key]: v },
-                                      })
-                                    }
-                                  />
-                                </div>
-                              );
-                            })}
-                            <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {[
+                            { key: 'enforce50Filter', label: '50% Premium / Discount Filter', hint: 'Buy <50% · Sell >50% (Lectures 6/10)' },
+                            { key: 'enforceTurtleSoupAV', label: 'Mandatory A/V Turtle Soup', hint: 'Require 2/3-candle wick sweep (Lectures 1/3/7)' },
+                            { key: 'enforceLiquidityInvalidation', label: 'Liquidity Invalidation', hint: 'Invalidate untouched level after nearby sweep reversal' },
+                            { key: 'showPriceTag', label: 'Exact Price Tags', hint: 'Show e.g. 4H ★ QML+OCL · 3670.50' },
+                          ].map((opt) => (
+                            <div key={opt.key} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
                               <div className="min-w-0">
-                                <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">
-                                  Timeframe Prefix
-                                </div>
-                                <div className="text-[10px] text-[#9598A1] truncate">
-                                  Show e.g. 4H KEY / 15m REF
-                                </div>
+                                <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">{opt.label}</div>
+                                <div className="text-[10px] text-[#9598A1] truncate">{opt.hint}</div>
                               </div>
                               <SwitchToggle
                                 size="sm"
-                                checked={selectedInd.params.showTimeframeTag !== false}
-                                ariaLabel="Timeframe Prefix"
+                                checked={selectedInd.params[opt.key] !== false}
+                                ariaLabel={opt.label}
                                 onChange={(v) =>
                                   updateIndicator(selectedInd.id, {
-                                    params: { ...selectedInd.params, showTimeframeTag: v },
+                                    params: { ...selectedInd.params, [opt.key]: v },
                                   })
                                 }
                               />
                             </div>
-                          </div>
+                          ))}
                         </div>
 
-                        {/* Manual Overrides & Support Color */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {[
+                            { key: 'showAV', label: 'A & V Levels (TS)', hint: 'Body peak/valley with wick sweep' },
+                            { key: 'showOcl', label: 'Same-Color OCL (+FVG)', hint: '2 same-color candles (OB+FVG boosted)' },
+                            { key: 'showFlip', label: 'RBS / SBR Flips (+FVG)', hint: 'Body-close flips with FVG boost' },
+                            { key: 'showQml', label: 'Alchemist QML (+OCL)', hint: 'Unmitigated body-MSS left shoulder' },
+                            { key: 'showCe05', label: '0.5 CE Wick Midpoint', hint: 'Lecture 9 Hammer / Engulfing 50% wick' },
+                            { key: 'showTimeframeTag', label: 'Timeframe Prefix', hint: 'Show 4H / 1H / 15m tag on right' },
+                          ].map((item) => (
+                            <div key={item.key} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">{item.label}</div>
+                                <div className="text-[10px] text-[#9598A1] truncate">{item.hint}</div>
+                              </div>
+                              <SwitchToggle
+                                size="sm"
+                                checked={selectedInd.params[item.key] !== false}
+                                ariaLabel={item.label}
+                                onChange={(v) =>
+                                  updateIndicator(selectedInd.id, {
+                                    params: { ...selectedInd.params, [item.key]: v },
+                                  })
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">MTF Sync</div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(['auto', 'custom', 'off'] as const).map((m) => (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() =>
+                                    updateIndicator(selectedInd.id, {
+                                      params: { ...selectedInd.params, mtfMode: m },
+                                    })
+                                  }
+                                  className={`py-1.5 rounded text-[10.5px] font-semibold border ${
+                                    String(selectedInd.params.mtfMode ?? 'auto') === m
+                                      ? 'bg-[#2962FF]/20 border-[#2962FF] text-white'
+                                      : 'bg-[#161920] border-[#2A2E39] text-[#9598A1]'
+                                  }`}
+                                >
+                                  {m === 'off' ? 'Single' : m === 'custom' ? 'Custom' : 'Auto'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                           <StepperNumber
                             label="Swing Override (0=Auto)"
                             value={Number(selectedInd.params.swingLength ?? 0)}
@@ -1314,46 +1196,433 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                               })
                             }
                           />
-                          <StepperNumber
-                            label="Max Levels (Full Map)"
-                            value={Number(selectedInd.params.maxLevels ?? 12)}
-                            min={3}
-                            max={40}
-                            onChange={(v) =>
-                              updateIndicator(selectedInd.id, {
-                                params: { ...selectedInd.params, maxLevels: v },
-                              })
-                            }
-                          />
-                          <StepperNumber
-                            label="HTF / TF Cap"
-                            value={Number(selectedInd.params.mtfMaxPerTf ?? 6)}
-                            min={1}
-                            max={15}
-                            onChange={(v) =>
-                              updateIndicator(selectedInd.id, {
-                                params: { ...selectedInd.params, mtfMaxPerTf: v },
-                              })
-                            }
-                          />
-                          <div className="flex items-center bg-[#1A1D24] border border-[#2A2E39] rounded-md p-2">
-                            <ColorSwatchChip
-                              label="Support"
-                              value={selectedInd.colors.support || '#089981'}
-                              onChange={(v) =>
-                                updateIndicator(selectedInd.id, {
-                                  colors: { ...selectedInd.colors, support: v },
-                                })
-                              }
-                            />
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">Sensitivity</div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(['tight', 'auto', 'major'] as const).map((p) => (
+                                <button
+                                  key={p}
+                                  type="button"
+                                  onClick={() =>
+                                    updateIndicator(selectedInd.id, {
+                                      params: { ...selectedInd.params, sensitivityPreset: p, swingLength: 0 },
+                                    })
+                                  }
+                                  className={`py-1.5 rounded text-[10.5px] font-semibold border capitalize ${
+                                    String(selectedInd.params.sensitivityPreset ?? 'auto') === p
+                                      ? 'bg-[#2962FF]/20 border-[#2962FF] text-white'
+                                      : 'bg-[#161920] border-[#2A2E39] text-[#9598A1]'
+                                  }`}
+                                >
+                                  {p}
+                                </button>
+                              ))}
+                            </div>
                           </div>
                         </div>
+
+                        {String(selectedInd.params.mtfMode ?? 'auto') === 'custom' && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {(['15m', '30m', '1H', '4H', '1D', '1W', '1M'] as const).map((tf) => {
+                              const k = `mtf${tf}`;
+                              const on = Boolean(selectedInd.params[k]);
+                              return (
+                                <button
+                                  key={tf}
+                                  type="button"
+                                  onClick={() =>
+                                    updateIndicator(selectedInd.id, {
+                                      params: { ...selectedInd.params, [k]: !on },
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 rounded text-[11px] font-semibold border ${
+                                    on
+                                      ? 'bg-[#0EA5E9]/20 border-[#0EA5E9]/60 text-[#38BDF8]'
+                                      : 'bg-[#161920] border-[#2A2E39] text-[#787B86]'
+                                  }`}
+                                >
+                                  {tf}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
               );
             })()
+          ) : selectedInd.type === 'fvg_mtf' ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                    Auto-Delete Fill Mode
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['close', 'Body Close'],
+                        ['wick', 'Wick Fill'],
+                        ['ce', '50% CE'],
+                      ] as const
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, fillMode: id },
+                          })
+                        }
+                        className={`py-1.5 rounded text-[11px] font-semibold border ${
+                          String(selectedInd.params.fillMode ?? 'close') === id
+                            ? 'bg-[#2962FF]/20 border-[#2962FF] text-white'
+                            : 'bg-[#161920] border-[#2A2E39] text-[#9598A1]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                    Multi-Timeframe Projection
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['auto', 'custom', 'off'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, mtfMode: m },
+                          })
+                        }
+                        className={`py-1.5 rounded text-[11px] font-semibold border ${
+                          String(selectedInd.params.mtfMode ?? 'auto') === m
+                            ? 'bg-[#2962FF]/20 border-[#2962FF] text-white'
+                            : 'bg-[#161920] border-[#2A2E39] text-[#9598A1]'
+                        }`}
+                      >
+                        {m === 'off' ? 'Single' : m === 'custom' ? 'Custom' : 'Auto'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {String(selectedInd.params.mtfMode ?? 'auto') === 'custom' && (
+                <div className="flex flex-wrap gap-1.5">
+                  {(['15m', '30m', '1H', '4H', '1D'] as const).map((tf) => {
+                    const k = `mtf${tf}`;
+                    const on = Boolean(selectedInd.params[k]);
+                    return (
+                      <button
+                        key={tf}
+                        type="button"
+                        onClick={() =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, [k]: !on },
+                          })
+                        }
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold border ${
+                          on
+                            ? 'bg-[#0EA5E9]/20 border-[#0EA5E9]/60 text-[#38BDF8]'
+                            : 'bg-[#161920] border-[#2A2E39] text-[#787B86]'
+                        }`}
+                      >
+                        {tf}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  { key: 'showIfvg', label: 'Inversion FVG (iFVG)', hint: 'Flip broken FVG into opposing zone' },
+                  { key: 'showCeMidline', label: '50% CE Midline', hint: 'Dashed midpoint inside each FVG' },
+                ].map((opt) => (
+                  <div key={opt.key} className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[#F2F2F2]">{opt.label}</div>
+                      <div className="text-[10px] text-[#9598A1]">{opt.hint}</div>
+                    </div>
+                    <SwitchToggle
+                      size="sm"
+                      checked={selectedInd.params[opt.key] !== false}
+                      ariaLabel={opt.label}
+                      onChange={(v) =>
+                        updateIndicator(selectedInd.id, {
+                          params: { ...selectedInd.params, [opt.key]: v },
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <StepperNumber
+                  label="Max / TF"
+                  value={Number(selectedInd.params.maxZonesPerTf ?? 5)}
+                  min={1}
+                  max={15}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, maxZonesPerTf: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Min ATR"
+                  value={Number(selectedInd.params.minGapAtr ?? 0.15)}
+                  min={0}
+                  max={1.5}
+                  step={0.05}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, minGapAtr: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Opacity %"
+                  value={Number(selectedInd.params.opacity ?? 65)}
+                  min={20}
+                  max={100}
+                  step={5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, opacity: v },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : selectedInd.type === 'ict_killzones_pivots' ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  { key: 'showAsia', label: 'Asia Killzone', hint: '20:00–00:00 NY', defaultOn: true },
+                  { key: 'showLondon', label: 'London Killzone', hint: '02:00–05:00 NY', defaultOn: true },
+                  { key: 'showNyAm', label: 'NY AM Killzone', hint: '08:30–11:00 NY', defaultOn: true },
+                  { key: 'showNyLunch', label: 'NY Lunch', hint: '12:00–13:00 NY', defaultOn: false },
+                  { key: 'showNyPm', label: 'NY PM Killzone', hint: '13:30–16:00 NY', defaultOn: true },
+                  { key: 'showSessionHl', label: 'Session High / Low Lines', hint: 'Extend until swept', defaultOn: true },
+                  { key: 'showDailyPivots', label: 'Daily Pivots (PDH / PDL / DO)', hint: 'Previous Day H/L & Daily Open', defaultOn: true },
+                  { key: 'showWeeklyPivots', label: 'Weekly Pivots (PWH / PWL / WO)', hint: 'Previous Week H/L & Weekly Open', defaultOn: true },
+                  { key: 'showIdr2575', label: 'Aura IDR 25% / 75% Bias', hint: 'Lecture 6 Prev Day 25% Buy / 75% Sell', defaultOn: true },
+                ].map((opt) => {
+                  const checked =
+                    selectedInd.params[opt.key] === undefined
+                      ? opt.defaultOn
+                      : Boolean(selectedInd.params[opt.key]);
+                  return (
+                    <div key={opt.key} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold text-[#F2F2F2] truncate">{opt.label}</div>
+                        <div className="text-[10px] text-[#9598A1] truncate">{opt.hint}</div>
+                      </div>
+                      <SwitchToggle
+                        size="sm"
+                        checked={checked}
+                        ariaLabel={opt.label}
+                        onChange={(v) =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, [opt.key]: v },
+                          })
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <StepperNumber
+                  label="Days Shown"
+                  value={Number(selectedInd.params.maxDays ?? 2)}
+                  min={1}
+                  max={7}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, maxDays: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Opacity %"
+                  value={Number(selectedInd.params.opacity ?? 65)}
+                  min={20}
+                  max={100}
+                  step={5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, opacity: v },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : selectedInd.type === 'aura_liquidity_crt' ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  { key: 'showEqhEql', label: 'EQH / EQL Pools', hint: 'Same-structure equal H/L (★ same color)' },
+                  { key: 'showStopHunt', label: 'Stop Hunt Liquidity (SH X)', hint: 'Sweep + body MSS (≥15m only)' },
+                  { key: 'showIdmVoid', label: 'IDM Liquidity Voids', hint: 'Clean displacement origin with no IDM' },
+                  { key: 'showHtfCrt', label: 'HTF CRT (4H / 1D / 1W)', hint: 'CRT targets + Lecture 12 FVG confirmation' },
+                ].map((opt) => (
+                  <div key={opt.key} className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[#F2F2F2]">{opt.label}</div>
+                      <div className="text-[10px] text-[#9598A1]">{opt.hint}</div>
+                    </div>
+                    <SwitchToggle
+                      size="sm"
+                      checked={selectedInd.params[opt.key] !== false}
+                      ariaLabel={opt.label}
+                      onChange={(v) =>
+                        updateIndicator(selectedInd.id, {
+                          params: { ...selectedInd.params, [opt.key]: v },
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <StepperNumber
+                  label="Swing Length"
+                  value={Number(selectedInd.params.swingLength ?? 3)}
+                  min={2}
+                  max={6}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, swingLength: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Opacity %"
+                  value={Number(selectedInd.params.opacity ?? 75)}
+                  min={20}
+                  max={100}
+                  step={5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, opacity: v },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : selectedInd.type === 'smt_divergence' ? (
+            <div className="space-y-4">
+              <div className="rounded-lg bg-[#14171F] border border-white/[0.07] p-3 text-[11px] text-[#CBD5E1]">
+                Automatically compares the active chart against its correlated twin (e.g. <strong>XAUUSD ↔ XAGUSD</strong>, <strong>EURUSD ↔ GBPUSD</strong>, <strong>NAS100 ↔ SPX500</strong>) and plots Bearish/Bullish SMT divergence whenever one pair sweeps a swing while the twin keeps it protected.
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <StepperNumber
+                  label="Swing Length"
+                  value={Number(selectedInd.params.swingLength ?? 3)}
+                  min={2}
+                  max={6}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, swingLength: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Max Signals"
+                  value={Number(selectedInd.params.maxSignals ?? 4)}
+                  min={1}
+                  max={10}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, maxSignals: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Opacity %"
+                  value={Number(selectedInd.params.opacity ?? 85)}
+                  min={20}
+                  max={100}
+                  step={5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, opacity: v },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ) : selectedInd.type === 'aura_entry_confirm' ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {[
+                  { key: 'show50Fib', label: 'Auto External 50% Fib', hint: '0 / 0.50 / 1.0 Premium & Discount divider' },
+                  { key: 'require50Filter', label: 'Strict 50% P/D Filter', hint: 'Buy <50% · Sell >50% only' },
+                  { key: 'showSignals', label: '3-Step Entry Arrows', hint: 'Tap → Rejection/Engulfing → Body MSS' },
+                  { key: 'showSlTp', label: 'SL & Target Ticks', hint: 'Sweep-wick SL & 2.5R structural target' },
+                ].map((opt) => (
+                  <div key={opt.key} className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-[#F2F2F2]">{opt.label}</div>
+                      <div className="text-[10px] text-[#9598A1]">{opt.hint}</div>
+                    </div>
+                    <SwitchToggle
+                      size="sm"
+                      checked={selectedInd.params[opt.key] !== false}
+                      ariaLabel={opt.label}
+                      onChange={(v) =>
+                        updateIndicator(selectedInd.id, {
+                          params: { ...selectedInd.params, [opt.key]: v },
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <StepperNumber
+                  label="Swing Length"
+                  value={Number(selectedInd.params.swingLength ?? 3)}
+                  min={2}
+                  max={6}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, swingLength: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Max Signals"
+                  value={Number(selectedInd.params.maxSignals ?? 4)}
+                  min={1}
+                  max={8}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, maxSignals: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Opacity %"
+                  value={Number(selectedInd.params.opacity ?? 80)}
+                  min={20}
+                  max={100}
+                  step={5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, opacity: v },
+                    })
+                  }
+                />
+              </div>
+            </div>
           ) : selectedInd.type === 'volume_profile_nodes' ? (
             <div className="space-y-4">
               {/* Profile Scope Mode */}
@@ -1704,6 +1973,21 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                       key: 'showProtectedLevel',
                       label: 'Strong / Weak Levels',
                       hint: 'Live protected low/high & confirmed target',
+                    },
+                    {
+                      key: 'showObFvg',
+                      label: 'Lecture 7 OB + FVG Zones',
+                      hint: 'Unmitigated OB adjacent to FVG + OCL line',
+                    },
+                    {
+                      key: 'showEquilibrium50',
+                      label: '50% Premium / Discount EQ',
+                      hint: 'Active SMC dealing-range equilibrium line',
+                    },
+                    {
+                      key: 'enforce50Ob',
+                      label: 'Strict 50% OB Filter',
+                      hint: 'Demand OB <50% · Supply OB >50% only',
                     },
                     {
                       key: 'showLabels',

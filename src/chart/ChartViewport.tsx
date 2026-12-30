@@ -102,7 +102,8 @@ import {
 import {
   getParentHtf,
   getSmtTwinConfig,
-  resolveMsnrHigherTimeframes,
+  resolveAuraMsnrHigherTimeframes,
+  resolveFvgHigherTimeframes,
   type HtfPoiContext,
   type SmtContext,
 } from '../indicators/priceAction';
@@ -1415,11 +1416,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   const redrawOverlayRef = useRef(redrawOverlay);
   redrawOverlayRef.current = redrawOverlay;
 
-  // SMT Divergence twin candle loader (loads ONLY when alchemist_entries is visible with requireSmt !== false)
+  // SMT Divergence twin candle loader (loads when smt_divergence or alchemist_entries with SMT is visible)
   const smtNeedsLoad = useMemo(() => {
     if (hideIndicators) return false;
     return indicators.some(
-      (i) => i.visible && i.type === 'alchemist_entries' && i.params.requireSmt !== false
+      (i) =>
+        i.visible &&
+        (i.type === 'smt_divergence' ||
+          (i.type === 'alchemist_entries' && i.params.requireSmt !== false))
     );
   }, [indicators, hideIndicators]);
 
@@ -1432,14 +1436,31 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     return needs ? getParentHtf(pane.timeframe) : null;
   }, [indicators, hideIndicators, pane.timeframe]);
 
-  // Multi-Timeframe MSNR Key Levels loader (canonical HTF windows for 0.00-cent cross-chart parity)
+  // Canonical Multi-Timeframe candle loader (shared by MSNR, FVG MTF, Killzones Pivots, Liquidity/CRT, and Entry Confirm)
   const msnrHigherTfsKey = useMemo(() => {
     if (hideIndicators) return '';
     const tfSet = new Set<Timeframe>();
     for (const ind of indicators) {
-      if (!ind.visible || ind.type !== 'msnr_key_levels') continue;
-      for (const tf of resolveMsnrHigherTimeframes(ind.params, pane.timeframe)) {
-        tfSet.add(tf);
+      if (!ind.visible) continue;
+      if (ind.type === 'msnr_key_levels' || ind.type === 'aura_entry_confirm') {
+        for (const tf of resolveAuraMsnrHigherTimeframes(ind.params, pane.timeframe)) {
+          tfSet.add(tf);
+        }
+      } else if (ind.type === 'fvg_mtf') {
+        for (const tf of resolveFvgHigherTimeframes(ind.params, pane.timeframe)) {
+          tfSet.add(tf);
+        }
+      } else if (ind.type === 'ict_killzones_pivots') {
+        if (ind.params.showDailyPivots !== false || Boolean(ind.params.showIdr2575)) {
+          tfSet.add('1D');
+        }
+        if (ind.params.showWeeklyPivots !== false) {
+          tfSet.add('1W');
+        }
+      } else if (ind.type === 'aura_liquidity_crt' && ind.params.showHtfCrt !== false) {
+        tfSet.add('4H');
+        tfSet.add('1D');
+        tfSet.add('1W');
       }
     }
     return Array.from(tfSet).sort().join(',');

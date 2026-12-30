@@ -901,3 +901,141 @@ export function calcInducementStructure(
     provisionalExtreme: !idmSweptInLeg ? legExtreme : null,
   };
 }
+
+export interface AuraSmcOrderBlock {
+  id: string;
+  side: 'bull' | 'bear';
+  top: number;
+  bottom: number;
+  /** Exact OCL open-close boundary between the OB candle and the FVG impulse candle (Lecture 7). */
+  oclBoundary: number;
+  originIndex: number;
+  originTime: number;
+  label: string;
+}
+
+export interface AuraSmcRefinements {
+  /** Active SMC leg 50% Premium/Discount equilibrium between Protected Strong level & Target/Extreme. */
+  equilibrium50: {
+    price: number;
+    startTime: number;
+    legHigh: number;
+    legLow: number;
+  } | null;
+  /** Strictly unmitigated Lecture 7 Order Blocks backed by an adjacent FVG on the correct side of 50%. */
+  orderBlocks: AuraSmcOrderBlock[];
+}
+
+/**
+ * Aura Forex Lecture 7 SMC Refinement Layer (strictly zero-lookahead):
+ *   1. Computes the 50% Premium / Discount equilibrium of the active SMC dealing range.
+ *   2. Identifies strictly UNMITIGATED Order Blocks paired with an immediately adjacent 3-candle FVG
+ *      (Sarvesh / Aura Lecture 7 definition) on the correct side of 50% (<50% Bull OB, >50% Bear OB),
+ *      preferring the Extreme and First valid OB beyond 50%.
+ */
+export function calcAuraSmcRefinements(
+  candles: Candle[],
+  res: InducementResult,
+  options: { maxOrderBlocks?: number; enforce50Filter?: boolean } = {}
+): AuraSmcRefinements {
+  const n = candles.length;
+  if (n < 6 || !res.protectedLevel) {
+    return { equilibrium50: null, orderBlocks: [] };
+  }
+
+  const maxObs = Math.max(1, Math.min(4, Math.round(options.maxOrderBlocks ?? 2)));
+  const enforce50 = options.enforce50Filter !== false;
+  const opp = res.confirmedTarget ?? res.provisionalExtreme;
+
+  let equilibrium50: AuraSmcRefinements['equilibrium50'] = null;
+  if (opp) {
+    const legHigh = Math.max(res.protectedLevel.price, opp.price);
+    const legLow = Math.min(res.protectedLevel.price, opp.price);
+    if (legHigh > legLow) {
+      equilibrium50 = {
+        price: (legHigh + legLow) / 2,
+        startTime: Math.min(res.protectedLevel.time, opp.time),
+        legHigh,
+        legLow,
+      };
+    }
+  }
+
+  const candidates: AuraSmcOrderBlock[] = [];
+  const scanStart = Math.max(1, Math.min(res.protectedLevel.index, n - 120));
+
+  for (let i = scanStart; i < n - 2; i++) {
+    const ob = candles[i];
+    const imp = candles[i + 1];
+    const c3 = candles[i + 2];
+
+    // Bullish OB + FVG: ob is adjacent candle below bullish FVG (ob.high < c3.low) with bullish impulse
+    const isBullObFvg = imp.close > imp.open && ob.high < c3.low;
+    // Bearish OB + FVG: ob is adjacent candle above bearish FVG (ob.low > c3.high) with bearish impulse
+    const isBearObFvg = imp.close < imp.open && ob.low > c3.high;
+    if (!isBullObFvg && !isBearObFvg) continue;
+
+    const side: 'bull' | 'bear' = isBullObFvg ? 'bull' : 'bear';
+    if (res.trend === 'bullish' && side !== 'bull') continue;
+    if (res.trend === 'bearish' && side !== 'bear') continue;
+
+    const top = Math.max(ob.open, ob.close, isBullObFvg ? ob.high : ob.high);
+    const bottom = Math.min(ob.open, ob.close, isBullObFvg ? ob.low : ob.low);
+    const oclBoundary = ob.close;
+
+    // 50% Premium / Discount filter
+    if (enforce50 && equilibrium50) {
+      const mid = (top + bottom) / 2;
+      if (side === 'bull' && mid > equilibrium50.price) continue;
+      if (side === 'bear' && mid < equilibrium50.price) continue;
+    }
+
+    // Strictly UNMITIGATED check: must not have been tapped/broken after FVG formed (bar i+2)
+    let mitigated = false;
+    for (let j = i + 3; j < n; j++) {
+      if (side === 'bull') {
+        if (candles[j].low <= top) {
+          mitigated = true;
+          break;
+        }
+      } else {
+        if (candles[j].high >= bottom) {
+          mitigated = true;
+          break;
+        }
+      }
+    }
+    if (mitigated) continue;
+
+    // Must sit on active reaction side of live close
+    const lastClose = candles[n - 1].close;
+    if (side === 'bull' && lastClose <= top) continue;
+    if (side === 'bear' && lastClose >= bottom) continue;
+
+    candidates.push({
+      id: `SMC_OB_${side}_${i}`,
+      side,
+      top,
+      bottom,
+      oclBoundary,
+      originIndex: i,
+      originTime: ob.time,
+      label: side === 'bull' ? 'OB+FVG (Demand)' : 'OB+FVG (Supply)',
+    });
+  }
+
+  // Aura Lecture 1 & 10: keep First (nearest 50%/price) and Extreme (furthest toward protected level)
+  if (candidates.length <= maxObs) {
+    return { equilibrium50, orderBlocks: candidates };
+  }
+  const ordered = [...candidates].sort((a, b) =>
+    a.side === 'bull' ? b.top - a.top : a.bottom - b.bottom
+  );
+  const picked =
+    maxObs === 1
+      ? [ordered[0]]
+      : [ordered[0], ordered[ordered.length - 1]];
+
+  return { equilibrium50, orderBlocks: picked };
+}
+
