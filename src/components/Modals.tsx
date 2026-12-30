@@ -832,9 +832,9 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {selectedCatalog.type === 'msnr_key_levels' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    ['7 Unused Aura Key Levels', 'A/V (mandatory Turtle Soup), same-color OCL (+FVG), RBS/SBR, QML & 0.5 CE'],
+                    ['7 Unused Aura Key Levels', 'HTF A/V (Turtle Soup), RBS/SBR, same-color OCL (+FVG), QML & 0.5 CE'],
                     ['50% Filter + First & Last', 'Discards middle clutter — marks First & Last/Apex beyond 50% (or Best 1)'],
-                    ['Skip-1-TF & Direction Refine', '1W→4H, 1D→1H, 4H→30m, 1H→15m, 30m→5m (below HTF for Buy, above for Sell)'],
+                    ['HTF → LTF Any-Level Refine', 'Once HTF A/V+TS is set, refines on LTF with best matching A, V, RBS, SBR, OCL, QML or CE'],
                     ['Per-TF Color Coding', 'Lecture 4 fixed TF colors (or Type colors) with 0.00¢ cross-chart parity'],
                   ].map(([title, sub]) => (
                     <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
@@ -1110,7 +1110,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {[
                             { key: 'enforce50Filter', label: '50% Premium / Discount Filter', hint: 'Buy <50% · Sell >50% (Lectures 6/10)' },
-                            { key: 'enforceTurtleSoupAV', label: 'Mandatory A/V Turtle Soup', hint: 'Require 2/3-candle wick sweep (Lectures 1/3/7)' },
+                            { key: 'enforceTurtleSoupAV', label: 'HTF A/V Turtle Soup', hint: 'HTF A/V needs wick sweep; LTF refines with any matching level' },
                             { key: 'enforceLiquidityInvalidation', label: 'Liquidity Invalidation', hint: 'Invalidate untouched level after nearby sweep reversal' },
                             { key: 'showPriceTag', label: 'Exact Price Tags', hint: 'Show e.g. 4H ★ QML+OCL · 3670.50' },
                           ].map((opt) => (

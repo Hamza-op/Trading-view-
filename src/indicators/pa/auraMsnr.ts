@@ -616,62 +616,62 @@ export function calcAuraSingleTfKeyLevels(
             hasEngulfing,
             hasFvg: false,
             hasQmlOclConfluence: false,
-            auraScore: hasEngulfing ? 74 : 62,
+            auraScore: (hasEngulfing ? 74 : 62) + (p.hasTurtleSoup ? 6 : 0),
             label: p.isHigh ? 'A' : 'V',
-            strengthTag: hasEngulfing ? 'ENG' : undefined,
+            strengthTag: hasEngulfing ? 'ENG' : p.hasTurtleSoup ? 'TS' : undefined,
           });
         }
       }
+    }
 
-      // RBS / SBR (Lecture 2 & 7): body close breaks valid A/V -> flips role; FVG boosts strength!
-      if (showFlip) {
-        let breakIdx = -1;
-        for (let j = p.turnEndIdx + 1; j < n; j++) {
-          if (p.isHigh ? candles[j].close > p.price : candles[j].close < p.price) {
-            breakIdx = j;
-            break;
-          }
+    // RBS / SBR (Lecture 2 & 7): body close breaks any A/V pivot -> flips role (NEVER requires Turtle Soup!)
+    if (showFlip) {
+      let breakIdx = -1;
+      for (let j = p.turnEndIdx + 1; j < n; j++) {
+        if (p.isHigh ? candles[j].close > p.price : candles[j].close < p.price) {
+          breakIdx = j;
+          break;
         }
-        if (breakIdx >= 0) {
-          const breakBar = candles[breakIdx];
-          const flipSide: 'bull' | 'bear' = p.isHigh ? 'bull' : 'bear';
-          const flipInv =
-            flipSide === 'bull'
-              ? Math.min(p.price, breakBar.low)
-              : Math.max(p.price, breakBar.high);
-          const flipUnused = isStrictlyUnusedAuraLevel(
-            candles,
-            breakIdx,
-            p.price,
-            flipSide,
-            flipInv,
-            getAtr(breakIdx),
-            enforceLiquidityInvalidation
-          );
-          if (flipUnused) {
-            const hasFvg = hasNearbyFvg(candles, breakIdx, flipSide);
-            rawLevels.push({
-              id: `${timeframe}:${flipSide === 'bull' ? 'RBS' : 'SBR'}_${p.idx}_${breakIdx}`,
-              kind: flipSide === 'bull' ? 'RBS' : 'SBR',
-              side: flipSide,
-              price: p.price,
-              invalidationPrice: flipInv,
-              originIdx: p.idx,
-              originTime: p.time,
-              confirmIdx: breakIdx,
-              confirmTime: breakBar.time,
-              timeframe,
-              used: false,
-              invalidated: false,
-              hasTurtleSoup: p.hasTurtleSoup,
-              hasEngulfing: false,
-              hasFvg,
-              hasQmlOclConfluence: false,
-              auraScore: hasFvg ? 81 : 66,
-              label: flipSide === 'bull' ? 'RBS' : 'SBR',
-              strengthTag: hasFvg ? '+FVG' : undefined,
-            });
-          }
+      }
+      if (breakIdx >= 0) {
+        const breakBar = candles[breakIdx];
+        const flipSide: 'bull' | 'bear' = p.isHigh ? 'bull' : 'bear';
+        const flipInv =
+          flipSide === 'bull'
+            ? Math.min(p.price, breakBar.low)
+            : Math.max(p.price, breakBar.high);
+        const flipUnused = isStrictlyUnusedAuraLevel(
+          candles,
+          breakIdx,
+          p.price,
+          flipSide,
+          flipInv,
+          getAtr(breakIdx),
+          enforceLiquidityInvalidation
+        );
+        if (flipUnused) {
+          const hasFvg = hasNearbyFvg(candles, breakIdx, flipSide);
+          rawLevels.push({
+            id: `${timeframe}:${flipSide === 'bull' ? 'RBS' : 'SBR'}_${p.idx}_${breakIdx}`,
+            kind: flipSide === 'bull' ? 'RBS' : 'SBR',
+            side: flipSide,
+            price: p.price,
+            invalidationPrice: flipInv,
+            originIdx: p.idx,
+            originTime: p.time,
+            confirmIdx: breakIdx,
+            confirmTime: breakBar.time,
+            timeframe,
+            used: false,
+            invalidated: false,
+            hasTurtleSoup: p.hasTurtleSoup,
+            hasEngulfing: false,
+            hasFvg,
+            hasQmlOclConfluence: false,
+            auraScore: hasFvg ? 81 : 68,
+            label: flipSide === 'bull' ? 'RBS' : 'SBR',
+            strengthTag: hasFvg ? '+FVG' : undefined,
+          });
         }
       }
     }
@@ -1037,13 +1037,12 @@ export function selectAuraWaveLevels(
 /**
  * Full Aura Forex 12-Lecture Multi-Timeframe MSNR Engine:
  *   - Strictly unused levels only (0.00-cent cross-chart parity via `syncHtfCandlesWithLtf`)
- *   - 4H / 1D / 1W / 1M: clean First & Last (or Best 1) unused key levels beyond 50%
- *   - 1H: exact 4H (+ 1D if loaded) key levels + 1H First & Last unused swings
- *   - 30m / 15m / 5m (Entry Refining TFs): Lecture 3 Direction-Based Refining:
- *       * Buys: prefer unused LTF level AT OR BELOW HTF key level
- *       * Sells: prefer unused LTF level AT OR ABOVE HTF key level
- *       * Never refines QML levels (Lecture 12)
- *       * Zero mid-range noise when no valid refinement sits near an HTF level!
+ *   - Step 1 (HTF Anchor — "First Trick"): On HTF (4H / 1D / 1W / 1M), A & V require Turtle Soup
+ *     wick sweep (plus RBS/SBR, same-color OCL, QML, 0.5 CE).
+ *   - Step 2 (HTF -> LTF Refining): Once an HTF anchor exists, stepping down HTF -> LTF
+ *     (4H -> 1H -> 30m -> 15m -> 5m) accepts ANY matching unused LTF level inside/near that
+ *     HTF anchor — including A, V (no second Turtle Soup required!), RBS, SBR, OCL, QML, or 0.5 CE —
+ *     and marks the best possible LTF refinement!
  *   - 1m / 3m: projects 5m/15m/1H/4H cleanly with ZERO <5m micro-noise (Lectures 3 & 12)
  */
 export function calcAuraMultiTimeframeMsnr(
@@ -1073,6 +1072,13 @@ export function calcAuraMultiTimeframeMsnr(
       ? lastAtr
       : Math.max(Math.abs(lastClose) * 0.001, 1e-6);
 
+  // Once HTF already passed the Turtle Soup anchor check, LTF refinement accepts ANY matching
+  // unused level (A, V without a 2nd TS, RBS, SBR, OCL, QML, 0.5 CE)
+  const ltfRefineOptions: AuraMsnrOptions = {
+    ...options,
+    enforceTurtleSoupAV: false,
+  };
+
   const combined: AuraKeyLevel[] = [];
   const addedIds = new Set<string>();
   const pushUnique = (lv: AuraKeyLevel) => {
@@ -1083,21 +1089,50 @@ export function calcAuraMultiTimeframeMsnr(
 
   const htfAnchorLevels: AuraKeyLevel[] = [];
 
-  // 1. Project Higher Timeframes (exact-cent synced with active chart!)
+  // 1. Project Higher Timeframes top-down (exact-cent synced with active chart!)
   for (const htf of uniqueHigherTfs) {
     const rawHtf = htfCandlesByTf[htf];
     if (!rawHtf || rawHtf.length < 6) continue;
     const syncedHtf = syncHtfCandlesWithLtf(rawHtf, activeCandles, htf, symbol);
     if (syncedHtf.length < 6) continue;
 
-    const htfPool = calcAuraSingleTfKeyLevels(syncedHtf, htf, options);
     const htfRank = TF_RANK[htf] ?? 0;
 
-    // Entry-TF projections onto sub-5m charts (15m / 5m) refine HTF anchors; HTF (>30m) act as anchors
     if (htfRank <= TF_RANK['30m'] && htfAnchorLevels.length > 0) {
-      const refined = pickDirectionAlignedRefinements(htfPool, htfAnchorLevels, safeLtfAtr, lastClose);
-      for (const r of refined) pushUnique(r);
+      // Entry-TF projections onto lower charts (30m/15m/5m) refine HTF anchors with ANY matching unused level
+      const refinePool = calcAuraSingleTfKeyLevels(syncedHtf, htf, ltfRefineOptions);
+      const refined = pickBestMatchingRefinements(refinePool, htfAnchorLevels, safeLtfAtr, lastClose);
+      for (const r of refined) {
+        htfAnchorLevels.push(r);
+        pushUnique(r);
+      }
+    } else if (htfRank === TF_RANK['1H'] && htfAnchorLevels.length > 0) {
+      // 1H sitting below 4H/1D: refine 4H/1D anchors with ANY matching 1H level (A/V/RBS/SBR/OCL/QML/CE)
+      // AND also retain clean 1H anchor swings when no 1H refinement already covers that side
+      const refinePool1H = calcAuraSingleTfKeyLevels(syncedHtf, htf, ltfRefineOptions);
+      const refined1H = pickBestMatchingRefinements(refinePool1H, htfAnchorLevels, safeLtfAtr, lastClose);
+      const refinedSides = new Set(refined1H.map((r) => r.side));
+      for (const r of refined1H) {
+        htfAnchorLevels.push(r);
+        pushUnique(r);
+      }
+
+      const strictPool1H = calcAuraSingleTfKeyLevels(syncedHtf, htf, options);
+      const { selected } = selectAuraWaveLevels(strictPool1H, syncedHtf, {
+        selectionMode: selectionMode === 'all' ? 'first_last' : selectionMode,
+        enforce50Filter,
+        maxPerSide: 1,
+      });
+      for (const lv of selected) {
+        if (!refinedSides.has(lv.side)) {
+          htfAnchorLevels.push(lv);
+          pushUnique(lv);
+        }
+      }
     } else {
+      // Primary HTF anchor (4H, 1D, 1W, 1M — or 1H when it is the highest TF loaded):
+      // enforces the "first trick" (A/V with Turtle Soup, plus RBS/SBR/OCL/QML/CE)
+      const htfPool = calcAuraSingleTfKeyLevels(syncedHtf, htf, options);
       const { selected } = selectAuraWaveLevels(htfPool, syncedHtf, {
         selectionMode: selectionMode === 'all' ? 'first_last' : selectionMode,
         enforce50Filter,
@@ -1111,30 +1146,47 @@ export function calcAuraMultiTimeframeMsnr(
   }
 
   // 2. Active Chart Timeframe
-  if (activeRank >= TF_RANK['1H']) {
-    // 4H / 1D / 1W / 1M (1 major swing or First & Last) and 1H (First & Last alongside 4H)
+  if (activeRank >= TF_RANK['4H']) {
+    // 4H / 1D / 1W / 1M: clean own HTF anchors (A/V with mandatory Turtle Soup, RBS/SBR, OCL, QML, 0.5 CE)
     const activePool = calcAuraSingleTfKeyLevels(activeCandles, activeTimeframe, options);
     const { selected } = selectAuraWaveLevels(activePool, activeCandles, {
       selectionMode,
       enforce50Filter,
-      maxPerSide: activeRank >= TF_RANK['4H'] && selectionMode !== 'all' ? 2 : 2,
+      maxPerSide: 2,
+    });
+    for (const lv of selected) pushUnique(lv);
+  } else if (activeRank === TF_RANK['1H']) {
+    // 1H chart: if 4H/1D anchors exist, refine them with ANY matching unused 1H level (A/V/RBS/SBR/OCL/QML/CE),
+    // plus keep clean 1H own swings when distinct!
+    if (htfAnchorLevels.length > 0) {
+      const refinePool1H = calcAuraSingleTfKeyLevels(activeCandles, activeTimeframe, ltfRefineOptions);
+      const refined1H = pickBestMatchingRefinements(refinePool1H, htfAnchorLevels, safeLtfAtr, lastClose);
+      for (const r of refined1H) pushUnique(r);
+    }
+    const strictPool1H = calcAuraSingleTfKeyLevels(activeCandles, activeTimeframe, options);
+    const { selected } = selectAuraWaveLevels(strictPool1H, activeCandles, {
+      selectionMode,
+      enforce50Filter,
+      maxPerSide: 2,
     });
     for (const lv of selected) pushUnique(lv);
   } else if (activeRank >= TF_RANK['5m']) {
     // Entry Refining Timeframes: 30m, 15m, 5m
-    const activePool = calcAuraSingleTfKeyLevels(activeCandles, activeTimeframe, options);
     if (htfAnchorLevels.length === 0) {
-      // Single-TF mode (MTF off): cleanly show active TF First & Last unused key levels
+      // Single-TF mode (MTF off): enforce full single-TF Aura rules cleanly
+      const activePool = calcAuraSingleTfKeyLevels(activeCandles, activeTimeframe, options);
       const { selected } = selectAuraWaveLevels(activePool, activeCandles, {
         selectionMode,
         enforce50Filter,
       });
       for (const lv of selected) pushUnique(lv);
     } else {
-      // Lecture 3 Direction-Based Refining: ONLY pick unused LTF levels aligned with HTF anchors
-      // (at/below for Buys, at/above for Sells); never refine QML; zero mid-range noise!
-      const refined = pickDirectionAlignedRefinements(
-        activePool,
+      // Step-down LTF Refining: HTF already satisfied the "first trick" (A/V + Turtle Soup),
+      // so ANY matching unused LTF level (A, V, RBS, SBR, OCL, QML, 0.5 CE) inside/near the HTF
+      // anchor is valid — pick the single best refinement per side, zero mid-range clutter!
+      const refinePool = calcAuraSingleTfKeyLevels(activeCandles, activeTimeframe, ltfRefineOptions);
+      const refined = pickBestMatchingRefinements(
+        refinePool,
         htfAnchorLevels,
         safeLtfAtr,
         lastClose
@@ -1157,13 +1209,20 @@ export function calcAuraMultiTimeframeMsnr(
 }
 
 /**
- * Lecture 3 Direction-Based Refining:
- *   - For Buys (bull): prefer unused LTF level AT OR BELOW the HTF key level (nearest to HTF inside zone).
- *   - For Sells (bear): prefer unused LTF level AT OR ABOVE the HTF key level (nearest to HTF inside zone).
- *   - Never refine an HTF QML (Lecture 12 `noRefine: true`).
- *   - Never dumps random mid-range noise when no valid LTF refinement sits near an HTF level.
+ * Aura Forex HTF -> LTF Refinement Selector:
+ *   Once the HTF anchor (e.g. A or V with Turtle Soup) is locked in, ANY matching unused LTF level
+ *   (`A`, `V`, `RBS`, `SBR`, `OCL`, `QML`, `0.5 CE`) inside/near that HTF `[body <-> wick]` zone
+ *   is eligible — NO second Turtle Soup is required on the LTF!
+ *
+ *   Ranking priority per side:
+ *     1. Matches highest HTF anchor (`4H`/`1D` > `1H`)
+ *     2. Direction-aligned preference (at/below HTF for Buy; at/above HTF for Sell), while STILL
+ *        accepting an inner-zone match if no outer match exists
+ *     3. Highest Aura level quality (`QML+OCL` > `OB+FVG OCL` > `0.5 CE` > `RBS/SBR+FVG` > `QML` > `A/V` > `OCL`)
+ *     4. Closest exact price distance to the HTF key level
+ *   Never emits random mid-range noise when no LTF level matches an HTF anchor.
  */
-function pickDirectionAlignedRefinements(
+function pickBestMatchingRefinements(
   ltfPool: AuraKeyLevel[],
   htfAnchors: AuraKeyLevel[],
   ltfAtr: number,
@@ -1174,26 +1233,32 @@ function pickDirectionAlignedRefinements(
   const results: AuraKeyLevel[] = [];
 
   for (const side of ['bear', 'bull'] as const) {
-    let bestCandidate: { lv: AuraKeyLevel; htfRank: number; dist: number; directional: boolean } | null =
-      null;
+    let bestCandidate: {
+      lv: AuraKeyLevel;
+      htfRank: number;
+      directional: boolean;
+      dist: number;
+    } | null = null;
 
     for (const lv of ltfPool) {
       if (lv.side !== side || lv.used || lv.invalidated) continue;
 
       for (const anchor of htfAnchors) {
         if (anchor.side !== side || anchor.noRefine) continue;
+        // Only refine higher-timeframe anchors into strictly lower timeframes
+        if ((TF_RANK[anchor.timeframe] ?? 0) <= (TF_RANK[lv.timeframe] ?? 0)) continue;
 
         const zoneTop = Math.max(anchor.price, anchor.invalidationPrice);
         const zoneBot = Math.min(anchor.price, anchor.invalidationPrice);
         const inZone = lv.price >= zoneBot - maxBand && lv.price <= zoneTop + maxBand;
         if (!inZone) continue;
 
-        // Lecture 3 direction preference: Buy -> at/below HTF; Sell -> at/above HTF
+        // Prefer direction-aligned refinements (Buy <= HTF, Sell >= HTF), without discarding
+        // genuine matches sitting inside the HTF zone if no outer-side match exists
         const directional =
           side === 'bull'
             ? lv.price <= anchor.price + slightTol
             : lv.price >= anchor.price - slightTol;
-        if (!directional) continue;
 
         const htfRank = TF_RANK[anchor.timeframe] ?? 0;
         const dist = Math.abs(lv.price - anchor.price);
@@ -1201,9 +1266,13 @@ function pickDirectionAlignedRefinements(
         const isBetter =
           !bestCandidate ||
           htfRank > bestCandidate.htfRank ||
-          (htfRank === bestCandidate.htfRank && lv.auraScore > bestCandidate.lv.auraScore + 10) ||
+          (htfRank === bestCandidate.htfRank && directional !== bestCandidate.directional && directional) ||
           (htfRank === bestCandidate.htfRank &&
-            Math.abs(lv.auraScore - bestCandidate.lv.auraScore) <= 10 &&
+            directional === bestCandidate.directional &&
+            lv.auraScore > bestCandidate.lv.auraScore + 8) ||
+          (htfRank === bestCandidate.htfRank &&
+            directional === bestCandidate.directional &&
+            Math.abs(lv.auraScore - bestCandidate.lv.auraScore) <= 8 &&
             dist < bestCandidate.dist);
 
         if (isBetter) {
@@ -1214,8 +1283,8 @@ function pickDirectionAlignedRefinements(
               refinedForTf: anchor.timeframe,
             },
             htfRank,
-            dist,
             directional,
+            dist,
           };
         }
       }
@@ -1228,3 +1297,4 @@ function pickDirectionAlignedRefinements(
 
   return results;
 }
+

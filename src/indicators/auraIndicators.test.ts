@@ -274,3 +274,131 @@ test('Aura Liquidity & HTF CRT detects FVG-confirmed Bullish 4H CRT and Lecture 
   });
   assert.ok(mtfAura.levels.every((l) => !l.used && !l.invalidated));
 });
+
+test('Aura MSNR: RBS/SBR never require Turtle Soup, and HTF A/V+TS refines on LTF with ANY matching unused level (A/V without 2nd TS or SBR)', () => {
+  // 1) Verify RBS/SBR works with enforceTurtleSoupAV=true even when broken pivot had NO Turtle Soup
+  const t0 = 1_700_000_000;
+  const sbrSeries: Candle[] = [
+    bar(t0 + 0 * 900, 106, 107, 104, 105),
+    bar(t0 + 1 * 900, 105, 105.5, 102.5, 103),
+    bar(t0 + 2 * 900, 103, 103.5, 101.0, 101.5), // V pivot at close=101.5 (NO Turtle Soup: next bar low 101.2 > 101.0)
+    bar(t0 + 3 * 900, 101.5, 104.0, 101.2, 103.8),
+    bar(t0 + 4 * 900, 103.8, 105.0, 103.0, 104.5),
+    bar(t0 + 5 * 900, 104.5, 104.8, 99.0, 99.5),  // Body close strictly below 101.5 -> flips V into unused SBR at 101.5!
+    bar(t0 + 6 * 900, 99.5, 100.2, 97.5, 98.0),
+    bar(t0 + 7 * 900, 98.0, 99.0, 96.5, 97.0),
+  ];
+
+  const sbrLevels = calcAuraSingleTfKeyLevels(sbrSeries, '15m', {
+    swingLength: 2,
+    enforceTurtleSoupAV: true,
+    enforceLiquidityInvalidation: false,
+    showAV: true,
+    showFlip: true,
+    showOcl: false,
+    showQml: false,
+    showCe05: false,
+  });
+  const sbr = sbrLevels.find((l) => l.kind === 'SBR' && l.price === 101.5);
+  assert.ok(sbr, 'SBR must be detected even when the original broken V pivot had NO Turtle Soup');
+  assert.equal(sbr.hasTurtleSoup, false);
+
+  // 2) Verify HTF 4H A-level WITH Turtle Soup refines on 15m with:
+  //    (a) a matching unused 15m A-level WITHOUT a 2nd Turtle Soup
+  //    (b) a matching unused 15m SBR level
+  const h4Start = 1_700_006_400; // Clean 4H boundary (multiple of 14400)
+  const htf4H: Candle[] = [
+    bar(h4Start + 0 * 14400, 100, 103, 99, 102.5),
+    bar(h4Start + 1 * 14400, 102.5, 106, 102, 105.5),
+    bar(h4Start + 2 * 14400, 105.5, 110.0, 105.0, 109.2), // 4H A peak (close = 109.2, high = 110.0)
+    bar(h4Start + 3 * 14400, 109.2, 111.0, 104.5, 105.0), // 4H Turtle Soup sweep above 110.0 & close below!
+    bar(h4Start + 4 * 14400, 105.0, 105.5, 100.0, 100.8),
+    bar(h4Start + 5 * 14400, 100.8, 102.0, 96.0, 97.0),
+    bar(h4Start + 6 * 14400, 97.0, 98.5, 95.0, 96.2),
+  ];
+
+  // 15m candles covering the same time range up to the end of 4H bar 6:
+  // Inside the 4H A zone [109.2..111.0], form a clean 15m A-level at 109.8 WITHOUT Turtle Soup!
+  const ltf15mNonTsA: Candle[] = [
+    bar(h4Start + 2 * 14400 + 0 * 900, 106.0, 107.5, 105.5, 107.2),
+    bar(h4Start + 2 * 14400 + 1 * 900, 107.2, 109.0, 107.0, 108.8),
+    bar(h4Start + 2 * 14400 + 2 * 900, 108.8, 110.4, 108.5, 109.8), // 15m A peak at 109.8 (NO TS: next bar high 110.1 < 110.4)
+    bar(h4Start + 2 * 14400 + 3 * 900, 109.8, 110.1, 107.2, 107.5),
+    bar(h4Start + 2 * 14400 + 4 * 900, 107.5, 107.8, 105.0, 105.5),
+    bar(h4Start + 4 * 14400 + 0 * 900, 105.0, 105.4, 101.0, 101.5),
+    bar(h4Start + 5 * 14400 + 0 * 900, 101.5, 102.0, 96.5, 97.2),
+    bar(h4Start + 6 * 14400 + 0 * 900, 97.2, 98.2, 95.5, 96.2),
+  ];
+
+  const mtfWithNonTsA = calcAuraMultiTimeframeMsnr({
+    symbol: 'OANDA:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: ltf15mNonTsA,
+    htfCandlesByTf: { '4H': htf4H },
+    higherTimeframes: ['4H'],
+    options: {
+      swingLength: 2,
+      enforceTurtleSoupAV: true,
+      enforce50Filter: true,
+      enforceLiquidityInvalidation: false,
+      showAV: true,
+      showFlip: true,
+      showOcl: false,
+      showQml: false,
+      showCe05: false,
+    },
+  });
+
+  const htfAnchor = mtfWithNonTsA.levels.find((l) => l.timeframe === '4H' && l.kind === 'A');
+  assert.ok(htfAnchor, '4H A anchor with Turtle Soup must be present');
+  assert.equal(htfAnchor.hasTurtleSoup, true);
+
+  const ltfRefinedA = mtfWithNonTsA.levels.find(
+    (l) => l.timeframe === '15m' && l.kind === 'A' && l.isRefined
+  );
+  assert.ok(ltfRefinedA, '15m A level WITHOUT 2nd Turtle Soup must refine the 4H A+TS anchor');
+  assert.equal(ltfRefinedA.hasTurtleSoup, false);
+  assert.equal(ltfRefinedA.refinedForTf, '4H');
+  assert.equal(ltfRefinedA.price, 109.8);
+  assert.ok(mtfWithNonTsA.levels.every((l) => !l.used && !l.invalidated));
+
+  // Case (b): Inside the same 4H A zone [109.2..111.0], form a 15m SBR at 109.5 (no TS) -> must refine 4H anchor!
+  const ltf15mSbr: Candle[] = [
+    bar(h4Start + 2 * 14400 + 0 * 900, 111.2, 111.8, 110.8, 111.5),
+    bar(h4Start + 2 * 14400 + 1 * 900, 111.5, 111.9, 110.2, 110.6),
+    bar(h4Start + 2 * 14400 + 2 * 900, 110.6, 110.8, 109.1, 109.5), // 15m V pivot at idx=2, close=109.5 (no TS)
+    bar(h4Start + 2 * 14400 + 3 * 900, 109.5, 110.9, 109.3, 110.6),
+    bar(h4Start + 2 * 14400 + 4 * 900, 110.6, 110.8, 109.8, 110.2),
+    bar(h4Start + 3 * 14400 + 0 * 900, 110.2, 110.4, 106.5, 107.0), // Closes strictly below 109.5 -> flips into unused 15m SBR!
+    bar(h4Start + 4 * 14400 + 0 * 900, 107.0, 107.4, 101.0, 101.5),
+    bar(h4Start + 5 * 14400 + 0 * 900, 101.5, 102.0, 96.5, 97.2),
+    bar(h4Start + 6 * 14400 + 0 * 900, 97.2, 98.2, 95.5, 96.2),
+  ];
+
+  const mtfWithSbr = calcAuraMultiTimeframeMsnr({
+    symbol: 'OANDA:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: ltf15mSbr,
+    htfCandlesByTf: { '4H': htf4H },
+    higherTimeframes: ['4H'],
+    options: {
+      swingLength: 2,
+      enforceTurtleSoupAV: true,
+      enforce50Filter: true,
+      enforceLiquidityInvalidation: false,
+      showAV: true,
+      showFlip: true,
+      showOcl: false,
+      showQml: false,
+      showCe05: false,
+    },
+  });
+
+  const ltfRefinedSbr = mtfWithSbr.levels.find(
+    (l) => l.timeframe === '15m' && l.kind === 'SBR' && l.isRefined
+  );
+  assert.ok(ltfRefinedSbr, '15m SBR level must refine the 4H A+TS anchor');
+  assert.equal(ltfRefinedSbr.refinedForTf, '4H');
+  assert.equal(ltfRefinedSbr.price, 109.5);
+});
+
