@@ -27,7 +27,11 @@ import {
   computePerformanceAnalytics,
 } from '../backtest/analytics';
 import { AnalyticsTab } from './bottomDrawer/AnalyticsTab';
-import { ALCHEMIST_STRATEGY_ID, OptimizationRow } from '../backtest/strategyRunner';
+import {
+  ALCHEMIST_STRATEGY_ID,
+  AURA_MSNR_STRATEGY_ID,
+  OptimizationRow,
+} from '../backtest/strategyRunner';
 import { optimizeStrategyInWorker, runStrategyInWorker } from '../backtest/strategyWorkerClient';
 import {
   getParentHtf,
@@ -51,6 +55,49 @@ const fmtPf = (pf: number): string =>
 
 const safeTicker = (sym: string): string =>
   (INSTRUMENTS as Record<string, { ticker: string } | undefined>)[sym]?.ticker ?? sym;
+
+function getAuraBacktestHigherTimeframes(tf: Timeframe): Timeframe[] {
+  if (tf === '1m' || tf === '3m') return ['4H', '1H', '15m', '5m'];
+  if (tf === '5m') return ['4H', '1H', '15m'];
+  if (tf === '15m') return ['4H', '1H'];
+  if (tf === '30m') return ['1D', '4H', '1H'];
+  if (tf === '1H') return ['1D', '4H'];
+  if (tf === '4H') return ['1W', '1D'];
+  if (tf === '1D') return ['1W'];
+  return [];
+}
+
+function auraEntryModeToCode(mode: unknown): number {
+  const s = String(mode ?? 'hybrid');
+  if (s === 'limit_refined') return 1;
+  if (s === 'confirm_3step') return 2;
+  return 0;
+}
+
+function auraCodeToEntryMode(code: number): 'hybrid' | 'limit_refined' | 'confirm_3step' {
+  const r = Math.round(code);
+  if (r === 1) return 'limit_refined';
+  if (r === 2) return 'confirm_3step';
+  return 'hybrid';
+}
+
+function auraStrategyMapToIndicatorParams(
+  stratMap: Record<string, number>,
+  baseIndParams: Record<string, number | string | boolean>
+): Record<string, number | string | boolean> {
+  return {
+    ...baseIndParams,
+    entryMode: auraCodeToEntryMode(stratMap.entryModeCode ?? auraEntryModeToCode(baseIndParams.entryMode)),
+    slPips: stratMap.slPips ?? Number(baseIndParams.slPips ?? 30),
+    refinedSlPips: stratMap.refinedSlPips ?? Number(baseIndParams.refinedSlPips ?? 15),
+    targetRR: stratMap.targetRR ?? Number(baseIndParams.targetRR ?? 0),
+    minRR: stratMap.minRR ?? Number(baseIndParams.minRR ?? 2.0),
+    swingLength: stratMap.swingLength ?? Number(baseIndParams.swingLength ?? 3),
+    require50Filter: (stratMap.require50Filter ?? 1) >= 0.5,
+    enforceTurtleSoupAV: (stratMap.enforceTurtleSoupAV ?? 1) >= 0.5,
+    requireRefinedOnly: (stratMap.requireRefinedOnly ?? 0) >= 0.5,
+  };
+}
 
 const ALCHEMIST_NUM_KEYS = [
   'targetRR',
@@ -265,13 +312,17 @@ export const BottomDrawer: React.FC = () => {
   // Strategy Tester Local Editor State
   const [selectedStratId, setSelectedStratId] = useState(
     () =>
-      strategies.find((s) => s.id === ALCHEMIST_STRATEGY_ID)?.id ??
+      strategies.find((s) => s.id === AURA_MSNR_STRATEGY_ID)?.id ??
       strategies[0]?.id ??
-      ALCHEMIST_STRATEGY_ID
+      AURA_MSNR_STRATEGY_ID
   );
   const [syncWithAlchemistIndicator, setSyncWithAlchemistIndicator] = useState(true);
   const alchemistInd = useMemo(
     () => indicators.find((i) => i.type === 'alchemist_entries') ?? null,
+    [indicators]
+  );
+  const auraEntryInd = useMemo(
+    () => indicators.find((i) => i.type === 'aura_entry_confirm') ?? null,
     [indicators]
   );
   const activeStrategy = strategies.find((s) => s.id === selectedStratId) ?? strategies[0];
@@ -291,7 +342,7 @@ export const BottomDrawer: React.FC = () => {
   useEffect(() => {
     if (!strategies.length) return;
     if (!strategies.some((s) => s.id === selectedStratId)) {
-      const fallback = strategies.find((s) => s.id === ALCHEMIST_STRATEGY_ID) ?? strategies[0];
+      const fallback = strategies.find((s) => s.id === AURA_MSNR_STRATEGY_ID) ?? strategies[0];
       setSelectedStratId(fallback.id);
       setCodeDraft(fallback.code);
       const map: Record<string, number> = {};
@@ -448,6 +499,27 @@ export const BottomDrawer: React.FC = () => {
     return { smtContext, htfContext };
   };
 
+  const loadAuraMtfContext = async (
+    symbol: SymbolId,
+    timeframe: Timeframe
+  ): Promise<{
+    htfCandlesByTf: Partial<Record<Timeframe, Candle[]>>;
+    higherTimeframes: Timeframe[];
+  }> => {
+    const higherTfs = getAuraBacktestHigherTimeframes(timeframe);
+    const htfCandlesByTf: Partial<Record<Timeframe, Candle[]>> = {};
+    await Promise.all(
+      higherTfs.map(async (htf) => {
+        const series = await loadSeriesForBacktest(symbol, htf, 600);
+        if (series.length >= 6) {
+          htfCandlesByTf[htf] =
+            isUsdJpySymbol(symbol) && activePane?.invertJpyUsd ? invertCandles(series) : series;
+        }
+      })
+    );
+    return { htfCandlesByTf, higherTimeframes: higherTfs };
+  };
+
   const loadCandlesForStrategy = async (): Promise<{
     candles: Candle[];
     provenance: DataProvenance;
@@ -515,6 +587,11 @@ export const BottomDrawer: React.FC = () => {
           ? await loadAlchemistContexts(activePane.symbol, activePane.timeframe)
           : { smtContext: null, htfContext: null };
 
+      const auraMtf =
+        updatedStrat.id === AURA_MSNR_STRATEGY_ID
+          ? await loadAuraMtfContext(activePane.symbol, activePane.timeframe)
+          : null;
+
       const { result, error } = await runStrategyInWorker({
         strategy: updatedStrat,
         symbol: activePane.symbol,
@@ -524,6 +601,8 @@ export const BottomDrawer: React.FC = () => {
         friction: frictions[activePane.symbol],
         smtContext: extraCtx.smtContext,
         htfContext: extraCtx.htfContext,
+        htfCandlesByTf: auraMtf?.htfCandlesByTf ?? null,
+        higherTimeframes: auraMtf?.higherTimeframes ?? null,
       });
 
       if (error) {
@@ -566,6 +645,11 @@ export const BottomDrawer: React.FC = () => {
           ? await loadAlchemistContexts(activePane.symbol, activePane.timeframe)
           : { smtContext: null, htfContext: null };
 
+      const auraMtf =
+        updatedStrat.id === AURA_MSNR_STRATEGY_ID
+          ? await loadAuraMtfContext(activePane.symbol, activePane.timeframe)
+          : null;
+
       const { rows, error } = await optimizeStrategyInWorker({
         strategy: updatedStrat,
         symbol: activePane.symbol,
@@ -575,6 +659,8 @@ export const BottomDrawer: React.FC = () => {
         friction: frictions[activePane.symbol],
         smtContext: extraCtx.smtContext,
         htfContext: extraCtx.htfContext,
+        htfCandlesByTf: auraMtf?.htfCandlesByTf ?? null,
+        higherTimeframes: auraMtf?.higherTimeframes ?? null,
       });
       if (error) {
         setStrategyError(error);
@@ -1874,6 +1960,107 @@ export const BottomDrawer: React.FC = () => {
                     )}
                   </div>
 
+                  {/* Aura Forex MSNR SAXO Preset & Chart Indicator Sync Banner */}
+                  {activeStrategy && selectedStratId === AURA_MSNR_STRATEGY_ID && (
+                    <div
+                      data-testid="aura-msnr-sync-banner"
+                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded bg-[#2962FF]/10 border border-[#2962FF]/35 text-[11px]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#60A5FA]" />
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[#F2F2F2]">
+                            Aura MSNR (L1–L12)
+                          </span>
+                          <span className="ml-1.5 text-[10px] text-[#93C5FD]">
+                            {activePane.symbol.startsWith('SAXO:')
+                              ? `SAXO Feed Active (${activePane.symbol})`
+                              : 'Optimized for SAXO:XAUUSD · HTF→LTF Refine + Pips SL'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {!activePane.symbol.startsWith('SAXO:') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaneSymbol(activePane.id, 'SAXO:XAUUSD');
+                              showToast('Switched chart to SAXO:XAUUSD (Aura Forex recommended feed)');
+                            }}
+                            className="px-2 py-0.5 rounded bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 border border-[#F59E0B]/50 text-[#FDE047] text-[10px] font-semibold"
+                          >
+                            Switch to SAXO:XAUUSD
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setParamValues((prev) => ({
+                              ...prev,
+                              slPips: 20,
+                              refinedSlPips: 10,
+                              entryModeCode: 0,
+                              require50Filter: 1,
+                              enforceTurtleSoupAV: 1,
+                            }));
+                            showToast('Applied Lecture 11 Sniper SL preset (10p refined / 20p std)');
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#1A1D24] hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[#DBDBDB] text-[10px] font-medium"
+                        >
+                          Sniper 10p/20p
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setParamValues((prev) => ({
+                              ...prev,
+                              slPips: 30,
+                              refinedSlPips: 15,
+                              entryModeCode: 0,
+                              require50Filter: 1,
+                              enforceTurtleSoupAV: 1,
+                            }));
+                            showToast('Applied Aura Default SL preset (15p refined / 30p std)');
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#1A1D24] hover:bg-[#2E2E2E] border border-[#2E2E2E] text-[#DBDBDB] text-[10px] font-medium"
+                        >
+                          Default 15p/30p
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (auraEntryInd) {
+                              updateIndicator(auraEntryInd.id, {
+                                params: auraStrategyMapToIndicatorParams(
+                                  paramValues,
+                                  auraEntryInd.params
+                                ),
+                              });
+                              showToast('Synced Strategy Tester settings to Aura Entry chart indicator');
+                            } else {
+                              addIndicator('aura_entry_confirm');
+                              const created = useTradingStore
+                                .getState()
+                                .indicators.find((i) => i.type === 'aura_entry_confirm');
+                              if (created) {
+                                updateIndicator(created.id, {
+                                  params: auraStrategyMapToIndicatorParams(
+                                    paramValues,
+                                    created.params
+                                  ),
+                                });
+                              }
+                              showToast('Added Aura Entry + 50% Fib indicator synced with Strategy Tester');
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#2962FF]/25 hover:bg-[#2962FF]/40 border border-[#2962FF]/60 text-[#93C5FD] text-[10px] font-medium"
+                        >
+                          Apply to Chart
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Two-Way Sync Banner for Alchemist ISC 1.0 */}
                   {activeStrategy && selectedStratId === ALCHEMIST_STRATEGY_ID && (
                     <div
@@ -1994,7 +2181,37 @@ export const BottomDrawer: React.FC = () => {
                   {activeStrategy && (
                     <div className="flex flex-wrap gap-2">
                       {activeStrategy.params.map((p) =>
-                        p.kind === 'boolean' ? (
+                        p.key === 'entryModeCode' ? (
+                          <div
+                            key={p.key}
+                            className="flex items-center gap-1 bg-[#0F0F0F] border border-[#2E2E2E] rounded px-1.5 py-0.5 text-[11px]"
+                          >
+                            <span className="text-[#9598A1] pr-1">{p.label}</span>
+                            {[
+                              { v: 0, lbl: 'Hybrid' },
+                              { v: 1, lbl: 'Limit' },
+                              { v: 2, lbl: '3-Step' },
+                            ].map((opt) => {
+                              const active = Math.round(paramValues[p.key] ?? p.value) === opt.v;
+                              return (
+                                <button
+                                  key={opt.v}
+                                  type="button"
+                                  onClick={() =>
+                                    setParamValues((prev) => ({ ...prev, [p.key]: opt.v }))
+                                  }
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                                    active
+                                      ? 'bg-[#2962FF] text-white'
+                                      : 'text-[#9598A1] hover:text-[#DBDBDB]'
+                                  }`}
+                                >
+                                  {opt.lbl}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : p.kind === 'boolean' ? (
                           <button
                             key={p.key}
                             type="button"

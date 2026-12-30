@@ -346,10 +346,15 @@ function detectAura05CePrice(
 /**
  * Checks whether a 3-candle FVG formed around `idx` in `side` direction (Lecture 7).
  */
-function hasNearbyFvg(candles: Candle[], idx: number, side: 'bull' | 'bear'): boolean {
-  const n = candles.length;
+function hasNearbyFvg(
+  candles: Candle[],
+  idx: number,
+  side: 'bull' | 'bear',
+  maxIdx?: number
+): boolean {
+  const limit = maxIdx != null ? Math.min(candles.length - 1, maxIdx) : candles.length - 1;
   const from = Math.max(1, idx - 1);
-  const to = Math.min(n - 2, idx + 2);
+  const to = Math.min(limit - 1, idx + 2);
   for (let m = from; m <= to; m++) {
     if (side === 'bull' && candles[m - 1].high < candles[m + 1].low) return true;
     if (side === 'bear' && candles[m - 1].low > candles[m + 1].high) return true;
@@ -369,14 +374,16 @@ function isStrictlyUnusedAuraLevel(
   side: 'bull' | 'bear',
   invalidationPrice: number,
   atr: number,
-  enforceLiquidityInvalidation: boolean
+  enforceLiquidityInvalidation: boolean,
+  maxIdx?: number
 ): boolean {
-  const n = candles.length;
-  const lastClose = candles[n - 1].close;
+  const endIdx = maxIdx != null ? Math.min(candles.length - 1, maxIdx) : candles.length - 1;
+  if (endIdx < 0) return false;
+  const refClose = candles[endIdx].close;
 
-  // Must sit on the active reaction side of current price
-  if (side === 'bear' && lastClose >= price) return false;
-  if (side === 'bull' && lastClose <= price) return false;
+  // Must sit on the active reaction side of reference close
+  if (side === 'bear' && refClose >= price) return false;
+  if (side === 'bull' && refClose <= price) return false;
 
   // Track nearest intervening swing to detect Lecture 2 Liquidity Invalidation
   let interveningSwing = side === 'bear' ? -Infinity : Infinity;
@@ -384,7 +391,7 @@ function isStrictlyUnusedAuraLevel(
   const nearApproachTol = Math.max(atr * 1.4, Math.abs(price) * 0.0012);
   const reverseAwayTol = Math.max(atr * 1.8, Math.abs(price) * 0.0015);
 
-  for (let j = startIdx + 1; j < n; j++) {
+  for (let j = startIdx + 1; j <= endIdx; j++) {
     const c = candles[j];
 
     // 1. Strict unused check: ANY wick or body tap immediately marks level USED
@@ -451,6 +458,29 @@ export function calcAuraSingleTfKeyLevels(
   candles: Candle[],
   timeframe: Timeframe,
   options: AuraMsnrOptions = {}
+): AuraKeyLevel[] {
+  return calcAuraKeyLevelsInternal(candles, timeframe, options, false);
+}
+
+/**
+ * Zero-lookahead causal history extractor for Aura Entry & Strategy Backtesting:
+ * Returns every structurally valid Aura Key Level (`A`, `V`, `RBS`, `SBR`, `OCL`, `QML`, `0.5 CE`)
+ * that remained untouched up to its exact `confirmIdx` (NEVER peeks past `confirmIdx`), sorted
+ * chronologically by `confirmIdx` so callers can simulate bar-by-bar taps with 0 lookahead.
+ */
+export function calcAuraCausalKeyLevelHistory(
+  candles: Candle[],
+  timeframe: Timeframe,
+  options: AuraMsnrOptions = {}
+): AuraKeyLevel[] {
+  return calcAuraKeyLevelsInternal(candles, timeframe, options, true);
+}
+
+function calcAuraKeyLevelsInternal(
+  candles: Candle[],
+  timeframe: Timeframe,
+  options: AuraMsnrOptions,
+  causalHistoryOnly: boolean
 ): AuraKeyLevel[] {
   const n = candles.length;
   if (n < 6) return [];
@@ -553,6 +583,7 @@ export function calcAuraSingleTfKeyLevels(
       let emittedCe = false;
 
       if (ce) {
+        const ceConfirmIdx = Math.max(p.confirmIdx, ce.originIdx);
         const ceUnused = isStrictlyUnusedAuraLevel(
           candles,
           Math.max(p.turnEndIdx, ce.originIdx),
@@ -560,7 +591,8 @@ export function calcAuraSingleTfKeyLevels(
           side,
           p.invalidationPrice,
           atr,
-          enforceLiquidityInvalidation
+          enforceLiquidityInvalidation,
+          causalHistoryOnly ? ceConfirmIdx : undefined
         );
         if (ceUnused) {
           emittedCe = true;
@@ -572,8 +604,8 @@ export function calcAuraSingleTfKeyLevels(
             invalidationPrice: p.invalidationPrice,
             originIdx: ce.originIdx,
             originTime: candles[ce.originIdx].time,
-            confirmIdx: p.confirmIdx,
-            confirmTime: p.confirmTime,
+            confirmIdx: ceConfirmIdx,
+            confirmTime: candles[ceConfirmIdx].time,
             timeframe,
             used: false,
             invalidated: false,
@@ -596,7 +628,8 @@ export function calcAuraSingleTfKeyLevels(
           side,
           p.invalidationPrice,
           atr,
-          enforceLiquidityInvalidation
+          enforceLiquidityInvalidation,
+          causalHistoryOnly ? p.confirmIdx : undefined
         );
         if (avUnused) {
           rawLevels.push({
@@ -640,6 +673,7 @@ export function calcAuraSingleTfKeyLevels(
           flipSide === 'bull'
             ? Math.min(p.price, breakBar.low)
             : Math.max(p.price, breakBar.high);
+        const flipConfirmIdx = Math.max(breakIdx, p.confirmIdx);
         const flipUnused = isStrictlyUnusedAuraLevel(
           candles,
           breakIdx,
@@ -647,10 +681,16 @@ export function calcAuraSingleTfKeyLevels(
           flipSide,
           flipInv,
           getAtr(breakIdx),
-          enforceLiquidityInvalidation
+          enforceLiquidityInvalidation,
+          causalHistoryOnly ? flipConfirmIdx : undefined
         );
         if (flipUnused) {
-          const hasFvg = hasNearbyFvg(candles, breakIdx, flipSide);
+          const hasFvg = hasNearbyFvg(
+            candles,
+            breakIdx,
+            flipSide,
+            causalHistoryOnly ? flipConfirmIdx : undefined
+          );
           rawLevels.push({
             id: `${timeframe}:${flipSide === 'bull' ? 'RBS' : 'SBR'}_${p.idx}_${breakIdx}`,
             kind: flipSide === 'bull' ? 'RBS' : 'SBR',
@@ -659,8 +699,8 @@ export function calcAuraSingleTfKeyLevels(
             invalidationPrice: flipInv,
             originIdx: p.idx,
             originTime: p.time,
-            confirmIdx: breakIdx,
-            confirmTime: breakBar.time,
+            confirmIdx: flipConfirmIdx,
+            confirmTime: candles[flipConfirmIdx].time,
             timeframe,
             used: false,
             invalidated: false,
@@ -703,16 +743,17 @@ export function calcAuraSingleTfKeyLevels(
           side,
           inv,
           atr,
-          enforceLiquidityInvalidation
+          enforceLiquidityInvalidation,
+          causalHistoryOnly ? i : undefined
         )
       ) {
         continue;
       }
 
-      // Lecture 7 Strengthened OCL: candle `a` is OB right before FVG middle candle `b` (i+1 < n)
-      const isObFvgOcl =
-        i + 1 < n &&
-        (isBothBull ? a.high < candles[i + 1].low : a.low > candles[i + 1].high);
+      // Lecture 7 Strengthened OCL: OB + FVG alignment (strictly causal at `i` in history mode)
+      const isObFvgOcl = causalHistoryOnly
+        ? i >= 2 && (isBothBull ? candles[i - 2].high < b.low : candles[i - 2].low > b.high)
+        : i + 1 < n && (isBothBull ? a.high < candles[i + 1].low : a.low > candles[i + 1].high);
 
       const oclLv: AuraKeyLevel = {
         id: `${timeframe}:${isBothBull ? 'OCL_BULL' : 'OCL_BEAR'}_${i}`,
@@ -786,6 +827,7 @@ export function calcAuraSingleTfKeyLevels(
       }
       if (tappedBeforeMss) continue;
 
+      const qmlConfirmIdx = Math.max(mssIdx, head.confirmIdx);
       const qmlUnused = isStrictlyUnusedAuraLevel(
         candles,
         mssIdx,
@@ -793,13 +835,17 @@ export function calcAuraSingleTfKeyLevels(
         'bear',
         head.invalidationPrice,
         getAtr(mssIdx),
-        enforceLiquidityInvalidation
+        enforceLiquidityInvalidation,
+        causalHistoryOnly ? qmlConfirmIdx : undefined
       );
       if (!qmlUnused) continue;
 
       const oclTol = Math.max(getAtr(leftShoulder.idx) * 0.28, Math.abs(leftShoulder.price) * 0.0003);
       const hasQmlOcl = oclLevels.some(
-        (o) => o.side === 'bear' && Math.abs(o.price - leftShoulder.price) <= oclTol
+        (o) =>
+          o.side === 'bear' &&
+          Math.abs(o.price - leftShoulder.price) <= oclTol &&
+          (!causalHistoryOnly || o.confirmIdx <= qmlConfirmIdx)
       );
 
       rawLevels.push({
@@ -810,14 +856,14 @@ export function calcAuraSingleTfKeyLevels(
         invalidationPrice: head.invalidationPrice,
         originIdx: leftShoulder.idx,
         originTime: leftShoulder.time,
-        confirmIdx: Math.max(mssIdx, head.confirmIdx),
-        confirmTime: candles[Math.max(mssIdx, head.confirmIdx)].time,
+        confirmIdx: qmlConfirmIdx,
+        confirmTime: candles[qmlConfirmIdx].time,
         timeframe,
         used: false,
         invalidated: false,
         hasTurtleSoup: leftShoulder.hasTurtleSoup,
         hasEngulfing: false,
-        hasFvg: hasNearbyFvg(candles, mssIdx, 'bear'),
+        hasFvg: hasNearbyFvg(candles, mssIdx, 'bear', causalHistoryOnly ? qmlConfirmIdx : undefined),
         hasQmlOclConfluence: hasQmlOcl,
         noRefine: true,
         auraScore: hasQmlOcl ? 100 : 83,
@@ -859,6 +905,7 @@ export function calcAuraSingleTfKeyLevels(
       }
       if (tappedBeforeMss) continue;
 
+      const qmlConfirmIdx = Math.max(mssIdx, head.confirmIdx);
       const qmlUnused = isStrictlyUnusedAuraLevel(
         candles,
         mssIdx,
@@ -866,13 +913,17 @@ export function calcAuraSingleTfKeyLevels(
         'bull',
         head.invalidationPrice,
         getAtr(mssIdx),
-        enforceLiquidityInvalidation
+        enforceLiquidityInvalidation,
+        causalHistoryOnly ? qmlConfirmIdx : undefined
       );
       if (!qmlUnused) continue;
 
       const oclTol = Math.max(getAtr(leftShoulder.idx) * 0.28, Math.abs(leftShoulder.price) * 0.0003);
       const hasQmlOcl = oclLevels.some(
-        (o) => o.side === 'bull' && Math.abs(o.price - leftShoulder.price) <= oclTol
+        (o) =>
+          o.side === 'bull' &&
+          Math.abs(o.price - leftShoulder.price) <= oclTol &&
+          (!causalHistoryOnly || o.confirmIdx <= qmlConfirmIdx)
       );
 
       rawLevels.push({
@@ -883,14 +934,14 @@ export function calcAuraSingleTfKeyLevels(
         invalidationPrice: head.invalidationPrice,
         originIdx: leftShoulder.idx,
         originTime: leftShoulder.time,
-        confirmIdx: Math.max(mssIdx, head.confirmIdx),
-        confirmTime: candles[Math.max(mssIdx, head.confirmIdx)].time,
+        confirmIdx: qmlConfirmIdx,
+        confirmTime: candles[qmlConfirmIdx].time,
         timeframe,
         used: false,
         invalidated: false,
         hasTurtleSoup: leftShoulder.hasTurtleSoup,
         hasEngulfing: false,
-        hasFvg: hasNearbyFvg(candles, mssIdx, 'bull'),
+        hasFvg: hasNearbyFvg(candles, mssIdx, 'bull', causalHistoryOnly ? qmlConfirmIdx : undefined),
         hasQmlOclConfluence: hasQmlOcl,
         noRefine: true,
         auraScore: hasQmlOcl ? 100 : 83,
@@ -898,6 +949,23 @@ export function calcAuraSingleTfKeyLevels(
         strengthTag: hasQmlOcl ? '★' : undefined,
       });
     }
+  }
+
+  if (causalHistoryOnly) {
+    // Keep chronologically ordered historical levels (dedup only exact-same-bar duplicates)
+    rawLevels.sort((a, b) => a.confirmIdx - b.confirmIdx || b.auraScore - a.auraScore);
+    const causalDeduped: AuraKeyLevel[] = [];
+    for (const lv of rawLevels) {
+      const tol = Math.max(getAtr(lv.confirmIdx) * 0.08, Math.abs(lv.price) * 0.00008);
+      const dup = causalDeduped.some(
+        (d) =>
+          d.side === lv.side &&
+          Math.abs(d.confirmIdx - lv.confirmIdx) <= 2 &&
+          Math.abs(d.price - lv.price) <= tol
+      );
+      if (!dup) causalDeduped.push(lv);
+    }
+    return causalDeduped;
   }
 
   // Deduplicate levels at the exact same price on this TF (keep highest Aura strength score)

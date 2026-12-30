@@ -902,10 +902,10 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               ) : selectedCatalog.type === 'aura_entry_confirm' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    ['Auto External 50% Fib', 'Plots active leg 0 / 0.50 / 1.0 Premium & Discount divider'],
-                    ['3-Step Lecture 2 Trigger', 'Fresh Key Level Tap → Rejection/Engulfing → Body-to-Body MSS'],
-                    ['Strict Body MSS', 'Line-Chart close breaks only (never wick-to-wick fakeouts)'],
-                    ['Auto SL & Target Ticks', 'Clean SL beyond sweep wick + 2.5R structural target'],
+                    ['HTF → LTF Refining', 'Refines HTF A/V+TS with any matching unused LTF level (A/V/RBS/SBR/OCL/QML/CE)'],
+                    ['Limit Touch & 3-Step MSS', 'Hybrid: pin-point Limit on refined LTF/QML · 3-Step Tap→Rej/Eng→Body MSS on HTF'],
+                    ['Exact Pip SL (SAXO Ready)', 'Configurable pip SL (15p refined / 30p std on Gold) synced with Strategy Tester'],
+                    ['Auto 50% Fib & Liquidity TP', '0 / 0.50 / 1.0 P/D divider + structural opposing swing / key-level target'],
                   ].map(([title, sub]) => (
                     <div key={title} className="rounded-lg bg-[#1A1D24] border border-[#2A2E39] p-3">
                       <div className="text-xs font-semibold text-[#F2F2F2]">{title}</div>
@@ -1561,12 +1561,85 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
           ) : selectedInd.type === 'aura_entry_confirm' ? (
             <div className="space-y-4">
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9598A1]">
+                  Aura Entry Model (Lectures 1–12)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'hybrid', label: 'Hybrid (Best)', hint: 'Limit on Refined/QML · 3-Step on HTF' },
+                    { id: 'limit_refined', label: 'Limit Touch', hint: 'Pin-point entry on refined level' },
+                    { id: 'confirm_3step', label: '3-Step MSS', hint: 'Tap → Rej/Eng → Body MSS' },
+                  ].map((m) => {
+                    const active = String(selectedInd.params.entryMode ?? 'hybrid') === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          updateIndicator(selectedInd.id, {
+                            params: { ...selectedInd.params, entryMode: m.id },
+                          })
+                        }
+                        className={`text-left p-2 rounded-lg border transition-colors ${
+                          active
+                            ? 'bg-[#2962FF]/20 border-[#2962FF] text-[#F2F2F2]'
+                            : 'bg-[#1A1D24] border-[#2A2E39] text-[#9598A1] hover:text-[#F2F2F2]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold">{m.label}</div>
+                        <div className="text-[9.5px] opacity-80 leading-tight mt-0.5">{m.hint}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <StepperNumber
+                  label="Std SL (Pips)"
+                  value={Number(selectedInd.params.slPips ?? 30)}
+                  min={5}
+                  max={100}
+                  step={5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, slPips: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Refined SL (Pips)"
+                  value={Number(selectedInd.params.refinedSlPips ?? 15)}
+                  min={0}
+                  max={80}
+                  step={5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, refinedSlPips: v },
+                    })
+                  }
+                />
+                <StepperNumber
+                  label="Target R:R (0=Liq)"
+                  value={Number(selectedInd.params.targetRR ?? 0)}
+                  min={0}
+                  max={15}
+                  step={0.5}
+                  onChange={(v) =>
+                    updateIndicator(selectedInd.id, {
+                      params: { ...selectedInd.params, targetRR: v },
+                    })
+                  }
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {[
                   { key: 'show50Fib', label: 'Auto External 50% Fib', hint: '0 / 0.50 / 1.0 Premium & Discount divider' },
                   { key: 'require50Filter', label: 'Strict 50% P/D Filter', hint: 'Buy <50% · Sell >50% only' },
-                  { key: 'showSignals', label: '3-Step Entry Arrows', hint: 'Tap → Rejection/Engulfing → Body MSS' },
-                  { key: 'showSlTp', label: 'SL & Target Ticks', hint: 'Sweep-wick SL & 2.5R structural target' },
+                  { key: 'enforceTurtleSoupAV', label: 'HTF A/V Turtle Soup', hint: 'HTF needs TS; LTF refines with any level' },
+                  { key: 'showSlTp', label: 'SL Pips & TP R:R Ticks', hint: 'Draw pip SL & structural liquidity TP' },
                 ].map((opt) => (
                   <div key={opt.key} className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1A1D24] border border-[#2A2E39]">
                     <div className="min-w-0">
@@ -1586,6 +1659,7 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   </div>
                 ))}
               </div>
+
               <div className="grid grid-cols-3 gap-2">
                 <StepperNumber
                   label="Swing Length"
@@ -1600,9 +1674,9 @@ const IndicatorsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 />
                 <StepperNumber
                   label="Max Signals"
-                  value={Number(selectedInd.params.maxSignals ?? 4)}
+                  value={Number(selectedInd.params.maxSignals ?? 6)}
                   min={1}
-                  max={8}
+                  max={16}
                   onChange={(v) =>
                     updateIndicator(selectedInd.id, {
                       params: { ...selectedInd.params, maxSignals: v },

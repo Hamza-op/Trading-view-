@@ -188,23 +188,23 @@ test('Acceptance Test 12: DST-aware getTradingSession shifts London & NY accurat
   assert.equal(getTradingSession(jul15_1230z), 'New York');
 });
 
-test('only the new Alchemist ISC 1.0 automated strategy remains in BUILT_IN_STRATEGIES and executes cleanly', () => {
-  const candles = makeTestCandles('OANDA:XAUUSD', '15m', 800);
+test('both Aura Forex MSNR and Alchemist ISC 1.0 built-in strategies execute cleanly', () => {
+  const candles = makeTestCandles('SAXO:XAUUSD', '15m', 800);
   assert.ok(candles.length >= 200);
-  assert.equal(BUILT_IN_STRATEGIES.length, 1);
+  assert.equal(BUILT_IN_STRATEGIES.length, 2);
 
   for (const strat of BUILT_IN_STRATEGIES) {
     const { result, error } = runAutomatedStrategy({
       strategy: strat,
-      symbol: 'OANDA:XAUUSD',
+      symbol: 'SAXO:XAUUSD',
       timeframe: '15m',
       candles,
       startingBalance: 10000,
-      friction: getDefaultFriction('OANDA:XAUUSD'),
+      friction: getDefaultFriction('SAXO:XAUUSD'),
     });
     assert.equal(error, undefined, `Strategy ${strat.name} should run without error`);
     assert.ok(Array.isArray(result.trades));
-    assert.ok(result.trades.length > 0, `Strategy ${strat.name} should trigger at least 1 trade on 15m XAU/USD`);
+    assert.ok(result.trades.length > 0, `Strategy ${strat.name} should trigger at least 1 trade on 15m SAXO:XAUUSD`);
     const analytics = computePerformanceAnalytics(result.trades, 10000);
     assert.ok(Number.isFinite(analytics.netProfitUsd));
     assert.ok(analytics.equityCurve.length === result.trades.length + 1);
@@ -314,11 +314,14 @@ test('useTradingStore live applyLiveTicks fills pending orders, executes TP/SL, 
   assert.ok(useTradingStore.getState().balance > 10000, 'Balance must increase after live TP hit');
 });
 
-test('Alchemist ISC 1.0 Backtester runs cleanly, guards empty candles, and optimizes params', async () => {
-  const { ALCHEMIST_STRATEGY_ID, BUILT_IN_STRATEGIES, runAutomatedStrategy, optimizeStrategyParams } = await import('./strategyRunner');
+test('Aura MSNR & Alchemist Backtesters run cleanly, guard empty candles, and optimize params', async () => {
+  const { AURA_MSNR_STRATEGY_ID, ALCHEMIST_STRATEGY_ID, BUILT_IN_STRATEGIES, runAutomatedStrategy, optimizeStrategyParams } = await import('./strategyRunner');
+  const auraStrat = BUILT_IN_STRATEGIES.find((s) => s.id === AURA_MSNR_STRATEGY_ID);
   const alchStrat = BUILT_IN_STRATEGIES.find((s) => s.id === ALCHEMIST_STRATEGY_ID);
-  assert.ok(alchStrat, 'BUILT_IN_STRATEGIES must include Alchemist ISC 1.0 strategy at #1');
-  assert.equal(BUILT_IN_STRATEGIES[0].id, ALCHEMIST_STRATEGY_ID);
+  assert.ok(auraStrat, 'BUILT_IN_STRATEGIES must include Aura Forex MSNR at #1');
+  assert.ok(alchStrat, 'BUILT_IN_STRATEGIES must include Alchemist ISC 1.0 at #2');
+  assert.equal(BUILT_IN_STRATEGIES[0].id, AURA_MSNR_STRATEGY_ID);
+  assert.equal(BUILT_IN_STRATEGIES[1].id, ALCHEMIST_STRATEGY_ID);
 
   const emptyRes = runAutomatedStrategy({
     strategy: alchStrat!,

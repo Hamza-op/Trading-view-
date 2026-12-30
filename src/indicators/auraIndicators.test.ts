@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Candle } from '../data/types';
 import {
+  calcAuraEntryConfirmations,
   calcAuraMultiTimeframeMsnr,
   calcAuraSingleTfKeyLevels,
   calcKillzonesAndPivots,
@@ -13,6 +14,13 @@ import {
   selectAuraWaveLevels,
 } from './priceAction';
 import { calcAuraSmcRefinements, calcInducementStructure } from './inducement';
+import {
+  AURA_MSNR_STRATEGY_ID,
+  BUILT_IN_STRATEGIES,
+  optimizeStrategyParams,
+  runAutomatedStrategy,
+} from '../backtest/strategyRunner';
+import { getDefaultFriction } from '../backtest/broker';
 
 function bar(time: number, open: number, high: number, low: number, close: number): Candle {
   return { time, open, high, low, close, volume: 100 };
@@ -401,4 +409,134 @@ test('Aura MSNR: RBS/SBR never require Turtle Soup, and HTF A/V+TS refines on LT
   assert.equal(ltfRefinedSbr.refinedForTf, '4H');
   assert.equal(ltfRefinedSbr.price, 109.5);
 });
+
+test('Aura Entry & Strategy Tester: HTF->LTF refined Limit entry uses exact SAXO:XAUUSD pip SL, is zero-lookahead, and backtests cleanly', () => {
+  const h4Start = 1_700_006_400; // Clean 4H boundary
+  // 4H chart (auto swingLength=3) forms a valid A-level WITH Turtle Soup at idx=3 (close=2510.00, sweep=2513.50)
+  // Confirmed at end of 4H bar 6 (confirmIdx=6, knownAtTime = h4Start + 7 * 14400)
+  const htf4H: Candle[] = [
+    bar(h4Start + 0 * 14400, 2486, 2491, 2484, 2490),
+    bar(h4Start + 1 * 14400, 2490, 2496, 2488, 2495),
+    bar(h4Start + 2 * 14400, 2495, 2504, 2494, 2502),
+    bar(h4Start + 3 * 14400, 2502, 2512.0, 2501, 2510.0), // 4H A peak at idx=3 (close=2510.0)
+    bar(h4Start + 4 * 14400, 2510.0, 2513.5, 2503.0, 2504.0), // 4H 2-candle Turtle Soup wick sweep!
+    bar(h4Start + 5 * 14400, 2494.0, 2505.0, 2493.0, 2496.0),
+    bar(h4Start + 6 * 14400, 2496.0, 2499.0, 2486.0, 2488.0), // Confirms 4H swingLen=3 pivot (confirmIdx=6)
+    bar(h4Start + 7 * 14400, 2488.0, 2511.2, 2487.0, 2490.0), // Retests refined 2510.80 & drops!
+    bar(h4Start + 8 * 14400, 2490.0, 2491.0, 2475.0, 2478.0),
+  ];
+
+  // Build realistic 15m series aligned with 4H bars 3..8:
+  // During 4H bar 3-4, 15m forms an unused A-level WITHOUT 2nd TS at 2510.80 inside the 4H A zone [2510..2513.5].
+  // Price drops to 2488 while 4H confirms (at h4Start + 7*14400), then rallies back up in 4H bar 7 to tap 2510.80!
+  const ltf15m: Candle[] = [
+    bar(h4Start + 3 * 14400 + 0 * 900, 2498, 2502, 2497, 2501),
+    bar(h4Start + 3 * 14400 + 1 * 900, 2501, 2506, 2500, 2505),
+    bar(h4Start + 3 * 14400 + 2 * 900, 2505, 2509.5, 2504, 2508.5),
+    bar(h4Start + 3 * 14400 + 3 * 900, 2508.5, 2511.4, 2507.5, 2510.8), // 15m A peak at 2510.80 (NO 2nd TS!)
+    bar(h4Start + 4 * 14400 + 0 * 900, 2510.8, 2511.1, 2506.0, 2506.5),
+    bar(h4Start + 4 * 14400 + 1 * 900, 2506.5, 2507.0, 2501.0, 2502.0), // Confirms 15m A pivot (swingLength=2)
+    bar(h4Start + 5 * 14400 + 0 * 900, 2502.0, 2503.0, 2496.0, 2497.0),
+    bar(h4Start + 6 * 14400 + 0 * 900, 2497.0, 2498.0, 2488.0, 2489.0), // External low at 2488 -> 50% EQ ~ 2499.7
+    bar(h4Start + 7 * 14400 + 0 * 900, 2489.0, 2495.0, 2488.5, 2494.5), // 4H A+TS now confirmed & active!
+    bar(h4Start + 7 * 14400 + 1 * 900, 2494.5, 2499.0, 2494.0, 2498.5),
+    bar(h4Start + 7 * 14400 + 2 * 900, 2498.5, 2503.5, 2498.0, 2503.0),
+    bar(h4Start + 7 * 14400 + 3 * 900, 2503.0, 2507.5, 2502.5, 2507.0),
+    bar(h4Start + 7 * 14400 + 4 * 900, 2507.0, 2509.8, 2506.5, 2509.2),
+    bar(h4Start + 7 * 14400 + 5 * 900, 2509.2, 2511.2, 2505.0, 2505.5), // Taps refined 15m A at 2510.80 -> SELL LIMIT! (High 2511.2 < SL 2512.30)
+    bar(h4Start + 7 * 14400 + 6 * 900, 2505.5, 2506.0, 2499.0, 2500.0),
+    bar(h4Start + 7 * 14400 + 7 * 900, 2500.0, 2501.0, 2492.0, 2493.0),
+    bar(h4Start + 8 * 14400 + 0 * 900, 2493.0, 2494.0, 2486.0, 2487.0), // Smashes structural TP!
+    bar(h4Start + 8 * 14400 + 1 * 900, 2487.0, 2488.0, 2482.0, 2484.0),
+    bar(h4Start + 8 * 14400 + 2 * 900, 2484.0, 2486.0, 2480.0, 2482.0),
+    bar(h4Start + 8 * 14400 + 3 * 900, 2482.0, 2485.0, 2479.0, 2481.0),
+  ];
+
+  const entryRes = calcAuraEntryConfirmations({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: ltf15m,
+    htfCandlesByTf: { '4H': htf4H },
+    higherTimeframes: ['4H'],
+    options: {
+      entryMode: 'hybrid',
+      swingLength: 2,
+      slPips: 30,
+      refinedSlPips: 15, // 15 pips on SAXO:XAUUSD = $1.50!
+      targetRR: 0,
+      minRR: 2.0,
+      require50Filter: true,
+      enforceTurtleSoupAV: true,
+      maxSignals: 0,
+    },
+  });
+
+  const refinedSell = entryRes.signals.find(
+    (s) => s.side === 'sell' && s.entryType === 'limit' && s.isRefined && s.keyLevelLabel === 'A'
+  );
+  assert.ok(refinedSell, 'Hybrid mode must emit pin-point Limit Sell on refined 15m A level inside 4H A+TS');
+  assert.equal(refinedSell.refinedForTf, '4H');
+  assert.equal(refinedSell.entryPrice, 2510.8);
+  assert.equal(refinedSell.slPrice, 2512.3, '15 pips SL on SAXO:XAUUSD ($0.10/pip) must equal entry + $1.50');
+  assert.equal(refinedSell.slPips, 15);
+  assert.ok(refinedSell.tpPrice < refinedSell.entryPrice - 3.0, 'Structural TP must be at least 2R below entry');
+
+  // Strictly Zero-Lookahead Invariant: truncating right at the entry bar yields identical signal
+  const prefixRes = calcAuraEntryConfirmations({
+    symbol: 'SAXO:XAUUSD',
+    activeTimeframe: '15m',
+    activeCandles: ltf15m.slice(0, refinedSell.idx + 1),
+    htfCandlesByTf: { '4H': htf4H },
+    higherTimeframes: ['4H'],
+    options: {
+      entryMode: 'hybrid',
+      swingLength: 2,
+      slPips: 30,
+      refinedSlPips: 15,
+      targetRR: 0,
+      minRR: 2.0,
+      require50Filter: true,
+      enforceTurtleSoupAV: true,
+      maxSignals: 0,
+    },
+  });
+  const prefixSig = prefixRes.signals.find((s) => s.idx === refinedSell.idx);
+  assert.ok(prefixSig, 'Signal must appear causally with zero future bars');
+  assert.equal(prefixSig.entryPrice, refinedSell.entryPrice);
+  assert.equal(prefixSig.slPrice, refinedSell.slPrice);
+
+  // Full Strategy Tester execution & optimization on SAXO:XAUUSD
+  const auraStrat = BUILT_IN_STRATEGIES.find((s) => s.id === AURA_MSNR_STRATEGY_ID);
+  assert.ok(auraStrat, 'Aura Forex MSNR must be registered in BUILT_IN_STRATEGIES');
+  const bt = runAutomatedStrategy({
+    strategy: auraStrat,
+    symbol: 'SAXO:XAUUSD',
+    timeframe: '15m',
+    candles: ltf15m,
+    startingBalance: 10000,
+    friction: getDefaultFriction('SAXO:XAUUSD'),
+    paramOverrides: { swingLength: 2, refinedSlPips: 15, slPips: 30, targetRR: 0 },
+    htfCandlesByTf: { '4H': htf4H },
+    higherTimeframes: ['4H'],
+  });
+  assert.equal(bt.error, undefined);
+  assert.ok(bt.result.trades.length >= 1, 'Strategy Tester must execute the refined SAXO:XAUUSD trade');
+  assert.ok(
+    bt.result.trades.some((t) => t.exitReason === 'tp' && t.pnlUsd > 0),
+    'Refined 4H->15m A trade must hit structural TP with positive USD PnL'
+  );
+
+  const optRows = optimizeStrategyParams({
+    strategy: auraStrat,
+    symbol: 'SAXO:XAUUSD',
+    timeframe: '15m',
+    candles: ltf15m,
+    startingBalance: 10000,
+    friction: getDefaultFriction('SAXO:XAUUSD'),
+    htfCandlesByTf: { '4H': htf4H },
+    higherTimeframes: ['4H'],
+  });
+  assert.ok(optRows.length > 0, 'Optimizer must evaluate Aura MSNR pip-SL grid cleanly');
+});
+
 

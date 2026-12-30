@@ -1727,10 +1727,19 @@ function renderAuraEntryConfirmOverlay(
   const opacity = Math.max(0.2, Math.min(1.0, Number(ind.params.opacity ?? 80) / 100));
   const swingLength = Math.max(2, Math.min(6, Math.round(Number(ind.params.swingLength ?? 3))));
   const require50Filter = ind.params.require50Filter !== false;
+  const entryModeRaw = String(ind.params.entryMode ?? 'hybrid');
+  const entryMode: 'hybrid' | 'limit_refined' | 'confirm_3step' =
+    entryModeRaw === 'limit_refined' || entryModeRaw === 'confirm_3step' ? entryModeRaw : 'hybrid';
+  const slPips = Math.max(5, Math.min(150, Number(ind.params.slPips ?? 30)));
+  const refinedSlPips = Math.max(0, Math.min(120, Number(ind.params.refinedSlPips ?? 15)));
+  const targetRR = Math.max(0, Math.min(20, Number(ind.params.targetRR ?? 0)));
+  const minRR = Math.max(1.0, Math.min(10, Number(ind.params.minRR ?? 2.0)));
+  const enforceTurtleSoupAV = ind.params.enforceTurtleSoupAV !== false;
+  const requireRefinedOnly = ind.params.requireRefinedOnly === true;
   const show50Fib = ind.params.show50Fib !== false;
   const showSignals = ind.params.showSignals !== false;
   const showSlTp = ind.params.showSlTp !== false;
-  const maxSignals = Math.max(1, Math.min(8, Math.round(Number(ind.params.maxSignals ?? 4))));
+  const maxSignals = Math.max(1, Math.min(16, Math.round(Number(ind.params.maxSignals ?? 6))));
 
   const higherTfs = resolveAuraMsnrHigherTimeframes(ind.params, timeframe);
   const mtfMap = msnrMtfCandles ?? {};
@@ -1743,7 +1752,7 @@ function renderAuraEntryConfirmOverlay(
 
   const res = memoizeCandleCalc(
     mapper.candles,
-    `${mapper.symbol}:aura_entry:${timeframe}:${swingLength}:${require50Filter}:${maxSignals}:${mtfSig}`,
+    `${mapper.symbol}:aura_entry:${timeframe}:${entryMode}:${swingLength}:${slPips}:${refinedSlPips}:${targetRR}:${minRR}:${require50Filter}:${enforceTurtleSoupAV}:${requireRefinedOnly}:${maxSignals}:${mtfSig}`,
     () =>
       calcAuraEntryConfirmations({
         symbol: mapper.symbol,
@@ -1751,7 +1760,18 @@ function renderAuraEntryConfirmOverlay(
         activeCandles: mapper.candles,
         htfCandlesByTf: mtfMap,
         higherTimeframes: higherTfs,
-        options: { swingLength, require50Filter, maxSignals },
+        options: {
+          entryMode,
+          swingLength,
+          slPips,
+          refinedSlPips,
+          targetRR,
+          minRR,
+          require50Filter,
+          enforceTurtleSoupAV,
+          requireRefinedOnly,
+          maxSignals,
+        },
       })
   );
 
@@ -1786,7 +1806,7 @@ function renderAuraEntryConfirmOverlay(
     }
   }
 
-  // 2. 3-Step Entry Confirmation Arrows (Tap + Rejection/Engulfing + Body-to-Body MSS)
+  // 2. Aura Entry Arrows (Limit Touch on Refined LTF / QML or 3-Step Tap + Rej/Eng + Body MSS)
   if (showSignals) {
     for (const sig of res.signals) {
       const x = mapper.timeToX(sig.time);
@@ -1822,11 +1842,11 @@ function renderAuraEntryConfirmOverlay(
       );
 
       if (showSlTp) {
-        const tickEnd = Math.min(plotRight - 4, x + 32);
+        const tickEnd = Math.min(plotRight - 4, x + 44);
         if (tickEnd > x + 6) {
           const ySl = mapper.priceToY(sig.slPrice);
           if (ySl != null && ySl >= 6 && ySl <= plotH - 6) {
-            ctx.strokeStyle = hexToRgba(colSell, 0.65 * opacity);
+            ctx.strokeStyle = hexToRgba(colSell, 0.72 * opacity);
             ctx.lineWidth = 1;
             ctx.setLineDash([2, 2]);
             ctx.beginPath();
@@ -1834,10 +1854,22 @@ function renderAuraEntryConfirmOverlay(
             ctx.lineTo(tickEnd, ySl);
             ctx.stroke();
             ctx.setLineDash([]);
+            placer.drawInlineTag(
+              ctx,
+              `SL ${Math.round(sig.slPips)}p`,
+              colSell,
+              tickEnd + 2,
+              ySl + 3,
+              'left',
+              plotRight,
+              plotH,
+              0.22 * opacity,
+              0.85 * opacity
+            );
           }
           const yTp = mapper.priceToY(sig.tpPrice);
           if (yTp != null && yTp >= 6 && yTp <= plotH - 6) {
-            ctx.strokeStyle = hexToRgba(colBuy, 0.65 * opacity);
+            ctx.strokeStyle = hexToRgba(colBuy, 0.72 * opacity);
             ctx.lineWidth = 1;
             ctx.setLineDash([2, 2]);
             ctx.beginPath();
@@ -1845,6 +1877,18 @@ function renderAuraEntryConfirmOverlay(
             ctx.lineTo(tickEnd, yTp);
             ctx.stroke();
             ctx.setLineDash([]);
+            placer.drawInlineTag(
+              ctx,
+              `TP ${sig.rr.toFixed(1)}R`,
+              colBuy,
+              tickEnd + 2,
+              yTp + 3,
+              'left',
+              plotRight,
+              plotH,
+              0.22 * opacity,
+              0.85 * opacity
+            );
           }
         }
       }
