@@ -478,3 +478,63 @@ export function resolveTimeScaleRightOffsetUpdate(params: {
   return { shouldApplyRightOffset: true, shouldPreserveLogicalRange };
 }
 
+/**
+ * Preserves the trader's exact visible viewport when switching chart types
+ * (e.g. Candles <-> Line <-> Area <-> Bars <-> Hollow <-> Heikin Ashi <-> Baseline <-> Renko):
+ * - Same timeline (standard OHLC / scalar / Heikin Ashi): returns the exact sub-bar logical range.
+ * - Transformed timeline (to/from Renko where brick count differs): maps visible from/to timestamps
+ *   onto the new bar indices while preserving any left/right whitespace margin.
+ */
+export function computeChartTypeSwitchRange(
+  prevRange: { from: number; to: number } | null,
+  prevCandles: Candle[],
+  nextCandles: Candle[]
+): { from: number; to: number } | null {
+  if (
+    !prevRange ||
+    !Number.isFinite(prevRange.from) ||
+    !Number.isFinite(prevRange.to) ||
+    prevRange.to <= prevRange.from ||
+    nextCandles.length === 0
+  ) {
+    return null;
+  }
+
+  // Fast path: identical bar timeline (Candles <-> Line <-> Area <-> Baseline <-> Bars <-> Hollow <-> Heikin Ashi)
+  if (
+    prevCandles.length === nextCandles.length &&
+    prevCandles.length > 0 &&
+    prevCandles[0].time === nextCandles[0].time &&
+    prevCandles[prevCandles.length - 1].time === nextCandles[nextCandles.length - 1].time
+  ) {
+    return { from: prevRange.from, to: prevRange.to };
+  }
+
+  // Different bar count / spacing (e.g., switching to or from Renko): preserve exact visible time window
+  if (prevCandles.length === 0) {
+    return { from: prevRange.from, to: prevRange.to };
+  }
+
+  const prevLastIdx = prevCandles.length - 1;
+  const clampedFromIdx = Math.max(0, Math.min(prevLastIdx, Math.floor(prevRange.from)));
+  const clampedToIdx = Math.max(0, Math.min(prevLastIdx, Math.ceil(prevRange.to)));
+  const fromTime = prevCandles[clampedFromIdx].time;
+  const toTime = prevCandles[clampedToIdx].time;
+
+  const leftPad = Math.min(0, prevRange.from);
+  const rightPad = Math.max(0, prevRange.to - prevLastIdx);
+
+  const nextFromIdx = findNearestCandleIndexByTime(nextCandles, fromTime);
+  const nextToIdx = findNearestCandleIndexByTime(nextCandles, toTime);
+
+  let nextFrom = nextFromIdx + leftPad;
+  let nextTo = nextToIdx + rightPad;
+  if (nextTo - nextFrom < 6) {
+    const mid = (nextFrom + nextTo) / 2;
+    const half = Math.max(10, Math.min(40, nextCandles.length / 2));
+    nextFrom = mid - half;
+    nextTo = mid + half;
+  }
+  return { from: nextFrom, to: nextTo };
+}
+

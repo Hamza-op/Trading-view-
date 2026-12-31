@@ -147,6 +147,7 @@ import { useTradingStore } from '../store/useTradingStore';
 import {
   classifyPinchAxis,
   classifyTouchPanAxis,
+  computeChartTypeSwitchRange,
   computeResponsiveBarCount,
   computeTimeframeSwitchRange,
   findCandleIndexByTime,
@@ -454,6 +455,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   const htfPatchSeqRef = useRef(0);
   const lastLive1mRef = useRef<{ time: number; volume: number } | null>(null);
   const forceFullSeriesSyncRef = useRef(false);
+  const pendingChartTypeRestoreRef = useRef<{
+    range: { from: number; to: number };
+    symbol: ChartPaneState['symbol'];
+    timeframe: ChartPaneState['timeframe'];
+    chartType: ChartPaneState['chartType'];
+    savedAutoScale: boolean;
+    savedPriceRange: { from: number; to: number } | null;
+  } | null>(null);
   const lastRenderedSeriesMetaRef = useRef<{
     series: ISeriesApi<SeriesType, Time> | null;
     symbol: ChartPaneState['symbol'];
@@ -3683,6 +3692,45 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     const chart = chartApiRef.current;
     if (!chart) return;
 
+    // Preserve exact pan, zoom, and manual price scale when switching chartType (e.g. Candles <-> Line)
+    // or editing candle colors on the same symbol & timeframe — never jump back to the start/edge!
+    const prevMeta = lastRenderedSeriesMetaRef.current;
+    const currentBars = candlesRef.current;
+    const activeTf = candlesTimeframeRef.current;
+    const isSameDataset =
+      prevMeta.series !== null &&
+      prevMeta.symbol === pane.symbol &&
+      prevMeta.timeframe === activeTf &&
+      currentBars.length > 0;
+
+    let savedLogicalRange: { from: number; to: number } | null = null;
+    let savedAutoScale = true;
+    let savedPriceRange: { from: number; to: number } | null = null;
+    if (isSameDataset) {
+      const targetRange = zoomTargetRef.current;
+      cancelZoomAnimRef.current();
+      try {
+        savedLogicalRange = targetRange ?? chart.timeScale().getVisibleLogicalRange();
+      } catch {
+        savedLogicalRange = null;
+      }
+      try {
+        const ps = chart.priceScale('right');
+        savedAutoScale = Boolean(ps.options().autoScale);
+        if (!savedAutoScale) {
+          savedPriceRange = ps.getVisibleRange();
+        }
+      } catch {
+        savedAutoScale = true;
+        savedPriceRange = null;
+      }
+      isUpdatingRangeRef.current = true;
+    }
+
+    const restoredRange = isSameDataset
+      ? computeChartTypeSwitchRange(savedLogicalRange, lastRenderedCandlesRef.current, currentBars)
+      : null;
+
     if (mainSeriesRef.current) {
       try {
         chart.removeSeries(mainSeriesRef.current);
@@ -3773,8 +3821,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
 
     mainSeriesRef.current = series;
     markersPluginRef.current = createSeriesMarkers(series, []);
-    // Immediately repopulate the rebuilt series so changing theme/color/wick/border NEVER blanks the chart!
-    const currentBars = candlesRef.current;
+    // Immediately repopulate the rebuilt series so changing chartType/theme/color NEVER blanks or jumps the chart!
     if (currentBars.length > 0) {
       const isScalar =
         pane.chartType === 'line' || pane.chartType === 'area' || pane.chartType === 'baseline';
@@ -3791,19 +3838,44 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
           }))
         );
       }
+      lastRenderedCandlesRef.current = currentBars;
       lastRenderedSeriesMetaRef.current = {
         series,
         symbol: pane.symbol,
-        timeframe: candlesTimeframeRef.current,
+        timeframe: activeTf,
         chartType: pane.chartType,
         len: currentBars.length,
         firstTime: currentBars[0].time,
         lastTime: currentBars[currentBars.length - 1].time,
       };
+      if (restoredRange) {
+        pendingChartTypeRestoreRef.current = {
+          range: restoredRange,
+          symbol: pane.symbol,
+          timeframe: activeTf,
+          chartType: pane.chartType,
+          savedAutoScale,
+          savedPriceRange,
+        };
+        try {
+          chart.timeScale().setVisibleLogicalRange(restoredRange);
+          if (!savedAutoScale && savedPriceRange) {
+            const ps = chart.priceScale('right');
+            ps.setVisibleRange(savedPriceRange);
+            ps.applyOptions({ autoScale: false });
+          }
+        } catch {
+          // ignore if out of bounds
+        }
+        scheduleRangeUpdateClear(40);
+      }
       // Trigger Effect 7 to re-attach Bid/Ask lines & markers
       forceFullSeriesSyncRef.current = true;
     } else {
       lastRenderedSeriesMetaRef.current.series = null;
+      if (isSameDataset) {
+        scheduleRangeUpdateClear(40);
+      }
     }
     scheduleOverlayRedrawRef.current();
   }, [
@@ -3952,9 +4024,11 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       lastTime: displayCandles[displayCandles.length - 1]?.time ?? 0,
     };
 
-    // Restore exact screen coordinate immediately after prepending historical chunks or scissor cut/uncover (zero viewport jump!)
+    // Restore exact screen coordinate immediately after prepending historical chunks, scissor cut/uncover, or chartType switch (zero viewport jump!)
+    const chartTypeRestore = pendingChartTypeRestoreRef.current;
     if (anchor && displayCandles.length > 0) {
       pendingRangeAnchorRef.current = null;
+      pendingChartTypeRestoreRef.current = null;
       const newIdx = findNearestCandleIndexByTime(displayCandles, anchor.anchorTime);
       if (newIdx >= 0) {
         let newFrom = newIdx - (anchor.oldIdx - anchor.prevFrom);
@@ -3976,7 +4050,40 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
         }
       }
       scheduleRangeUpdateClear(40);
+    } else if (
+      chartTypeRestore &&
+      chartTypeRestore.symbol === pane.symbol &&
+      chartTypeRestore.timeframe === activeCandlesTimeframe &&
+      chartTypeRestore.chartType === pane.chartType &&
+      displayCandles.length > 0
+    ) {
+      pendingChartTypeRestoreRef.current = null;
+      isUpdatingRangeRef.current = true;
+      try {
+        chart.timeScale().setVisibleLogicalRange(chartTypeRestore.range);
+        if (!chartTypeRestore.savedAutoScale && chartTypeRestore.savedPriceRange) {
+          const ps = chart.priceScale('right');
+          ps.setVisibleRange(chartTypeRestore.savedPriceRange);
+          ps.applyOptions({ autoScale: false });
+        }
+      } catch {
+        // ignore if out of bounds
+      }
+      recordViewportSnapshot(
+        displayCandles,
+        pane.timeframe,
+        chartTypeRestore.range,
+        pane.symbol,
+        replayActive,
+        replayJumpSeq,
+        Boolean(realCandlesState.isHistoricalWindow)
+      );
+      scheduleRangeUpdateClear(40);
+      scheduleOverlayRedraw(true);
     } else {
+      if (chartTypeRestore && (chartTypeRestore.symbol !== pane.symbol || chartTypeRestore.timeframe !== activeCandlesTimeframe)) {
+        pendingChartTypeRestoreRef.current = null;
+      }
       if (!rawAnchor) {
         isExpandingHistoryRef.current = false;
       }
@@ -4177,7 +4284,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       return;
     }
 
-    const viewKey = `${pane.symbol}_${pane.timeframe}_${pane.chartType}_${isReplayCutActive ? 1 : 0}_${replayJumpSeq}_${replayContextHours}_${symbolSyncedAt}`;
+    // Exclude pane.chartType from viewKey so switching Candles <-> Line <-> Area <-> Bars <-> Renko
+    // NEVER resets the user's pan/zoom position back to the start/edge!
+    const viewKey = `${pane.symbol}_${pane.timeframe}_${isReplayCutActive ? 1 : 0}_${replayJumpSeq}_${replayContextHours}_${symbolSyncedAt}`;
     const total = displayCandles.length;
     const prevTotal = prevCandlesLenRef.current;
     const prevFirstTime = prevFirstCandleTimeRef.current;
@@ -4295,7 +4404,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       anchorRestoredRef.current = false;
       const sameSymTfChart =
         prevKey !== '' &&
-        prevKey.startsWith(`${pane.symbol}_${pane.timeframe}_${pane.chartType}_`);
+        prevKey.startsWith(`${pane.symbol}_${pane.timeframe}_`);
       if (sameSymTfChart && (justRestoredAnchor || replayPreserveViewport)) {
         scheduleOverlayRedraw(true);
         startLiveOverlaySync(350, true);

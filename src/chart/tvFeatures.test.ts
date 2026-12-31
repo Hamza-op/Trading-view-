@@ -5,6 +5,7 @@ import { getSessionStatus } from './sessionClock';
 import {
   classifyPinchAxis,
   classifyTouchPanAxis,
+  computeChartTypeSwitchRange,
   computeResponsiveBarCount,
   computeTimeframeSwitchRange,
   mapTimeToXMonotonic,
@@ -997,4 +998,43 @@ test('Bar Replay scissor tool starts cleanly at current viewport without jumping
   // Cleanup
   useTradingStore.getState().toggleReplayMode();
   useTradingStore.getState().clearCustomDataset(sym);
+});
+
+test('computeChartTypeSwitchRange preserves exact viewport across Candles <-> Line and Renko switches', () => {
+  const start = 1735689600;
+  const ohlc = Array.from({ length: 200 }, (_, i) => ({
+    time: start + i * 900,
+    open: 100 + i,
+    high: 102 + i,
+    low: 99 + i,
+    close: 101 + i,
+    volume: 10,
+  }));
+
+  // 1. Candles <-> Line (same bar timeline): preserves exact sub-bar logical range while scrolled back
+  const scrolledRange = { from: 42.35, to: 118.75 };
+  const lineRange = computeChartTypeSwitchRange(scrolledRange, ohlc, ohlc);
+  assert.deepEqual(lineRange, scrolledRange);
+
+  // 2. Candles -> Renko (different bar count, overlapping timestamps): keeps the same visible time window
+  const renkoBricks = Array.from({ length: 60 }, (_, i) => ({
+    time: start + i * 3000,
+    open: 100 + i * 3,
+    high: 103 + i * 3,
+    low: 100 + i * 3,
+    close: 103 + i * 3,
+    volume: 30,
+  }));
+  const renkoRange = computeChartTypeSwitchRange({ from: 60, to: 120 }, ohlc, renkoBricks);
+  assert.ok(renkoRange);
+  const expectedFromTime = ohlc[60].time;
+  const expectedToTime = ohlc[120].time;
+  const actualFromTime = renkoBricks[Math.max(0, Math.round(renkoRange.from))].time;
+  const actualToTime = renkoBricks[Math.min(renkoBricks.length - 1, Math.round(renkoRange.to))].time;
+  assert.ok(Math.abs(actualFromTime - expectedFromTime) <= 3000);
+  assert.ok(Math.abs(actualToTime - expectedToTime) <= 3000);
+
+  // 3. Invalid/empty inputs return null safely
+  assert.equal(computeChartTypeSwitchRange(null, ohlc, ohlc), null);
+  assert.equal(computeChartTypeSwitchRange(scrolledRange, ohlc, []), null);
 });
