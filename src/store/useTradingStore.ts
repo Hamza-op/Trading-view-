@@ -717,6 +717,7 @@ export interface TradingState {
   replayStartTs: number | null;
   replayBarCount: number;
   replayJumpSeq: number;
+  replayPreserveViewport: boolean;
   replayContextHours: number;
   replayStepEvent: ReplayStepEvent | null;
   replayDatePickerOpen: boolean;
@@ -899,7 +900,7 @@ export interface TradingState {
   revealBlindSession: () => void;
   startReplayAtTimestamp: (
     timestamp: number,
-    options?: { alignToCandleEnd?: boolean; contextHours?: number }
+    options?: { alignToCandleEnd?: boolean; contextHours?: number; preserveViewport?: boolean }
   ) => Promise<void>;
   stepReplayForward: () => Promise<void>;
   stepReplayBackward: (bars?: number) => Promise<void>;
@@ -1619,6 +1620,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   replayBarCount:
     INITIAL_BOOT_PROFILE?.replayBarCount ?? INITIAL_LOCAL_WORKSPACE?.replayBarCount ?? 0,
   replayJumpSeq: 0,
+  replayPreserveViewport: false,
   replayContextHours: 24,
   replayStepEvent: null,
   replayDatePickerOpen: false,
@@ -3099,6 +3101,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const state = get();
     replayOpSeq++;
     if (state.replayActive) {
+      const wasCut = state.replayTimestamp != null && !state.replayPickingBar;
       set((s) => ({
         replayActive: false,
         replayPickingBar: false,
@@ -3107,11 +3110,12 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         replayStartTs: null,
         replayBarCount: 0,
         replayStepEvent: null,
+        replayPreserveViewport: true,
         blindMode: false,
         blindRevealed: false,
         viewingRunId: null,
         highlightedTradeId: null,
-        replayJumpSeq: s.replayJumpSeq + 1,
+        replayJumpSeq: wasCut ? s.replayJumpSeq + 1 : s.replayJumpSeq,
       }));
     } else {
       const activePane = state.panes.find((p) => p.id === state.activePaneId) ?? state.panes[0];
@@ -3122,48 +3126,21 @@ export const useTradingStore = create<TradingState>((set, get) => ({
         return;
       }
 
-      const ds = getRegisteredDataset(activePane.symbol);
-      const tfSec = TIMEFRAME_SECONDS[activePane.timeframe];
-      let startTs: number;
-      if (prov === 'real' && ds && ds.minTs != null && ds.maxTs != null) {
-        // Start ~45 bars back on the active timeframe (right on screen, never teleporting 7d off-chart)
-        const rawBack = Math.max(ds.minTs + tfSec * 20, ds.maxTs - tfSec * 45);
-        const alignedBucket = getUtcBucketStart(rawBack, activePane.timeframe, activePane.symbol);
-        startTs = Math.min(
-          ds.maxTs,
-          getCandleCloseTs(alignedBucket, activePane.timeframe, activePane.symbol)
-        );
-        prefetchExecDaysAhead(activePane.symbol, startTs, 2);
-      } else {
-        const custom = state.customDatasets[activePane.symbol];
-        const visible = getImportedChartCandles(activePane.symbol, activePane.timeframe, null, custom);
-        const defaultIdx = Math.max(0, visible.length - 45);
-        const bounds = getDatasetTimeBounds(activePane.symbol, custom);
-        const rawTs = visible[defaultIdx]?.time ?? bounds.maxTime - tfSec * 45;
-        const snapped = snapTimestampToAvailableData(activePane.symbol, rawTs, custom);
-        startTs = Math.min(
-          bounds.maxTime,
-          getCandleCloseTs(
-            getUtcBucketStart(snapped, activePane.timeframe, activePane.symbol),
-            activePane.timeframe,
-            activePane.symbol
-          )
-        );
-      }
-
-      set((s) => ({
+      // TradingView-style scissor entry: stay RIGHT where the user is currently viewing on the chart
+      // with zero jump, zero cut, and zero reload until they click a candle (or choose Go to Date).
+      set({
         replayActive: true,
         replayPickingBar: true,
         replayPlaying: false,
-        replayTimestamp: startTs,
-        replayStartTs: startTs,
+        replayTimestamp: null,
+        replayStartTs: null,
         replayBarCount: 0,
         replayStepEvent: null,
-        replayJumpSeq: s.replayJumpSeq + 1,
+        replayPreserveViewport: true,
         replayDatePickerOpen: false,
         viewingRunId: null,
-      }));
-      state.showToast('Bar Replay active — pan/zoom freely & click any candle to cut, or press Play');
+      });
+      state.showToast('Bar Replay — pan/zoom freely & click any candle to cut right here');
     }
   },
 
@@ -3188,10 +3165,43 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   setReplayDatePickerOpen: (replayDatePickerOpen) => set({ replayDatePickerOpen }),
-  setReplayPickingBar: (replayPickingBar) =>
-    set({ replayPickingBar, replayPlaying: false, replayDatePickerOpen: false }),
-  setReplayPlaying: (replayPlaying) =>
-    set({ replayPlaying, replayPickingBar: false, replayDatePickerOpen: false }),
+  setReplayPickingBar: (replayPickingBar) => {
+    const state = get();
+    if (replayPickingBar) {
+      // Uncover future bars around the user's current viewport so they can scroll anywhere & cut cleanly
+      set({
+        replayPickingBar: true,
+        replayPlaying: false,
+        replayDatePickerOpen: false,
+        replayPreserveViewport: true,
+      });
+    } else if (state.replayActive && state.replayTimestamp == null) {
+      // User opened Replay scissor tool and cancelled before cutting -> exit Replay cleanly with zero jump
+      set({
+        replayActive: false,
+        replayPickingBar: false,
+        replayPlaying: false,
+        replayDatePickerOpen: false,
+        replayPreserveViewport: true,
+      });
+    } else {
+      set({
+        replayPickingBar: false,
+        replayPlaying: false,
+        replayDatePickerOpen: false,
+        replayPreserveViewport: true,
+      });
+    }
+  },
+  setReplayPlaying: (replayPlaying) => {
+    const state = get();
+    if (replayPlaying && state.replayActive && state.replayTimestamp == null) {
+      state.showToast('Click any candle with the scissor tool to pick a start bar first');
+      set({ replayPlaying: false, replayPickingBar: true });
+      return;
+    }
+    set({ replayPlaying, replayPickingBar: false, replayDatePickerOpen: false });
+  },
   setReplaySpeed: (replaySpeed) => set({ replaySpeed }),
   setReplayStepSize: (replayStepSize) => set({ replayStepSize }),
 
@@ -3225,9 +3235,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     const custom = state.customDatasets[activePane.symbol];
     const bounds = getDatasetTimeBounds(activePane.symbol, custom);
 
-    // Pause playback immediately so no queued tick races against the jump
-    if (state.replayPlaying || state.replayPickingBar) {
-      set({ replayPlaying: false, replayPickingBar: false });
+    // Pause playback immediately so no queued tick races against the jump.
+    // Keep replayPickingBar intact until the snapped timestamp commits atomically so
+    // re-cutting from an existing replay never flashes back to the old replayTimestamp!
+    if (state.replayPlaying) {
+      set({ replayPlaying: false });
     }
 
     // When clicking a candle on chart, align to the exact closing minute of that candle
@@ -3315,6 +3327,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayBarCount: 0,
       replayStepEvent: null,
       replayContextHours: contextHours,
+      replayPreserveViewport: Boolean(options?.preserveViewport),
       replayJumpSeq: s.replayJumpSeq + 1,
       replayDatePickerOpen: false,
       activeModal: s.activeModal === 'go_to_date' ? null : s.activeModal,
@@ -3334,7 +3347,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   stepReplayForward: async () => {
     if (stepInFlight) return;
     const state = get();
-    if (!state.replayActive || state.replayTimestamp == null) return;
+    if (!state.replayActive) return;
+    if (state.replayTimestamp == null) {
+      state.showToast('Click any candle with the scissor tool to pick a start bar first');
+      return;
+    }
 
     const myOp = replayOpSeq;
     const startJumpSeq = state.replayJumpSeq;
@@ -3798,6 +3815,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayTimestamp: target,
       replayPlaying: false,
       replayPickingBar: false,
+      replayPreserveViewport: false,
       replayStepEvent: null,
       replayJumpSeq: s.replayJumpSeq + 1,
       pendingOrders,
@@ -3906,6 +3924,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayActive: true,
       replayPickingBar: false,
       replayPlaying: false,
+      replayPreserveViewport: false,
       replayTimestamp: snapped,
       replayStartTs: snapped,
       replayBarCount: 0,
@@ -3977,18 +3996,6 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
     replayOpSeq++;
     const newSessionId = makeSessionId();
-    const custom = state.customDatasets[activePane.symbol];
-    const bounds = getDatasetTimeBounds(activePane.symbol, custom);
-    const tfSec = TIMEFRAME_SECONDS[activePane.timeframe];
-    const rawReset = Math.max(bounds.minTime + tfSec * 20, bounds.maxTime - tfSec * 45);
-    const resetTs = Math.min(
-      bounds.maxTime,
-      getCandleCloseTs(
-        getUtcBucketStart(rawReset, activePane.timeframe, activePane.symbol),
-        activePane.timeframe,
-        activePane.symbol
-      )
-    );
 
     set((s) => ({
       activeSessionId: newSessionId,
@@ -3997,12 +4004,13 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       highlightedTradeId: null,
       replayActive: s.replayActive,
       replayPlaying: false,
-      replayPickingBar: false,
-      replayTimestamp: s.replayActive ? resetTs : null,
-      replayStartTs: s.replayActive ? resetTs : null,
+      replayPickingBar: s.replayActive,
+      replayTimestamp: null,
+      replayStartTs: null,
       replayBarCount: 0,
       replayStepEvent: null,
-      replayJumpSeq: s.replayJumpSeq + 1,
+      replayPreserveViewport: true,
+      replayJumpSeq: s.replayActive && s.replayTimestamp != null ? s.replayJumpSeq + 1 : s.replayJumpSeq,
       balance: s.startingBalance,
       positions: [],
       pendingOrders: [],
@@ -4055,6 +4063,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       replayActive: true,
       replayPlaying: false,
       replayPickingBar: false,
+      replayPreserveViewport: false,
       replayStepEvent: null,
       replayTimestamp: trade.exitTime,
       replayJumpSeq: s.replayJumpSeq + 1,

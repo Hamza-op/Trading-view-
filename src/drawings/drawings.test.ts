@@ -605,6 +605,12 @@ test('store multi-select batch delete/update, favorite chart types, and Replay a
   if (!useTradingStore.getState().replayActive) {
     store.toggleReplayMode();
   }
+  assert.equal(useTradingStore.getState().replayPickingBar, true);
+  assert.equal(useTradingStore.getState().replayTimestamp, null);
+  await useTradingStore.getState().startReplayAtTimestamp(startSec + 8000 * 60, {
+    alignToCandleEnd: true,
+    preserveViewport: true,
+  });
   const tsAfterStart = useTradingStore.getState().replayTimestamp!;
   assert.ok(tsAfterStart > 0);
 

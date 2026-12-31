@@ -919,5 +919,82 @@ test('resolveTimeScaleRightOffsetUpdate prevents price-axis / option updates fro
   );
 });
 
+test('Bar Replay scissor tool starts cleanly at current viewport without jumping back to previous backtest', async () => {
+  const st = useTradingStore.getState();
+  const paneId = st.activePaneId;
+  const sym = st.panes.find((p) => p.id === paneId)!.symbol;
 
+  const startSec = 1710000000;
+  const bars = Array.from({ length: 3000 }, (_, i) => ({
+    time: startSec + i * 60,
+    open: 2000 + Math.sin(i / 25) * 15,
+    high: 2002 + Math.sin(i / 25) * 15,
+    low: 1998 + Math.sin(i / 25) * 15,
+    close: 2001 + Math.sin(i / 25) * 15,
+    volume: 50,
+  }));
+  st.setCustomDataset(sym, bars);
+  st.setPaneTimeframe(paneId, '15m');
 
+  if (useTradingStore.getState().replayActive) {
+    useTradingStore.getState().toggleReplayMode();
+  }
+
+  // 1. Entering Replay opens scissor picking mode in-place (no timestamp cut, no jumpSeq bump)
+  const seqBefore = useTradingStore.getState().replayJumpSeq;
+  useTradingStore.getState().toggleReplayMode();
+  let cur = useTradingStore.getState();
+  assert.equal(cur.replayActive, true);
+  assert.equal(cur.replayPickingBar, true);
+  assert.equal(cur.replayTimestamp, null);
+  assert.equal(cur.replayPreserveViewport, true);
+  assert.equal(cur.replayJumpSeq, seqBefore, 'Entering scissor mode must not force a chart reload/jump');
+
+  // 2. Cancelling scissor mode before cutting exits Replay cleanly with zero jump
+  cur.setReplayPickingBar(false);
+  cur = useTradingStore.getState();
+  assert.equal(cur.replayActive, false);
+  assert.equal(cur.replayPickingBar, false);
+  assert.equal(cur.replayJumpSeq, seqBefore);
+
+  // 3. Re-enter Replay and cut a candle with preserveViewport
+  cur.toggleReplayMode();
+  const cutTarget = startSec + 1200 * 60;
+  await useTradingStore.getState().startReplayAtTimestamp(cutTarget, {
+    alignToCandleEnd: true,
+    preserveViewport: true,
+  });
+  cur = useTradingStore.getState();
+  assert.equal(cur.replayActive, true);
+  assert.equal(cur.replayPickingBar, false);
+  assert.equal(cur.replayPreserveViewport, true);
+  assert.ok(cur.replayTimestamp != null && cur.replayTimestamp >= cutTarget);
+  const firstCutTs = cur.replayTimestamp!;
+
+  // 4. Re-clicking Scissor button while in Replay uncovers chart in-place & cancelling restores cut
+  cur.setReplayPickingBar(true);
+  assert.equal(useTradingStore.getState().replayPickingBar, true);
+  assert.equal(useTradingStore.getState().replayPreserveViewport, true);
+  useTradingStore.getState().setReplayPickingBar(false);
+  assert.equal(useTradingStore.getState().replayActive, true);
+  assert.equal(useTradingStore.getState().replayPickingBar, false);
+  assert.equal(useTradingStore.getState().replayTimestamp, firstCutTs);
+
+  // 5. Exit Replay, then click Replay again -> NEVER returns to firstCutTs; opens fresh scissor tool in-place
+  useTradingStore.getState().toggleReplayMode();
+  assert.equal(useTradingStore.getState().replayActive, false);
+  assert.equal(useTradingStore.getState().replayTimestamp, null);
+
+  const seqAfterExit = useTradingStore.getState().replayJumpSeq;
+  useTradingStore.getState().toggleReplayMode();
+  cur = useTradingStore.getState();
+  assert.equal(cur.replayActive, true);
+  assert.equal(cur.replayPickingBar, true);
+  assert.equal(cur.replayTimestamp, null, 'Clicking Replay after backtesting must not jump back to previous backtest');
+  assert.equal(cur.replayStartTs, null);
+  assert.equal(cur.replayJumpSeq, seqAfterExit);
+
+  // Cleanup
+  useTradingStore.getState().toggleReplayMode();
+  useTradingStore.getState().clearCustomDataset(sym);
+});

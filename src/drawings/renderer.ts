@@ -2436,9 +2436,9 @@ export function renderChartOverlay(params: OverlayRenderParams) {
   }
 
   // 9. Bar Replay Scissor Picker vertical cut line
-  if (replayHoverX != null) {
+  if (replayHoverX != null && replayHoverX >= 0 && replayHoverX <= clipW) {
     ctx.save();
-    ctx.fillStyle = 'rgba(41, 98, 255, 0.09)';
+    ctx.fillStyle = 'rgba(41, 98, 255, 0.11)';
     ctx.fillRect(replayHoverX, 0, Math.max(0, clipW - replayHoverX), clipH);
     ctx.strokeStyle = '#2962FF';
     ctx.lineWidth = 1.5;
@@ -2449,15 +2449,17 @@ export function renderChartOverlay(params: OverlayRenderParams) {
     ctx.stroke();
 
     ctx.setLineDash([]);
-    const badgeW = 116;
-    const badgeX = Math.max(4, Math.min(clipW - badgeW - 4, replayHoverX - badgeW / 2));
+    const pillW = 122;
+    const pillX = Math.max(4, Math.min(clipW - pillW - 4, replayHoverX - pillW / 2));
     ctx.fillStyle = '#2962FF';
-    ctx.fillRect(badgeX, 10, badgeW, 20);
+    ctx.beginPath();
+    ctx.roundRect(pillX, 10, pillW, 20, 4);
+    ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '600 10px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Click to Replay Here', badgeX + badgeW / 2, 20.5);
+    ctx.fillText('Click to Replay Here', pillX + pillW / 2, 20.5);
     ctx.restore();
   }
 

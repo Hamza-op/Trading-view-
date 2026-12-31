@@ -547,7 +547,7 @@ export const ReplayBar: React.FC = () => {
           }`}
         >
           <Scissors className="w-3 h-3 text-[#2962FF] shrink-0" />
-          <span>Click any candle to cut · pan &amp; zoom freely</span>
+          <span>Click any candle to cut right here · pan &amp; zoom freely · Esc to cancel</span>
         </div>
       )}
 
@@ -822,15 +822,16 @@ export const ReplayBar: React.FC = () => {
           {/* Desktop Secondary Left Controls */}
           <button
             type="button"
+            data-testid="replay-scissor-btn"
             onClick={() => setReplayPickingBar(!replayPickingBar)}
-            title="Click any candle on chart to start replay"
+            title={replayPickingBar ? 'Cancel bar selection (Esc)' : 'Select any candle on chart to cut'}
             aria-pressed={replayPickingBar}
             className={`hidden sm:flex items-center justify-center gap-1.5 ${
               isVertical ? 'w-8 h-8' : 'px-2 h-8'
             } rounded transition-colors shrink-0 ${replayPickingBar ? activeChipCls : hoverCls}`}
           >
             <Scissors className="w-4 h-4" strokeWidth={1.5} />
-            {!isVertical && <span className="hidden md:inline">Select bar</span>}
+            {!isVertical && <span className="hidden md:inline">{replayPickingBar ? 'Cutting…' : 'Select bar'}</span>}
           </button>
 
           {!isBlindHidden && (
@@ -1008,16 +1009,21 @@ export const ReplayBar: React.FC = () => {
                 Reveal
               </button>
             </div>
-          ) : (
-            replayTimestamp != null && !isVertical && (
-              <span
-                data-testid="replay-timestamp"
-                className={`hidden sm:inline px-2 text-[12px] tabular-nums shrink-0 ${mutedCls}`}
-              >
-                {formatTimestampInTz(replayTimestamp, timezone)}
-              </span>
-            )
-          )}
+          ) : !isVertical && replayTimestamp != null ? (
+            <span
+              data-testid="replay-timestamp"
+              className={`hidden sm:inline px-2 text-[12px] tabular-nums shrink-0 ${mutedCls}`}
+            >
+              {formatTimestampInTz(replayTimestamp, timezone)}
+            </span>
+          ) : !isVertical ? (
+            <span
+              data-testid="replay-timestamp"
+              className="hidden sm:inline px-2 text-[12px] text-[#7CA8FF] shrink-0"
+            >
+              Pick start bar
+            </span>
+          ) : null}
 
           {/* Save Run & Reset (desktop) */}
           <button

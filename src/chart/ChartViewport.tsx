@@ -264,13 +264,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   const isExpandingHistoryRef = useRef(false);
   const rangeUpdateTimerRef = useRef<number | null>(null);
   const pendingRangeAnchorRef = useRef<{
-    direction?: 'left' | 'right';
+    direction?: 'left' | 'right' | 'replay';
     anchorTime: number;
     oldIdx: number;
     prevFrom: number;
     visibleSpan: number;
     prevFirstTime: number;
     prevLastTime?: number;
+    minRightMargin?: number;
   } | null>(null);
   const olderFetchAbortRef = useRef<AbortController | null>(null);
   const newerFetchAbortRef = useRef<AbortController | null>(null);
@@ -278,7 +279,8 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const lastFreehandScreenRef = useRef<{ x: number; y: number } | null>(null);
   const lastMarkersSigRef = useRef<string>('');
-
+  const anchorRestoredRef = useRef(false);
+  const scissorPointerDownRef = useRef<{ x: number; y: number } | null>(null);
 
   // Drawing interaction refs (avoiding React re-renders during 60fps pointer drags)
   const draftDrawingRef = useRef<DrawingObject | null>(null);
@@ -428,8 +430,22 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   const replayPickingBar = useTradingStore((s) => s.replayPickingBar);
   const replayTimestamp = useTradingStore((s) => s.replayTimestamp);
   const replayJumpSeq = useTradingStore((s) => s.replayJumpSeq);
+  const replayPreserveViewport = useTradingStore((s) => s.replayPreserveViewport);
   const replayContextHours = useTradingStore((s) => s.replayContextHours);
   const replayStepEvent = useTradingStore((s) => s.replayStepEvent);
+  const isReplayCutActive = replayActive && !replayPickingBar && replayTimestamp != null;
+  const effectiveReplayTs = isReplayCutActive ? replayTimestamp : null;
+  const prevCutMetaRef = useRef<{
+    cutActive: boolean;
+    cutTs: number | null;
+    symbol: ChartPaneState['symbol'];
+    timeframe: ChartPaneState['timeframe'];
+  }>({
+    cutActive: isReplayCutActive,
+    cutTs: effectiveReplayTs,
+    symbol: pane.symbol,
+    timeframe: pane.timeframe,
+  });
   const blindMode = useTradingStore((s) => s.blindMode);
   const blindRevealed = useTradingStore((s) => s.blindRevealed);
   const liveTick = useTradingStore((s) => s.liveTicks[pane.symbol]);
@@ -541,7 +557,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     [pane.symbol, customDataset, demoModeEnabled, serverDataset]
   );
 
-  const historyBaseKey = `${pane.symbol}_${pane.timeframe}_${replayActive ? 1 : 0}_${replayJumpSeq}_${symbolSyncedAt}_${provenance}`;
+  const historyBaseKey = `${pane.symbol}_${pane.timeframe}_${isReplayCutActive ? 1 : 0}_${replayJumpSeq}_${symbolSyncedAt}_${provenance}`;
 
   const activeLookbackDays =
     historyWindow.key === historyBaseKey
@@ -553,6 +569,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     symbol: pane.symbol,
     timeframe: pane.timeframe,
     replayActive,
+    isReplayCutActive,
     replayTimestamp,
     customDataset,
     provenance,
@@ -565,6 +582,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     symbol: pane.symbol,
     timeframe: pane.timeframe,
     replayActive,
+    isReplayCutActive,
     replayTimestamp,
     customDataset,
     provenance,
@@ -609,7 +627,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     }, delayMs);
   }, []);
 
-  // Fetch real candles from SQLite Market API ONLY on initial load, symbol/TF switch, or explicit replay jump
+  // Clear ghost scissor hover line whenever scissor picking mode exits
+  useEffect(() => {
+    if (!replayPickingBar && replayHoverXRef.current !== null) {
+      replayHoverXRef.current = null;
+      scheduleOverlayRedrawRef.current(true);
+    }
+  }, [replayPickingBar]);
+
+  // Fetch real candles from SQLite Market API ONLY on initial load, symbol/TF switch, or explicit replay cut/uncover
   // (Normal replay Play / Step Forward merges 1m execution bars incrementally in memory with zero HTTP fetches!)
   useEffect(() => {
     cancelZoomAnimRef.current();
@@ -631,7 +657,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     const prevTrack = prevTfTrackRef.current;
     const isSameSymbolTfSwitch =
       prevTrack.symbol === pane.symbol &&
-      prevTrack.replayActive === replayActive &&
+      prevTrack.replayActive === isReplayCutActive &&
       prevTrack.replayJumpSeq === replayJumpSeq &&
       prevTrack.timeframe !== pane.timeframe;
     const isQuickRangeSwitch = pendingQuickRangeRef.current?.targetTf === pane.timeframe;
@@ -642,10 +668,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       if (
         existingPending &&
         existingPending.symbol === pane.symbol &&
-        existingPending.replayActive === replayActive &&
+        existingPending.replayActive === isReplayCutActive &&
         existingPending.replayJumpSeq === replayJumpSeq
       ) {
-        // Rapid multi-click (e.g. 4H -> 1H -> 5m): keep original anchor area, update target timeframe
         pendingTfSwitchAreaRef.current = {
           ...existingPending,
           targetTimeframe: pane.timeframe,
@@ -711,14 +736,14 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
             symbol: pane.symbol,
             timeframe: prevTrack.timeframe,
             targetTimeframe: pane.timeframe,
-            replayActive,
+            replayActive: isReplayCutActive,
             replayJumpSeq,
           };
         }
       }
     } else if (
       prevTrack.symbol !== pane.symbol ||
-      prevTrack.replayActive !== replayActive ||
+      prevTrack.replayActive !== isReplayCutActive ||
       prevTrack.replayJumpSeq !== replayJumpSeq ||
       isQuickRangeSwitch ||
       isPendingJumpSwitch
@@ -729,14 +754,139 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     prevTfTrackRef.current = {
       symbol: pane.symbol,
       timeframe: pane.timeframe,
-      replayActive,
+      replayActive: isReplayCutActive,
       replayJumpSeq,
     };
 
+    const prevCut = prevCutMetaRef.current;
+    const sameSymTf = prevCut.symbol === pane.symbol && prevCut.timeframe === pane.timeframe;
+    const storeNow = useTradingStore.getState();
+
+    // Capture current screen viewport anchor BEFORE cutting or uncovering so the chart NEVER jumps!
+    const captureCurrentViewportAnchor = (minRightMargin?: number) => {
+      const chart = chartApiRef.current;
+      const curList = candlesRef.current;
+      if (!chart || curList.length === 0) return;
+      const lr = chart.timeScale().getVisibleLogicalRange();
+      if (!lr) return;
+      const visibleSpan = Math.max(10, lr.to - lr.from);
+      const midIdx = Math.min(
+        curList.length - 1,
+        Math.max(0, Math.round((lr.from + Math.min(lr.to, curList.length - 1)) / 2))
+      );
+      const anchorCandle = curList[midIdx];
+      if (!anchorCandle) return;
+      pendingRangeAnchorRef.current = {
+        direction: 'replay',
+        anchorTime: anchorCandle.time,
+        oldIdx: midIdx,
+        prevFrom: lr.from,
+        visibleSpan,
+        prevFirstTime: curList[0].time,
+        prevLastTime: curList[curList.length - 1].time,
+        minRightMargin,
+      };
+    };
+
+    const wasCut = prevCut.cutActive;
+    const prevCutTs = prevCut.cutTs;
+    prevCutMetaRef.current = {
+      cutActive: isReplayCutActive,
+      cutTs: effectiveReplayTs,
+      symbol: pane.symbol,
+      timeframe: pane.timeframe,
+    };
+
     if (provenance !== 'real') {
+      if (sameSymTf && storeNow.replayPreserveViewport && (wasCut !== isReplayCutActive || isReplayCutActive)) {
+        captureCurrentViewportAnchor(isReplayCutActive ? 12 : undefined);
+      }
       setIsLoadingCandles(false);
       setCandleLoadError(null);
       return;
+    }
+
+    const tfSec = TIMEFRAME_SECONDS[pane.timeframe];
+    const desiredLimit = isReplayCutActive
+      ? computeJumpFetchLimit(pane.timeframe, replayContextHours)
+      : Math.min(
+          5000,
+          Math.max(400, Math.min(2500, Math.ceil((activeLookbackDays * 86400) / tfSec)))
+        );
+    const asOfParam = isReplayCutActive ? storeNow.replayTimestamp : null;
+    const stepSeqAtStart = storeNow.replayStepEvent?.seq ?? 0;
+
+    // 1. INSTANT ZERO-BLINK IN-PLACE SCISSOR CUT:
+    // When cutting a candle already loaded on screen (preserveViewport === true), trim in-place at 0ms!
+    if (
+      sameSymTf &&
+      isReplayCutActive &&
+      storeNow.replayPreserveViewport &&
+      asOfParam != null &&
+      realCandlesState.symbol === pane.symbol &&
+      realCandlesState.timeframe === pane.timeframe &&
+      realCandlesState.candles.length > 0
+    ) {
+      const existing = realCandlesState.candles;
+      const cutBucket = getUtcBucketStart(asOfParam, pane.timeframe, pane.symbol);
+      if (cutBucket >= existing[0].time && cutBucket <= existing[existing.length - 1].time) {
+        let endIdx = existing.length;
+        while (endIdx > 0 && existing[endIdx - 1].time > cutBucket) {
+          endIdx -= 1;
+        }
+        if (endIdx >= 80) {
+          const chart = chartApiRef.current;
+          const lr = chart?.timeScale().getVisibleLogicalRange();
+          const cutIdx = endIdx - 1;
+          if (lr && cutIdx >= 0) {
+            const visibleSpan = Math.max(10, lr.to - lr.from);
+            pendingRangeAnchorRef.current = {
+              direction: 'replay',
+              anchorTime: existing[cutIdx].time,
+              oldIdx: cutIdx,
+              prevFrom: lr.from,
+              visibleSpan,
+              prevFirstTime: existing[0].time,
+              prevLastTime: existing[existing.length - 1].time,
+              minRightMargin: Math.min(18, Math.max(6, Math.round(visibleSpan * 0.16))),
+            };
+          }
+          const trimmed = existing.slice(0, endIdx);
+          lastProcessedStepSeqRef.current = stepSeqAtStart;
+          lastLive1mRef.current = null;
+          setIsLoadingCandles(false);
+          setCandleLoadError(null);
+          setRealCandlesState({
+            symbol: pane.symbol,
+            timeframe: pane.timeframe,
+            replayActive: true,
+            replayJumpSeq,
+            candles: trimmed,
+            isHistoricalWindow: false,
+          });
+          const last = trimmed[trimmed.length - 1];
+          const prev = trimmed.length > 1 ? trimmed[trimmed.length - 2] : last;
+          if (last) {
+            updateActivePrice(pane.symbol, last.close, last.time, prev.close);
+          }
+          return;
+        }
+      }
+    }
+
+    // 2. PRESERVE VIEWPORT WHEN UNCOVERING (Scissor re-pick or Exit Replay) OR FALLBACK SCISSOR CUT
+    let uncoverAsOf: number | null = null;
+    let isUncoverHistoricalWindow = false;
+    if (sameSymTf && storeNow.replayPreserveViewport && (wasCut !== isReplayCutActive || isReplayCutActive)) {
+      captureCurrentViewportAnchor(isReplayCutActive ? 12 : undefined);
+      if (!isReplayCutActive && prevCutTs != null) {
+        const bounds = getDatasetTimeBounds(pane.symbol);
+        const approxLiveSpan = desiredLimit * tfSec;
+        if (prevCutTs < bounds.maxTime - approxLiveSpan * 0.65) {
+          uncoverAsOf = Math.min(bounds.maxTime, prevCutTs + Math.round(desiredLimit * 0.45) * tfSec);
+          isUncoverHistoricalWindow = uncoverAsOf < bounds.maxTime - tfSec * 4;
+        }
+      }
     }
 
     const ac = new AbortController();
@@ -745,39 +895,32 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     setIsLoadingCandles(true);
     setCandleLoadError(null);
 
-    const tfSec = TIMEFRAME_SECONDS[pane.timeframe];
-    const desiredLimit = replayActive
-      ? computeJumpFetchLimit(pane.timeframe, replayContextHours)
-      : Math.min(
-          5000,
-          Math.max(400, Math.min(2500, Math.ceil((activeLookbackDays * 86400) / tfSec)))
-        );
-    const storeNow = useTradingStore.getState();
-    const asOfParam = replayActive ? storeNow.replayTimestamp : null;
-    const stepSeqAtStart = storeNow.replayStepEvent?.seq ?? 0;
-
     const pendingArea =
       pendingTfSwitchAreaRef.current &&
       pendingTfSwitchAreaRef.current.symbol === pane.symbol &&
       pendingTfSwitchAreaRef.current.targetTimeframe === pane.timeframe &&
-      pendingTfSwitchAreaRef.current.replayActive === replayActive &&
+      pendingTfSwitchAreaRef.current.replayActive === isReplayCutActive &&
       pendingTfSwitchAreaRef.current.replayJumpSeq === replayJumpSeq
         ? pendingTfSwitchAreaRef.current
         : null;
     const tailLimitTime =
-      replayActive && storeNow.replayTimestamp != null
+      isReplayCutActive && storeNow.replayTimestamp != null
         ? storeNow.replayTimestamp
         : Math.floor(Date.now() / 1000);
-    const fetchPlan = computeTimeframeSwitchFetchPlan({
+    const basePlan = computeTimeframeSwitchFetchPlan({
       snapshot: pendingArea,
       targetTf: pane.timeframe,
       defaultLimit: desiredLimit,
       tailLimitTime,
-      replayActive,
+      replayActive: isReplayCutActive,
     });
+    const fetchPlan =
+      uncoverAsOf != null
+        ? { asOf: uncoverAsOf, limit: desiredLimit, isHistoricalWindow: isUncoverHistoricalWindow }
+        : basePlan;
 
     const handlePreliminaryData = (prelim: Candle[], source: 'ram' | 'idb' | 'static') => {
-      if (ac.signal.aborted || replayActive || fetchPlan.isHistoricalWindow || prelim.length === 0) return;
+      if (ac.signal.aborted || isReplayCutActive || fetchPlan.isHistoricalWindow || prelim.length === 0) return;
       const sanitized = sanitizeCandlesForChart(prelim);
       if (sanitized.length === 0) return;
       if (!recordedInitialPaint) {
@@ -807,7 +950,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
         asOf: fetchPlan.asOf,
         limit: fetchPlan.limit,
         signal: ac.signal,
-        onPreliminaryData: !replayActive && !fetchPlan.isHistoricalWindow ? handlePreliminaryData : undefined,
+        onPreliminaryData: !isReplayCutActive && !fetchPlan.isHistoricalWindow ? handlePreliminaryData : undefined,
       });
       if (ac.signal.aborted) return res;
       if (res.candles.length === 0 && !fetchPlan.isHistoricalWindow) {
@@ -872,7 +1015,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
         // If user stepped Forward/Backward while this new timeframe window was loading, apply it immediately!
         if (
           !isHistWindow &&
-          replayActive &&
+          isReplayCutActive &&
           latestStore.replayStepEvent &&
           latestStore.replayStepEvent.seq > stepSeqAtStart &&
           latestStore.replayStepEvent.symbol === pane.symbol
@@ -915,7 +1058,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
         setRealCandlesState({
           symbol: pane.symbol,
           timeframe: pane.timeframe,
-          replayActive,
+          replayActive: isReplayCutActive,
           replayJumpSeq,
           candles: loadedCandles,
           isHistoricalWindow: isHistWindow,
@@ -925,7 +1068,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
         if (!isHistWindow && loadedCandles.length > 0) {
           const last = loadedCandles[loadedCandles.length - 1];
           const prev = loadedCandles.length > 1 ? loadedCandles[loadedCandles.length - 2] : last;
-          const existingPrevClose = !replayActive
+          const existingPrevClose = !isReplayCutActive
             ? latestStore.activePrices[pane.symbol]?.prevClose
             : undefined;
           updateActivePrice(pane.symbol, last.close, last.time, existingPrevClose ?? prev.close);
@@ -948,7 +1091,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     provenance,
     pane.symbol,
     pane.timeframe,
-    replayActive,
+    isReplayCutActive,
     replayJumpSeq,
     replayContextHours,
     symbolSyncedAt,
@@ -960,7 +1103,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
 
   // Zero-fetch O(k) incremental bar merge (forward) & instant in-place trim (backward) during Bar Replay
   useEffect(() => {
-    if (!replayActive || provenance !== 'real' || !replayStepEvent) return;
+    if (!isReplayCutActive || provenance !== 'real' || !replayStepEvent) return;
     if (replayStepEvent.seq <= lastProcessedStepSeqRef.current) return;
     if (replayStepEvent.symbol !== pane.symbol) return;
 
@@ -968,7 +1111,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     if (
       realCandlesState.symbol !== pane.symbol ||
       realCandlesState.timeframe !== pane.timeframe ||
-      realCandlesState.replayActive !== replayActive ||
+      realCandlesState.replayActive !== isReplayCutActive ||
       realCandlesState.replayJumpSeq !== replayJumpSeq
     ) {
       return;
@@ -1112,7 +1255,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       };
     });
   }, [
-    replayActive,
+    isReplayCutActive,
     provenance,
     replayStepEvent,
     replayContextHours,
@@ -1167,16 +1310,11 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   }, [replayActive, provenance, liveTick, pane.symbol, pane.timeframe, realCandlesState.isHistoricalWindow]);
 
   // 1. Compute structural base candles (strict provenance separation: real | imported | none)
-  // Keep previous timeframe candles visible during same-symbol TF switch fetch so drawings & chart never blink blank!
+  // Keep previous candles visible on same symbol while fetching uncover/TF switch so chart NEVER blinks blank!
   const rawCandles = useMemo(() => {
     let base: Candle[] = [];
     if (provenance === 'real') {
-      if (
-        realCandlesState.symbol === pane.symbol &&
-        realCandlesState.replayActive === replayActive &&
-        realCandlesState.replayJumpSeq === replayJumpSeq &&
-        realCandlesState.candles.length > 0
-      ) {
+      if (realCandlesState.symbol === pane.symbol && realCandlesState.candles.length > 0) {
         base = realCandlesState.candles;
       } else {
         base = [];
@@ -1185,7 +1323,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       base = getImportedChartCandles(
         pane.symbol,
         pane.timeframe,
-        replayActive ? replayTimestamp : null,
+        effectiveReplayTs,
         customDataset,
         MAX_VIEWPORT_BARS
       );
@@ -1201,9 +1339,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     pane.symbol,
     pane.timeframe,
     pane.invertJpyUsd,
-    replayActive,
-    replayTimestamp,
-    replayJumpSeq,
+    effectiveReplayTs,
     customDataset,
   ]);
 
@@ -1211,8 +1347,6 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
   const activeCandlesTimeframe: Timeframe =
     provenance === 'real' &&
     realCandlesState.symbol === pane.symbol &&
-    realCandlesState.replayActive === replayActive &&
-    realCandlesState.replayJumpSeq === replayJumpSeq &&
     realCandlesState.candles.length > 0
       ? realCandlesState.timeframe
       : pane.timeframe;
@@ -1373,12 +1507,16 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     const symbolDrawings = rawDrawings.filter((d) => {
       if (d.symbol !== pane.symbol) return false;
       if (!store.syncDrawings && d.paneId && d.paneId !== pane.id) return false;
-      if (store.replayActive && store.replayTimestamp != null) {
+      const activeCutTs =
+        store.replayActive && !store.replayPickingBar && store.replayTimestamp != null
+          ? store.replayTimestamp
+          : null;
+      if (activeCutTs != null) {
         // Never hide active-session drawings whose right/projection endpoints extend forward (e.g. Long/Short Position!)
         if (viewedRun) {
-          if (d.points[0] && d.points[0].time > store.replayTimestamp) return false;
+          if (d.points[0] && d.points[0].time > activeCutTs) return false;
         } else if (d.sessionId !== store.activeSessionId) {
-          if (d.points[0] && d.points[0].time > store.replayTimestamp) return false;
+          if (d.points[0] && d.points[0].time > activeCutTs) return false;
         }
       }
       return true;
@@ -1477,7 +1615,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       requestAnimationFrame(() => redrawOverlay());
       return;
     }
-    const asOfParam = replayActive ? useTradingStore.getState().replayTimestamp : null;
+    const asOfParam = isReplayCutActive ? useTradingStore.getState().replayTimestamp : null;
     const limit = 260;
 
     if (provenance !== 'real') {
@@ -1614,9 +1752,9 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     provenance,
     pane.symbol,
     pane.invertJpyUsd,
-    replayActive,
+    isReplayCutActive,
     replayJumpSeq,
-    provenance !== 'real' ? replayTimestamp : null,
+    provenance !== 'real' ? effectiveReplayTs : null,
     symbolSyncedAt,
     customDataset,
     redrawOverlay,
@@ -2138,7 +2276,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
         return;
       }
 
-      // Seamless Right-Edge Historical Expansion (when viewing a detached historical window after HTF -> LTF switch)
+      // Seamless Right-Edge Historical Expansion (when viewing a detached historical window after HTF -> LTF switch or scissor uncover)
       if (
         ctx.provenance === 'real' &&
         ctx.isHistoricalWindow &&
@@ -2147,10 +2285,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       ) {
         const newestLoaded = candles[candles.length - 1].time;
         const maxRightTs =
-          ctx.replayActive && ctx.replayTimestamp != null
+          ctx.isReplayCutActive && ctx.replayTimestamp != null
             ? ctx.replayTimestamp
             : Math.floor(Date.now() / 1000);
-        const reqReplayActive = ctx.replayActive;
+        const reqReplayActive = ctx.isReplayCutActive;
         const reqReplayJumpSeq = useTradingStore.getState().replayJumpSeq;
 
         if (newestLoaded >= maxRightTs - tfSec * 2) {
@@ -3127,7 +3265,21 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     chart.subscribeCrosshairMove((param) => {
       const store = useTradingStore.getState();
       if (store.replayPickingBar) {
-        replayHoverXRef.current = param.point ? param.point.x : null;
+        const plotW = Math.max(80, host.clientWidth - lastAxisWidthRef.current);
+        const plotH = Math.max(80, host.clientHeight - 28);
+        if (param.point && param.point.x >= 0 && param.point.x <= plotW && param.point.y >= 0 && param.point.y <= plotH) {
+          // Snap scissor guide cleanly to the hovered candle's exact x-coordinate when available
+          const snappedX =
+            typeof param.time === 'number'
+              ? chart.timeScale().timeToCoordinate(param.time as Time)
+              : null;
+          replayHoverXRef.current =
+            snappedX != null && Number.isFinite(snappedX)
+              ? Math.max(0, Math.min(plotW, snappedX))
+              : param.point.x;
+        } else {
+          replayHoverXRef.current = null;
+        }
         scheduleOverlayRedrawRef.current();
       }
       // Update floating price-axis '+' button directly via compositor-only GPU transform (ZERO React re-renders, ZERO layouts!)
@@ -3205,10 +3357,26 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       const store = useTradingStore.getState();
       if (!store.replayPickingBar) return;
       const list = candlesRef.current;
-      if (list.length === 0) return;
+      if (list.length === 0 || !param.point) return;
+
+      // Ignore clicks on the right price axis or bottom time axis
+      const plotW = Math.max(80, host.clientWidth - lastAxisWidthRef.current);
+      const plotH = Math.max(80, host.clientHeight - 28);
+      if (param.point.x < 0 || param.point.x > plotW || param.point.y < 0 || param.point.y > plotH) {
+        return;
+      }
+
+      // Guard against accidental scissor cut after panning/dragging the chart
+      const down = scissorPointerDownRef.current;
+      scissorPointerDownRef.current = null;
+      if (down && param.sourceEvent) {
+        const dx = (param.sourceEvent.clientX ?? down.x) - down.x;
+        const dy = (param.sourceEvent.clientY ?? down.y) - down.y;
+        if (Math.hypot(dx, dy) >= 6) return;
+      }
 
       let clickedTime: number | null = typeof param.time === 'number' ? param.time : null;
-      if (clickedTime == null && param.point) {
+      if (clickedTime == null) {
         const logical = chart.timeScale().coordinateToLogical(param.point.x);
         if (logical != null) {
           const clampedIdx = Math.max(0, Math.min(list.length - 1, Math.round(logical)));
@@ -3217,8 +3385,11 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       }
       if (clickedTime != null) {
         replayHoverXRef.current = null;
-        void store.startReplayAtTimestamp(clickedTime, { alignToCandleEnd: true });
-        scheduleOverlayRedrawRef.current();
+        void store.startReplayAtTimestamp(clickedTime, {
+          alignToCandleEnd: true,
+          preserveViewport: true,
+        });
+        scheduleOverlayRedrawRef.current(true);
       }
     });
 
@@ -3660,10 +3831,15 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     if (!series || !chart) return;
 
     const rawAnchor = pendingRangeAnchorRef.current;
-    // Only consume a left/right-edge anchor when the prepended/appended bars actually arrived!
+    // Only consume a left/right-edge or replay anchor when the expected candles actually arrived!
     const anchor =
       rawAnchor && displayCandles.length > 0
-        ? rawAnchor.direction === 'right'
+        ? rawAnchor.direction === 'replay'
+          ? displayCandles[displayCandles.length - 1].time !== rawAnchor.prevLastTime ||
+            displayCandles[0].time !== rawAnchor.prevFirstTime
+            ? rawAnchor
+            : null
+          : rawAnchor.direction === 'right'
           ? displayCandles[displayCandles.length - 1].time > (rawAnchor.prevLastTime ?? Infinity)
             ? rawAnchor
             : null
@@ -3776,16 +3952,24 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       lastTime: displayCandles[displayCandles.length - 1]?.time ?? 0,
     };
 
-    // Restore exact screen coordinate immediately after prepending historical chunks (zero viewport jump!)
+    // Restore exact screen coordinate immediately after prepending historical chunks or scissor cut/uncover (zero viewport jump!)
     if (anchor && displayCandles.length > 0) {
       pendingRangeAnchorRef.current = null;
       const newIdx = findNearestCandleIndexByTime(displayCandles, anchor.anchorTime);
       if (newIdx >= 0) {
-        const newFrom = newIdx - (anchor.oldIdx - anchor.prevFrom);
+        let newFrom = newIdx - (anchor.oldIdx - anchor.prevFrom);
+        let newTo = newFrom + anchor.visibleSpan;
+        // On a scissor cut near the right edge, guarantee clean breathing room to the right so stepped bars appear visibly
+        if (anchor.minRightMargin != null && newTo < newIdx + anchor.minRightMargin) {
+          const shift = newIdx + anchor.minRightMargin - newTo;
+          newFrom += shift;
+          newTo += shift;
+        }
+        anchorRestoredRef.current = true;
         try {
           chart.timeScale().setVisibleLogicalRange({
             from: newFrom,
-            to: newFrom + anchor.visibleSpan,
+            to: newTo,
           });
         } catch {
           // ignore if out of bounds
@@ -3987,13 +4171,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       provenance === 'real' &&
       (realCandlesState.symbol !== pane.symbol ||
         realCandlesState.timeframe !== pane.timeframe ||
-        realCandlesState.replayActive !== replayActive ||
+        realCandlesState.replayActive !== isReplayCutActive ||
         realCandlesState.replayJumpSeq !== replayJumpSeq)
     ) {
       return;
     }
 
-    const viewKey = `${pane.symbol}_${pane.timeframe}_${pane.chartType}_${replayActive ? 1 : 0}_${replayJumpSeq}_${replayContextHours}_${symbolSyncedAt}`;
+    const viewKey = `${pane.symbol}_${pane.timeframe}_${pane.chartType}_${isReplayCutActive ? 1 : 0}_${replayJumpSeq}_${replayContextHours}_${symbolSyncedAt}`;
     const total = displayCandles.length;
     const prevTotal = prevCandlesLenRef.current;
     const prevFirstTime = prevFirstCandleTimeRef.current;
@@ -4101,10 +4285,23 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     }
 
     if (viewKey !== lastViewKeyRef.current) {
+      const prevKey = lastViewKeyRef.current;
       lastViewKeyRef.current = viewKey;
       lastHoveredTimeRef.current = null;
       lastHoveredCloseRef.current = null;
       pendingHoveredCandleRef.current = null;
+      // Preserve user's exact pan & zoom when scissor-cutting or uncovering in place
+      const justRestoredAnchor = anchorRestoredRef.current;
+      anchorRestoredRef.current = false;
+      const sameSymTfChart =
+        prevKey !== '' &&
+        prevKey.startsWith(`${pane.symbol}_${pane.timeframe}_${pane.chartType}_`);
+      if (sameSymTfChart && (justRestoredAnchor || replayPreserveViewport)) {
+        scheduleOverlayRedraw(true);
+        startLiveOverlaySync(350, true);
+        return;
+      }
+
       cancelZoomAnimRef.current();
       if (pane.chartType === 'baseline' && total > 0) {
         try {
@@ -4123,7 +4320,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
         pendingTf &&
         pendingTf.symbol === pane.symbol &&
         pendingTf.targetTimeframe === pane.timeframe &&
-        pendingTf.replayActive === replayActive &&
+        pendingTf.replayActive === isReplayCutActive &&
         pendingTf.replayJumpSeq === replayJumpSeq
       ) {
         pendingTfSwitchAreaRef.current = null;
@@ -4132,10 +4329,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
           pane.timeframe,
           pendingTf,
           hostW,
-          replayActive
+          isReplayCutActive
         );
       } else {
-        targetRange = replayActive
+        targetRange = isReplayCutActive
           ? computeJumpVisibleRange(displayCandles, pane.timeframe, replayContextHours, hostW)
           : computeTimeframeSwitchRange({
               candles: displayCandles,
@@ -4161,7 +4358,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       scheduleOverlayRedraw(true);
       startLiveOverlaySync(500, true);
     } else if (
-      replayActive &&
+      isReplayCutActive &&
       latestCandleTime !== prevLastTime &&
       prevTotal > 0 &&
       firstCandleTime === prevFirstTime
@@ -4198,8 +4395,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
     realCandlesState.replayActive,
     realCandlesState.replayJumpSeq,
     realCandlesState.isHistoricalWindow,
+    isReplayCutActive,
     replayActive,
     replayJumpSeq,
+    replayPreserveViewport,
     replayContextHours,
     symbolSyncedAt,
     activeLookbackDays,
@@ -4851,7 +5050,10 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
 
     // 1. Bar Replay Scissor Picker Mode (fallback if a drawing tool is active)
     if (replayPickingBar) {
-      void startReplayAtTimestamp(info.rawPoint.time, { alignToCandleEnd: true });
+      void startReplayAtTimestamp(info.rawPoint.time, {
+        alignToCandleEnd: true,
+        preserveViewport: true,
+      });
       replayHoverXRef.current = null;
       redrawOverlay();
       return;
@@ -5285,6 +5487,12 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       return;
     }
 
+    // Track pointer-down origin during Scissor Picking Mode so panning/dragging never triggers a false cut on release
+    if (replayPickingBar && e.button === 0) {
+      scissorPointerDownRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
     if (e.button !== 0 || isDrawingMode || replayPickingBar) return;
 
     const target = e.target as HTMLElement | null;
@@ -5550,7 +5758,13 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
       btn.style.opacity = '0';
       btn.style.pointerEvents = 'none';
     }
-    if (hoveredDrawingRef.current.id !== null || magnetSnapRef.current !== null || hoverCursor !== '') {
+    if (
+      replayHoverXRef.current !== null ||
+      hoveredDrawingRef.current.id !== null ||
+      magnetSnapRef.current !== null ||
+      hoverCursor !== ''
+    ) {
+      replayHoverXRef.current = null;
       hoveredDrawingRef.current = { id: null, anchorIndex: -1, cursor: '' };
       magnetSnapRef.current = null;
       setHoverCursor('');
@@ -6282,7 +6496,7 @@ export const ChartViewport: React.FC<ChartViewportProps> = ({
           data-testid={`drawing-canvas-${pane.id}`}
           className="chart-gpu-layer absolute inset-0 w-full h-full z-[5] touch-none pointer-events-none"
         />
-        {isDrawingMode && (
+        {isDrawingMode && !replayPickingBar && (
           <div
             data-testid={`drawing-layer-${pane.id}`}
             style={{

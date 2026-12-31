@@ -269,6 +269,11 @@ export default function App() {
           st.setReplayDatePickerOpen(false);
           return;
         }
+        if (st.replayPickingBar) {
+          e.preventDefault();
+          st.setReplayPickingBar(false);
+          return;
+        }
         if (st.activeTool !== 'crosshair') {
           st.setActiveTool('crosshair');
         } else if (st.selectedDrawingIds.length > 0 || st.selectedDrawingId) {
